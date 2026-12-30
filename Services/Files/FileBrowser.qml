@@ -80,8 +80,7 @@ Scope {
   // Ordinary names stay ordinary paths. Display replacement characters require
   // a round trip: a literal U+FFFD is valid, an undecodable byte is not.
   function pathString(location) {
-    var text = location.text;
-    return !text.includes("\ufffd") || Fio.Files.location(text).uri === location.uri ? text : location.uri;
+    return Paths.pathString(location);
   }
 
   function _rowsChanged() {
@@ -201,7 +200,7 @@ Scope {
   function _reportFolder(owner, path, code) {
     path = path.replace(/\/+$/, "") || "/";
     _report(owner, I18n.tr("widgets.file-picker.open-folder-error", {
-                             path: path.slice(path.lastIndexOf("/") + 1) || "/",
+                             path: Paths.leaf(path) || "/",
                              reason: I18n.tr("widgets.file-picker.folder-reason-" + State.folderReason(code))
                            }));
   }
@@ -306,7 +305,7 @@ Scope {
       _navigateHistory(_publication.index + 1);
   }
   function parentPath(path) {
-    return path.slice(0, path.lastIndexOf("/")) || "/";
+    return Paths.parent(path);
   }
   function up() {
     navigate(parentPath(currentPath));

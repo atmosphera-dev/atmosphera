@@ -4,13 +4,14 @@
 import codecs
 import json
 import sys
+from locations import path_bytes
 
 LIMIT = 262_144
 
 
 def preview(path):
     try:
-        with open(path, "rb") as source:
+        with open(path_bytes(path), "rb") as source:
             data = source.read(LIMIT + 1)
         truncated = len(data) > LIMIT
         # Incremental strict decoding permits only an incomplete final sequence

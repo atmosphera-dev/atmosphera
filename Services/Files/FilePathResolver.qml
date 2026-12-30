@@ -63,24 +63,24 @@ Scope {
   FileWorker {
     id: worker
   }
-  readonly property string _resolveCode: `
+  readonly property string _resolveCode: Paths.readerCode(Quickshell.shellDir, `
 import json, os, sys
 try:
     def resolve(path):
-        parts = path.split('/')
-        if not any(part in ('.', '..') for part in parts):
+        parts = path.split(b'/')
+        if not any(part in (b'.', b'..') for part in parts):
             return os.path.normpath(path)
         if os.path.isdir(path):
-            return os.path.realpath(path, strict=True) if '..' in parts else os.path.normpath(path)
+            return os.path.realpath(path, strict=True) if b'..' in parts else os.path.normpath(path)
         parent, leaf = os.path.split(path)
         # Check the raw parent through the kernel before canonicalizing it:
         # missing/../file and regular-file/../file are not valid paths.
-        if leaf in ('.', '..') or not os.path.isdir(parent):
+        if leaf in (b'.', b'..') or not os.path.isdir(parent):
             raise OSError('unavailable parent')
-        return os.path.join(os.path.realpath(parent, strict=True), leaf) if '..' in parts else os.path.normpath(path)
-    paths = [resolve(path) for path in json.loads(sys.argv[1])]
-    print(json.dumps({'paths': paths, 'directories': [os.path.isdir(path) for path in paths]}))
+        return os.path.join(os.path.realpath(parent, strict=True), leaf) if b'..' in parts else os.path.normpath(path)
+    paths = [resolve(path_bytes(path)) for path in json.loads(sys.argv[1])]
+    print(json.dumps({'paths': [path_value(path) for path in paths], 'directories': [os.path.isdir(path) for path in paths]}))
 except (ValueError, OSError):
     print('{}')
-`
+`)
 }

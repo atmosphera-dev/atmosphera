@@ -1,6 +1,5 @@
 import QtQuick
 import Quickshell
-import "../../Helpers/PortalPaths.js" as PortalPaths
 import "FilePaths.js" as Paths
 
 Scope {
@@ -60,19 +59,18 @@ Scope {
     }
     var uri = /^[a-z][a-z0-9+.-]*:\/\//i.test(value);
     if (uri) {
-      var decoded = PortalPaths.uriToPath(value);
+      var decoded = Paths.local(value, basePath, FilePlaces.home);
       if (!decoded.ok)
         return;
-      value = decoded.path;
     }
     var slash = value.lastIndexOf("/");
     var head = slash >= 0 ? value.slice(0, slash + 1) : "";
-    var stem = value.slice(slash + 1);
+    var stem = uri && !value.endsWith("/") ? Paths.leaf(decoded.path) : value.slice(slash + 1);
     if (value === "~") {
       head = "~/";
       stem = "";
     }
-    var folder = Paths.local(head || ".", basePath, FilePlaces.home);
+    var folder = Paths.local(head || basePath, basePath, FilePlaces.home);
     if (!folder.ok)
       return;
     _busy = true;
@@ -87,7 +85,7 @@ Scope {
         name: entry.name,
         path: entry.path,
         directory: entry.directory,
-        text: prefix + (uri ? PortalPaths.pathToUri(entry.path).uri : head + (quoted ? entry.name.replace(/\\/g, "\\\\").replace(/"/g, '\\"') : entry.name)) + (entry.directory ? "/" : quoted ? '"' : "")
+        text: prefix + (uri || !Paths.isText(entry.path) ? Paths.uri(entry.path).uri : head + (quoted ? entry.name.replace(/\\/g, "\\\\").replace(/"/g, '\\"') : entry.name)) + (entry.directory ? "/" : quoted ? '"' : "")
       }));
     });
   }
@@ -99,16 +97,17 @@ Scope {
   FileWorker {
     id: worker
   }
-  readonly property string _listCode: `
+  readonly property string _listCode: Paths.readerCode(Quickshell.shellDir, `
 import json, os, sys
 folder, stem, hidden, directories = json.loads(sys.argv[1])
 try:
+    folder = path_bytes(folder)
     with os.scandir(folder) as items:
-        rows = [{'name': e.name, 'path': e.path, 'directory': e.is_dir()} for e in items
-                if e.name.casefold().startswith(stem.casefold()) and (hidden or stem.startswith('.') or not e.name.startswith('.'))
+        rows = [{'name': e.name.decode('utf-8', 'replace'), 'path': path_value(e.path), 'directory': e.is_dir()} for e in items
+                if e.name.decode('utf-8', 'replace').casefold().startswith(stem.casefold()) and (hidden or stem.startswith('.') or not e.name.startswith(b'.'))
                 and (not directories or e.is_dir())]
     print(json.dumps(sorted(rows, key=lambda e: (not e['directory'], e['name'].casefold()))))
 except OSError:
     print('[]')
-`
+`)
 }

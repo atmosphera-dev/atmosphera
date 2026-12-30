@@ -13,7 +13,10 @@ def local(uri):
     value = urlsplit(uri)
     # Ignore directory trailing slashes, not filesystem-significant link/..
     # components. Matching must preserve the same meaning as navigation.
-    return (unquote(value.path).rstrip("/") or "/") if value.scheme == "file" and value.netloc in ("", "localhost") and value.path.startswith("/") and not value.query and not value.fragment else ""
+    try:
+        return (unquote(value.path, errors="strict").rstrip("/") or "/") if value.scheme == "file" and value.netloc in ("", "localhost") and value.path.startswith("/") and not value.query and not value.fragment else ""
+    except UnicodeDecodeError:
+        return ""
 
 
 def edit(job):

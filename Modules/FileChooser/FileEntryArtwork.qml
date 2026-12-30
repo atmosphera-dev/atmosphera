@@ -1,4 +1,5 @@
 import QtQuick
+import "../../Services/Files/FilePaths.js" as Paths
 import qs.Commons
 import qs.Services.Files
 import qs.Widgets
@@ -72,7 +73,7 @@ Item {
     AtmoImage {
       id: thumbnail
       anchors.fill: parent
-      source: root.thumbnailActive && ["image", "animatedImage", "video"].includes(root.previewKind) ? root.path : ""
+      source: root.thumbnailActive && Paths.canDecode(root.path) && ["image", "animatedImage", "video"].includes(root.previewKind) ? root.path : ""
       active: root.thumbnailActive
       sourceRevision: String(root.modified)
       animationIntent: "still"

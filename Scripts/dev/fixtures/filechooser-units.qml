@@ -5,9 +5,11 @@ import Quickshell
 import Quickshell.Io
 import "../../../Helpers/PortalPaths.js" as PortalPaths
 import "../../../Services/Files/FileOperationState.js" as OperationState
+import "../../../Services/Files/FilePaths.js" as LocalPaths
 import "filechooser-extensions.js" as ExtensionCases
 import "filechooser-icon-cases.js" as IconCases
 import "filechooser-listing.js" as ListingCases
+import "filechooser-locations.js" as LocationCases
 import "filechooser-navigation.js" as NavigationCases
 import "filechooser-operation-files.js" as OperationFileCases
 import "filechooser-operations.js" as OperationCases
@@ -24,6 +26,7 @@ ShellRoot {
   id: root
   readonly property string base: Quickshell.env("FILECHOOSER_UNIT_ROOT")
   readonly property string aux: Quickshell.env("FILECHOOSER_UNIT_AUX")
+  readonly property var locationCases: JSON.parse(Quickshell.env("FILECHOOSER_LOCATION_CASES"))
   property var steps: []
   property int phase: 0
   property int ticks: 0
@@ -44,6 +47,34 @@ ShellRoot {
 
   FilePreview {
     id: preview
+  }
+  readonly property alias locationPreview: preview
+  Loader {
+    id: locationPresentation
+    active: false
+    sourceComponent: FloatingWindow {
+      visible: locationLook.opened
+      implicitWidth: 900
+      implicitHeight: 600
+      property alias look: locationLook
+      property alias artwork: locationArtwork
+      FileQuickLook {
+        id: locationLook
+        anchors.fill: parent
+        preview: root.locationPreview
+      }
+      FileEntryArtwork {
+        id: locationArtwork
+        width: 64
+        height: 64
+        name: preview.item?.name || ""
+        path: preview.path
+        directory: false
+        modified: 0
+        descriptor: FileTypes.artwork(name, false, path)
+        thumbnailActive: locationLook.opened
+      }
+    }
   }
   FilePlayback {
     id: playback
@@ -1684,6 +1715,7 @@ ET.ElementTree(root).write(target, encoding='unicode')
       buildPresentationTests();
       buildTests();
       buildEmbeddedTests();
+      LocationCases.build(root, PortalPaths, LocalPaths, FileChooserMemory, FilePlaces, preview, locationPresentation, pathCompletion);
     }
   }
 

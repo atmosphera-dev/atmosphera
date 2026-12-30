@@ -206,7 +206,7 @@ Rectangle {
           tooltipApi: root.tooltipApi
           icon: Icon.add
           tooltipText: I18n.tr("widgets.file-picker.add-favorite")
-          visible: root.browser.currentPath !== "" && !FilePlaces.isFavorite(root.browser.currentPath) && !FilePlaces.editing
+          visible: FilePlaces.canFavorite(root.browser.currentPath) && !FilePlaces.isFavorite(root.browser.currentPath) && !FilePlaces.editing
           onClicked: {
             root.prepareFocus(root.browser.currentPath);
             FilePlaces.addFavorite(root.browser.currentPath);

@@ -576,16 +576,35 @@ class CheckFixtureTest(unittest.TestCase):
         self.assertFalse(matches(command + [json.dumps(['save', False, '/files', []])], target))
 
 
+def file_services(fixture):
+    """Deploy the chooser services with their complete local helper package."""
+    for folder in ('Services/Files', 'Scripts/python/src/filechooser'):
+        for path in sorted((ROOT / folder).iterdir()):
+            if path.is_file():
+                fixture.copy(str(path.relative_to(ROOT)))
+    fixture.copy('Scripts/python/file-bookmarks.py', 'Scripts/python/src/path_watch.py')
+
+
+class FileServicesFixtureTest(unittest.TestCase):
+    def test_the_text_reader_keeps_its_local_imports(self):
+        with service_fixture('file-services') as fixture:
+            file_services(fixture)
+            text = fixture.work / 'text'
+            text.write_text('fixture text')
+            reader = fixture.shell / 'Scripts/python/src/filechooser/preview-text.py'
+            result = subprocess.run([sys.executable, '-B', str(reader), str(text)],
+                                    capture_output=True, text=True, timeout=10)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads(result.stdout), {'ok': True, 'text': 'fixture text', 'truncated': False})
+
+
 class ChecksTest(Commands):
     """The short checks of the file chooser: a replaced or abandoned one ends with its children."""
 
     def setUp(self):
         super().setUp()
         fixture = self.fixture
-        for path in sorted((ROOT / 'Services/Files').iterdir()):
-            fixture.copy(str(path.relative_to(ROOT)))
-        for path in ('Scripts/python/file-bookmarks.py', 'Scripts/python/src/path_watch.py'):
-            fixture.copy(path)
+        file_services(fixture)
         fixture.real_settings()
         # Its real one needs services.
         colors = sorted(set(re.findall(r'AtmoColor\.(\w+)', (ROOT / 'Services/Files/FileTypes.qml').read_text())))
@@ -821,10 +840,7 @@ class FilesTest(Commands):
     def setUp(self):
         super().setUp()
         fixture = self.fixture
-        for path in sorted((ROOT / 'Services/Files').iterdir()):
-            fixture.copy(str(path.relative_to(ROOT)))
-        fixture.copy('Scripts/python/src/filechooser/preview-text.py',
-                     'Scripts/python/file-bookmarks.py', 'Scripts/python/src/path_watch.py')
+        file_services(fixture)
         fixture.real_settings()
         colors = sorted(set(re.findall(r'AtmoColor\.(\w+)', (ROOT / 'Services/Files/FileTypes.qml').read_text())))
         fixture.write('Commons/AtmoColor.qml', singleton('\n'.join(f'property color {name}: "white"' for name in colors)))

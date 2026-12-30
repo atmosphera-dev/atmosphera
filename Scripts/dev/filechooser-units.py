@@ -16,6 +16,7 @@ from filechooser_isolation import enter, guest, profile_env
 from filechooser_profile import current_profile, workspace, exact_source, profile_argument
 from filechooser_operation_files import prepare as prepare_operations, operation_mounts, CASES as OPERATION_FILE_CASES
 from filechooser_fixture import listing_socket
+from filechooser_location_files import prepare as prepare_locations, decoder_cases, disk_cases
 PREFIX = "FILECHOOSER_UNITS|"
 ERRORS = re.compile(r"TypeError|ReferenceError|Cannot assign|Binding loop|Failed to load configuration|is not a type|Unable to assign|Error:")
 
@@ -63,7 +64,7 @@ def main():
     shutil.copytree(source, shell, symlinks=True)
     probe = shell / "filechooser-units.qml"
     probe_text = (source / "Scripts/dev/fixtures/filechooser-units.qml").read_text().replace('"../../../Helpers/', '"Helpers/').replace('"../../../Services/', '"Services/')
-    for name in ("filechooser-icon-cases.js", "filechooser-listing.js", "filechooser-extensions.js", "filechooser-navigation.js", "filechooser-paths.js", "filechooser-operations.js", "filechooser-operation-files.js", "filechooser-views.js", "filechooser-places.js"):
+    for name in ("filechooser-icon-cases.js", "filechooser-listing.js", "filechooser-locations.js", "filechooser-extensions.js", "filechooser-navigation.js", "filechooser-paths.js", "filechooser-operations.js", "filechooser-operation-files.js", "filechooser-views.js", "filechooser-places.js"):
         probe_text = probe_text.replace('"' + name + '"', '"Scripts/dev/fixtures/' + name + '"')
     probe.write_text(probe_text)
     fixtures = runtime / "fixtures"
@@ -169,6 +170,13 @@ def main():
     }.items():
         (previews / name).write_bytes(content)
     (previews / "unreadable.txt").chmod(0)
+    # A valid literal image is the control for the raw-name library fallback.
+    import struct
+    import zlib
+    def chunk(kind, data):
+        return struct.pack("!I", len(data)) + kind + data + struct.pack("!I", zlib.crc32(kind + data))
+    png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack("!IIBBBBB", 1, 1, 8, 6, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(b"\x00\x00\x80\xff\xff")) + chunk(b"IEND", b"")
+    location_cases = prepare_locations(aux / "locations", png)
     os.mkfifo(previews / "stale.txt")
     profile = runtime / "profile"
     for directory in ("config", "cache", "state", "tmp", "data"):
@@ -187,6 +195,7 @@ def main():
     for mode, colors in json.loads(mascot.read_text())["schemes"].items():
         schemes.append({"name": "mascot-" + mode, "colors": colors})
     env = dict(profile_env(profile), FILECHOOSER_ICON_SCHEMES=json.dumps(schemes),
+               FILECHOOSER_LOCATION_CASES=json.dumps(location_cases),
                QT_FORCE_STDERR_LOGGING="1", FILECHOOSER_UNIT_ROOT=str(fixtures), FILECHOOSER_UNIT_AUX=str(aux),
                FILECHOOSER_OPERATION_FIXTURE=str(shell / "Scripts/dev/filechooser_operation_files.py"),
                FILECHOOSER_OPERATION_ROOT=str(runtime.with_name(runtime.name + "-operation-files")),
@@ -222,6 +231,9 @@ def main():
                       actual=queue_warnings))
     cases += json.loads(bookmark_tests.stdout) if bookmark_tests.returncode == 0 else [dict(case="bookmarks.filesystem", **{"pass": False})]
     cases += json.loads(fixture_tests.stdout) if fixture_tests.returncode in (0, 1) else [dict(case="fixtures.filesystem", **{"pass": False})]
+    cases += decoder_cases(source, location_cases)
+    if any(row.get("case") == "locations.complete" for row in cases):
+        cases += disk_cases(location_cases, profile / "data")
     complete = sum(row.get("complete") is True for row in rows) == 2
     failures = [row for row in cases if not row["pass"]]
     required = {"browser.navigate", "browser.failure-keeps-folder", "browser.failure-keeps-listing", "browser.natural-name",
@@ -248,6 +260,21 @@ def main():
     required.add("breadcrumbs.settings-ready")
     required.add("browser.presentation-starts")
     required.add("listing.readiness")
+    required.add("locations.complete")
+    required.add("completion.empty-input-folder-paths")
+    for location in location_cases:
+        required.update("locations." + location["label"] + "-" + name for name in (
+            "representation", "path-helpers", "decode-eligibility", "selection", "copy", "text-preview",
+            "text-source", "text-frame", "open", "save-name", "save-replace", "save", "folder",
+            "breadcrumbs", "favorite-offer", "favorite", "favorite-error", "memory", "relative-resolver",
+            "text-leaf-in-folder", "replace-in-folder", "save-folder", "open-folder", "completion-folder",
+            "completion-uri-folder", "completion-twin", "completion-uri-stem", "completion-open",
+            "rename", "trash", "delete-confirmation", "delete", "create-folder"))
+        required.add("locations." + location["label"] + ("-typed-save-refuses-loss" if location["raw"] else "-typed-save-confirmation"))
+        required.update("locations." + location["label"] + "-" + name for name in (
+            [kind + "-" + form for kind in ("image", "video", "audio", "pdf") for form in ("info", "icon")]
+            if location["raw"] else ["literal-image"]))
+        required.add("locations.disk-" + location["label"])
     required.update("queue." + name for name in ("independent-callbacks", "callback-error-logged", "asynchronous", "order-once-newest",
                     "reentrant-next-event", "dropped-on-unload", "unload-during-drain"))
     required.update(f"queue.browser-unload-{i}" for i in range(4))

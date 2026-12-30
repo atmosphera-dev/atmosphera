@@ -106,6 +106,8 @@ function build(root, Paths, Memory, completion, browser) {
     });
     root.step(() => !completion.busy && completion.suggestions.length > 0, function() {
         root.same("completion.directories", completion.suggestions.map(e => e.text), ["empty/", "folder/"]);
+        root.same("completion.empty-input-folder-paths", completion.suggestions.map(e => e.path),
+            [root.base + "/empty", root.base + "/folder"]);
         completion.directoriesOnly = false;
         completion.text = ".";
     });

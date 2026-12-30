@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Layouts
 import Quickshell
 import Quickshell.Wayland
+import "../../Services/Files/FilePaths.js" as Paths
 import qs.Commons
 import qs.Services.Files
 import qs.Services.Plugins
@@ -570,7 +571,7 @@ PanelWindow {
     }
       NText {
       Layout.fillWidth: true
-      text: root.request.pendingReplace.slice(root.request.pendingReplace.lastIndexOf("/") + 1)
+      text: Paths.leaf(root.request.pendingReplace)
       horizontalAlignment: Text.AlignHCenter
       pointSize: Style.fontSizeL
     }

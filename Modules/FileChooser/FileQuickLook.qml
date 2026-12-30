@@ -4,7 +4,7 @@ import QtMultimedia
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
-import "../../Helpers/PortalPaths.js" as PortalPaths
+import "../../Services/Files/FilePaths.js" as Paths
 import qs.Commons
 import qs.Services.Files
 import qs.Widgets
@@ -22,7 +22,8 @@ ChooserFocusScope {
   }
   property rect origin: Qt.rect(0, 0, 1, 1)
   readonly property var item: preview.item
-  readonly property string sourceUrl: preview.path ? PortalPaths.pathToUri(preview.path).uri : ""
+  readonly property string sourceUrl: preview.path ? Paths.uri(preview.path).uri : ""
+  readonly property bool decodable: Paths.canDecode(preview.path)
   readonly property var renderer: mediaLoader.item
   readonly property var playback: mediaPlayback
   readonly property var playbackState: playback.snapshot
@@ -30,8 +31,8 @@ ChooserFocusScope {
     return transport.item ? transport.item.controlGeometry() : [];
   }
   readonly property bool expanding: grow.running
-  readonly property bool audio: preview.kind === "audio"
-  readonly property bool media: audio || preview.kind === "video"
+  readonly property bool audio: decodable && preview.kind === "audio"
+  readonly property bool media: decodable && (audio || preview.kind === "video")
   readonly property size targetSize: Qt.size(Math.max(1, audio ? Math.min(width - Style.margin2XL, 620 * Style.uiScaleRatio) : width - Style.margin2XL), Math.max(1, audio ? Math.min(height - Style.margin2XL, sheetContent.implicitHeight + Style.marginL * 2) : height - Style.margin2XL))
   readonly property rect geometry: Qt.rect(sheet.x, sheet.y, sheet.width, sheet.height)
   readonly property real targetX: (width - targetSize.width) / 2
@@ -47,7 +48,7 @@ ChooserFocusScope {
     id: mediaPlayback
     active: root.opened && root.media
     looping: root.preview.kind === "video"
-    source: root.sourceUrl
+    source: root.decodable ? root.sourceUrl : ""
     videoOutput: root.preview.kind === "video" && mediaLoader.item ? mediaLoader.item.videoOutput : null
   }
   NScopedShortcut {
@@ -216,14 +217,14 @@ ChooserFocusScope {
         Layout.fillHeight: !root.audio
         Layout.preferredHeight: root.audio ? implicitHeight : -1
         active: root.opened
-        sourceComponent: root.preview.status === "error" ? information : ({
-                                                                            image: imagePreview,
-                                                                            animatedImage: imagePreview,
-                                                                            video: movingImage,
-                                                                            audio: sound,
-                                                                            text: textPreview,
-                                                                            pdf: root.preview.pdfAvailable ? pdfPreview : information
-                                                                          })[root.preview.kind] || information
+        sourceComponent: root.preview.status === "error" || (!root.decodable && root.preview.kind !== "text") ? information : ({
+                                                                                                                                 image: imagePreview,
+                                                                                                                                 animatedImage: imagePreview,
+                                                                                                                                 video: movingImage,
+                                                                                                                                 audio: sound,
+                                                                                                                                 text: textPreview,
+                                                                                                                                 pdf: root.preview.pdfAvailable ? pdfPreview : information
+                                                                                                                               })[root.preview.kind] || information
       }
       Loader {
         id: transport

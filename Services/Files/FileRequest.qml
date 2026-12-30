@@ -157,7 +157,7 @@ Scope {
         root.pathNavigation();
       } else if (result.action === "save") {
         var path = result.paths[0], folder = Paths.parent(path), name = Paths.leaf(path);
-        if (!root._validName(name)) {
+        if (!Paths.nameIsText(path) || !root._validName(name)) {
           root._errorText = I18n.tr("widgets.file-picker.invalid-name");
         } else if (folder === requestBrowser.currentPath) {
           root.saveName = name;
@@ -238,7 +238,7 @@ Scope {
     function onRenameApplied(previous, path) {
       // Keep the renamed file visible even when it no longer matches the query.
       root.clearFilters();
-      if (root.method === "save" && root.saveName === Paths.leaf(previous))
+      if (root.method === "save" && Paths.nameIsText(previous) && Paths.nameIsText(path) && root.saveName === Paths.leaf(previous))
         root.saveName = Paths.leaf(path);
       if (root.method === "open")
         root._openNameEdited = false;
@@ -277,7 +277,7 @@ Scope {
       var file = options.current_file !== undefined ? _decode(options.current_file, true) : "";
       if (file)
         folder = browser.parentPath(file);
-      saveName = options.current_name !== undefined ? String(options.current_name) : (file ? file.slice(file.lastIndexOf("/") + 1) : "");
+      saveName = options.current_name !== undefined ? String(options.current_name) : (file ? Paths.leaf(file) : "");
       _nameBeforeEdit = saveName;
       currentFilter = options.current_filter || (options.filters && options.filters.length ? options.filters[0] : null);
       var values = {};
@@ -405,9 +405,9 @@ Scope {
         root._openNameEdited = false;
     }
     function onChosen(path) {
-      if (root.method === "save" && requestSelection.selectedPaths.length === 1 && requestSelection.selectedPaths[0] === path) {
+      if (root.method === "save" && Paths.nameIsText(path) && requestSelection.selectedPaths.length === 1 && requestSelection.selectedPaths[0] === path) {
         root._saveNameEdited = false;
-        root.saveName = path.slice(path.lastIndexOf("/") + 1);
+        root.saveName = Paths.leaf(path);
       }
     }
   }
@@ -487,12 +487,13 @@ Scope {
   FileWorker {
     id: nameCheck
   }
-  readonly property string _nameCode: `
+  readonly property string _nameCode: Paths.readerCode(Quickshell.shellDir, `
 import json, os, sys
 path, original, proposed, accepting = json.loads(sys.argv[1])
+path = path_bytes(path)
 preserve = os.path.lexists(path) if accepting else os.path.isdir(path)
 print(json.dumps({'name': original if preserve else proposed}))
-`
+`)
 
   function _acceptResolved(resolvedPaths, typedFolder) {
     if (_settled || busy || _pendingReplace)
@@ -514,7 +515,7 @@ print(json.dumps({'name': original if preserve else proposed}))
         _errorText = I18n.tr("widgets.file-picker.invalid-name");
         return;
       }
-      paths = names.map(name => (folder === "/" ? "" : folder) + "/" + name);
+      paths = names.map(name => Paths.join(folder, name));
     }
     var selectedChoices = [];
     for (var choice of choices) {
@@ -530,7 +531,7 @@ print(json.dumps({'name': original if preserve else proposed}))
     }
     var uris = [];
     for (var path of paths) {
-      var converted = PortalPaths.pathToUri(path);
+      var converted = Paths.uri(path);
       if (!converted.ok) {
         _errorText = converted.error;
         _finish(2, {});
@@ -555,17 +556,19 @@ print(json.dumps({'name': original if preserve else proposed}))
   // Read-only validation; saves return destinations without creating files.
   // A check is stopped when its input changes, so it cannot accept a changed name,
   // folder or selection, or revive a cancelled request.
-  readonly property string _validateCode: `
+  readonly property string _validateCode: Paths.readerCode(Quickshell.shellDir, `
 import json, os, sys
 mode, directory, folder, paths = json.loads(sys.argv[1])
 try:
+    folder = path_bytes(folder)
     if not os.path.isdir(folder):
         raise ValueError('folder-missing')
     if not os.access(folder, os.R_OK | os.X_OK):
         raise ValueError('folder-unreadable')
     replacements = []
     writable = True
-    for path in paths:
+    for value in paths:
+        path = path_bytes(value)
         if mode == 'open':
             if not (os.path.isdir(path) if directory else os.path.isfile(path)):
                 raise ValueError('wrong-kind')
@@ -578,11 +581,11 @@ try:
             if os.path.lexists(path):
                 if not os.path.isfile(path) or not os.access(path, os.W_OK):
                     raise ValueError('cannot-replace')
-                replacements.append(path)
+                replacements.append(value)
     print(json.dumps({'ok': True, 'replacements': replacements, 'writable': writable}))
 except (ValueError, OSError) as e:
     print(json.dumps({'ok': False, 'error': str(e)}))
-`
+`)
 
   FileWorker {
     id: selectionCheck

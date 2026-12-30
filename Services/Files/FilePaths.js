@@ -1,5 +1,35 @@
 .pragma library
+.import Fio 1.0 as Fio
 .import "../../Helpers/PortalPaths.js" as PortalPaths
+
+// One location value: text when it round-trips, otherwise the exact URI.
+function pathString(location) {
+    var text = location.text;
+    return !text.includes("\ufffd") || Fio.Files.location(text).uri === location.uri ? text : location.uri;
+}
+
+function isText(path) { return path.startsWith("/"); }
+
+function nameIsText(path) {
+    var location = Fio.Files.location(path);
+    return location.valid && location.parent.child(location.name).uri === location.uri;
+}
+
+// Image/media libraries require a text path; our own text reader does not.
+function canDecode(path) { return isText(path); }
+
+function uri(path) {
+    if (isText(path)) return PortalPaths.pathToUri(path);
+    var decoded = PortalPaths.uriToPath(path);
+    var location = Fio.Files.location(path);
+    return (decoded.ok || decoded.error === "invalid UTF-8") && location.valid
+        ? {ok: true, uri: location.uri} : {ok: false, error: "local-path-only"};
+}
+
+function readerCode(shellDir, code) {
+    return "import sys\nsys.path.insert(0, " + JSON.stringify(shellDir + "/Scripts/python/src/filechooser")
+        + ")\nfrom locations import path_bytes, path_value\n" + code;
+}
 
 function comparePriorityPaths(paths, lhs, rhs) {
     return Number(paths.has(rhs)) - Number(paths.has(lhs));
@@ -31,13 +61,15 @@ function names(text, multiple) {
 function local(text, base, home) {
     if (!text || text.includes("\u0000")) return {ok: false, error: "invalid-name"};
     if (/^[a-z][a-z0-9+.-]*:\/\//i.test(text)) {
-        var uri = PortalPaths.uriToPath(text);
-        if (!uri.ok) return {ok: false, error: "local-path-only"};
-        text = uri.path;
+        var converted = uri(text);
+        if (!converted.ok) return {ok: false, error: "local-path-only"};
+        return {ok: true, path: pathString(Fio.Files.location(converted.uri))};
     }
     if (text === "~" || text.startsWith("~/")) text = home + text.slice(1);
     else if (text.startsWith("~")) return {ok: false, error: "local-path-only"};
-    if (!text.startsWith("/")) text = base + "/" + text;
+    if (!text.startsWith("/")) text = join(base, text);
+    if (!text) return {ok: false, error: "invalid-name"};
+    if (!isText(text)) return {ok: true, path: text};
     var parts = [];
     for (var part of text.split("/")) {
         if (!part) continue;
@@ -54,12 +86,23 @@ function quote(values) {
     return values.map(value => '"' + value.replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '"').join(" ");
 }
 
-function parent(path) { return path.slice(0, path.lastIndexOf("/")) || "/"; }
-function leaf(path) { return path.slice(path.lastIndexOf("/") + 1); }
-function join(folder, name) { return (folder === "/" ? "" : folder) + "/" + name; }
+function parent(path) { return pathString(Fio.Files.location(path).parent); }
+function leaf(path) {
+    return path.startsWith("file:") ? Fio.Files.location(path).name : path.slice(path.lastIndexOf("/") + 1);
+}
+function join(folder, name) {
+    var encoded = isText(folder) ? null : PortalPaths.pathToUri("/" + name);
+    return encoded && !encoded.ok ? "" : (folder === "/" ? "" : folder) + "/" + (encoded ? encoded.uri.slice(8) : name);
+}
 
 function breadcrumbs(path, home) {
     if (!path) return [];
+    if (!isText(path)) {
+        var location = Fio.Files.location(path);
+        return location.ancestors.concat([location]).map(part => ({
+            name: part.isRoot ? "/" : part.name, path: pathString(part)
+        }));
+    }
     var inside = path === home || path.startsWith(home === "/" ? "/" : home + "/");
     var result = [{name: inside ? "Home" : "/", path: inside ? home : "/"}];
     var current = inside ? home : "";
