@@ -1648,7 +1648,7 @@ ET.ElementTree(root).write(target, encoding='unicode')
     OperationCases.build(root, PortalPaths, OperationState);
     OperationFileCases.build(root, PortalPaths, I18n);
     ViewCases.build(root, PortalPaths, FileChooserMemory);
-    ListingCases.build(root, fileBrowser, selection, Files, PortalPaths, FileTypes);
+    ListingCases.build(root, fileBrowser, selection, Files, PortalPaths, FileTypes, FilePlaces);
   }
 
   Component.onCompleted: {

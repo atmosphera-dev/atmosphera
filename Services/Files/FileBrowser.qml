@@ -175,8 +175,7 @@ Scope {
       path: currentPath,
       restore: null,
       published: rereading,
-      refresh: rereading,
-      refreshed: false
+      refresh: rereading
     };
     _navigation = navigation;
     _status = navigation.refresh ? "ready" : "loading";
@@ -186,12 +185,7 @@ Scope {
       directoryModel.path = target;
     else
       directoryModel.refresh();
-    // A request containing ".." may name the already-loaded physical folder.
-    if (_navigation === navigation && directoryModel.status === Fio.DirectoryModel.Ready) {
-      navigation.refresh = true;
-      navigation.published = true;
-      _status = "ready";
-    }
+    _sourceStateChanged();
     return navigation;
   }
 
@@ -255,8 +249,17 @@ Scope {
         _complete(navigation, false, directoryModel.error);
       else if (navigation.refresh && directoryModel.stale && !directoryModel.refreshing)
         _complete(navigation, false, directoryModel.refreshError);
-      else if (navigation.published && (!navigation.refresh || (navigation.refreshed && !directoryModel.refreshing)) && listingSettled)
-        _complete(navigation, true, null);
+      else if (directoryModel.status === Fio.DirectoryModel.Ready && !directoryModel.refreshing && !directoryModel.arranging) {
+        // A first-time spelling such as child/.. can finish without resetting
+        // the rows. Ready is the requested read's outcome; loadedPath tells us
+        // whether it is the folder already published, without rewriting "..".
+        if (!navigation.published && pathString(directoryModel.loadedPath) === currentPath) {
+          _publish();
+          _rowsChanged();
+        }
+        if (navigation.published && listingSettled)
+          _complete(navigation, true, null);
+      }
     }
     // A refresh of the old folder must not interfere with a new navigation.
     if (_navigation || directoryModel.status === Fio.DirectoryModel.Loading)
@@ -287,8 +290,6 @@ Scope {
   }
 
   function _refreshed() {
-    if (_navigation && _navigation.refresh)
-      _navigation.refreshed = true;
     _rowsChanged();
     _sourceStateChanged();
   }

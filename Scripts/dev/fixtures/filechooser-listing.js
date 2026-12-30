@@ -1,6 +1,20 @@
 .import "../../../Services/Files/FileBrowserState.js" as State
 
-function build(root, browser, selection, Files, Paths, Types) {
+function navigationOrder(types) {
+    return ["leaving", "path", "status", "listing", "finished"].every(type => types.includes(type))
+        && types.indexOf("leaving") < types.indexOf("path")
+        && types.indexOf("path") < types.lastIndexOf("status")
+        && types.lastIndexOf("status") < types.indexOf("listing")
+        && types.indexOf("listing") < types.indexOf("finished");
+}
+
+function historyOrder(types) {
+    return ["listing", "restored", "finished"].every(type => types.includes(type))
+        && types.indexOf("listing") < types.indexOf("restored")
+        && types.indexOf("restored") < types.indexOf("finished");
+}
+
+function build(root, browser, selection, Files, Paths, Types, Places) {
     var folder = root.aux + "/listing";
     var events = [], finished = [], watch = false, view;
     var viewSnapshots = [];
@@ -34,6 +48,16 @@ function build(root, browser, selection, Files, Paths, Types) {
         return b && b.status === "ready" && b.listingSettled && !b.refreshing && !b._navigation;
     }
     root.step(settled, function() {
+        for (let spec of [
+            ["navigation", navigationOrder, ["leaving", "path", "status", "listing", "finished"]],
+            ["history", historyOrder, ["listing", "restored", "finished"]]
+        ]) {
+            root.same("listing." + spec[0] + "-order-present", spec[1](spec[2]), true);
+            for (let missing of spec[2])
+                root.same("listing." + spec[0] + "-order-missing-" + missing,
+                    spec[1](spec[2].filter(type => type !== missing)), false);
+            root.same("listing." + spec[0] + "-order-reversed", spec[1](spec[2].slice().reverse()), false);
+        }
         root.same("listing.navigation-path", [
             State.navigationPath("~", "/home/me"), State.navigationPath("~/one", "/home/me"),
             State.navigationPath("/a#?%", "/home/me"), State.navigationPath("file:///a%FF", "/home/me"),
@@ -98,7 +122,7 @@ function build(root, browser, selection, Files, Paths, Types) {
     });
     root.step(settled, function() {
         root.same("listing.special-files", rows().map(row => row.name),
-            ["a", "alias", "b", "file-link", "hash#question?percent%.txt", "invalid\ufffd.txt", "invalid\ufffd.txt", "literal\ufffd.txt", "target.txt"]);
+            ["a", "alias", "b", "same-a", "file-link", "hash#question?percent%.txt", "invalid\ufffd.txt", "invalid\ufffd.txt", "literal\ufffd.txt", "target.txt"]);
         var twins = rows().filter(row => row.name === "invalid\ufffd.txt");
         root.same("listing.invalid-utf8-identities", twins.map(row => row.path).sort(),
             [folder + "/invalid\ufffd.txt", Paths.pathToUri(folder).uri + "/invalid%FF.txt"].sort());
@@ -131,15 +155,10 @@ function build(root, browser, selection, Files, Paths, Types) {
     });
     root.step(settled, function() {
         var types = events.map(event => event.type);
-        root.report("listing.navigation-event-order",
-            types.indexOf("leaving") >= 0 && types.indexOf("leaving") < types.indexOf("path")
-            && types.indexOf("path") < types.lastIndexOf("status")
-            && types.lastIndexOf("status") < types.indexOf("listing")
-            && types.indexOf("listing") < types.indexOf("finished"),
-            events);
+        root.report("listing.navigation-event-order", navigationOrder(types), events);
         root.same("listing.old-rows-before-leaving", events.find(event => event.type === "leaving").selected, [folder + "/target.txt"]);
         root.same("listing.old-listing-before-leaving", events.find(event => event.type === "leaving").names,
-            ["a", "alias", "b", "file-link", "hash#question?percent%.txt", "invalid\ufffd.txt", "invalid\ufffd.txt", "literal\ufffd.txt", "target.txt"]);
+            ["a", "alias", "b", "same-a", "file-link", "hash#question?percent%.txt", "invalid\ufffd.txt", "invalid\ufffd.txt", "literal\ufffd.txt", "target.txt"]);
         root.same("listing.new-path-has-new-rows", events.find(event => event.type === "path").names, ["child", "needle.txt"]);
         root.report("listing.navigation-token", finished.length === 1 && finished[0].navigation === navigation && finished[0].ready, finished.length);
         root.report("listing.bound-view-during-switch", viewSnapshots.length > 0 && viewSnapshots.every(function(snapshot) {
@@ -152,8 +171,7 @@ function build(root, browser, selection, Files, Paths, Types) {
     });
     root.step(settled, function() {
         var types = events.map(event => event.type);
-        root.report("listing.history-event-order", types.indexOf("listing") < types.indexOf("restored")
-            && types.indexOf("restored") < types.indexOf("finished"), events);
+        root.report("listing.history-event-order", historyOrder(types), events);
         root.same("listing.history-restores-selection-cursor", [selection.selectedPaths, browser.entry(selection.cursor).path],
             [[folder + "/target.txt"], folder + "/target.txt"]);
         watch = false;
@@ -199,6 +217,31 @@ function build(root, browser, selection, Files, Paths, Types) {
             finished[0].ready, events.filter(event => event.type === "path").length,
             events.filter(event => event.type === "status" && event.status === "loading").length],
             [folder + "/a", true, true, 0, 0]);
+    });
+    // First-time aliases have no model reset. The model's settled outcome, not
+    // whether reset happened, must finish each token without changing history.
+    for (let alias of ["/a/child/..", "/same-a/child/.."]) {
+        root.step(settled, function() {
+            finished = [];
+            events = [];
+            navigation = browser.navigate(folder + alias);
+            root.same("listing.first-alias-async-" + alias, finished.length, 0);
+        });
+        root.step(() => browser.directory.status === 2 && !browser.directory.refreshing && !browser.directory.arranging, function() {
+            root.same("listing.first-alias-finishes-" + alias,
+                [browser.status, browser._navigation === null, finished.length, browser.currentPath],
+                ["ready", true, 1, folder + "/a"]);
+            root.report("listing.first-alias-token-" + alias,
+                finished.length === 1 && finished[0].navigation === navigation && finished[0].ready, finished.length);
+            root.same("listing.first-alias-no-reset-" + alias,
+                events.filter(event => ["leaving", "path"].includes(event.type)), []);
+            // Keep the red proof bounded: the next real navigation replaces a
+            // stuck token, rather than waiting for a test-only elapsed ceiling.
+            if (browser._navigation)
+                browser.navigate(folder + "/a");
+        });
+    }
+    root.step(settled, function() {
         browser.navigate(folder + "/missing");
     });
     root.step(() => browser.status === "error" && browser.listingSettled, function() {
@@ -305,4 +348,58 @@ function build(root, browser, selection, Files, Paths, Types) {
         browser.navigate(root.base);
     });
     root.step(settled, function() { view.destroy(); });
+    for (let alias of ["/a/child/..", "/same-a/child/.."]) {
+        root.step(() => !Places.loading, function() {
+            Places.addFavorite(folder + alias);
+        });
+        root.step(() => !Places.loading && Places.isFavorite(folder + alias), function() {
+            root.createRequest("open", {current_folder: Paths.encodeBytePath(folder + "/a").bytes}, "unit.alias-bookmark");
+        });
+        root.step(requestSettled, function() {
+            var bookmark = Places.favorites.find(entry => entry.path === folder + alias);
+            navigation = root.request.browser.navigate(bookmark.path);
+        });
+        root.step(() => root.request.browser.directory.status === 2 && !root.request.browser.directory.refreshing && !root.request.browser.directory.arranging, function() {
+            root.same("listing.bookmark-alias-finished-" + alias,
+                [root.request.browser.currentPath, root.request.busy, root.request.browser._navigation],
+                [folder + "/a", false, null]);
+            root.request.cancel();
+            Places.removeFavorite(folder + alias);
+        });
+        root.step(() => !Places.loading, function() {
+            root.createRequest("open", {current_folder: Paths.encodeBytePath(folder + "/a").bytes}, "unit.alias-typed");
+        });
+        root.step(requestSettled, function() {
+            root.request.submitPath(folder + alias, "location");
+        });
+        root.step(() => requestSettled() && !root.request.busy, function() {
+            root.same("listing.typed-alias-finished-" + alias,
+                [root.request.browser.currentPath, root.request.browser._navigation, root.request.settled],
+                [folder + "/a", null, false]);
+            root.request.cancel();
+        });
+    }
+    root.step(() => !Places.loading, function() {
+        root.createRequest("open", {current_folder: Paths.encodeBytePath(folder).bytes}, "unit.alias-elsewhere");
+    });
+    root.step(requestSettled, function() {
+        root.request.submitPath(folder + "/alias/..", "location");
+    });
+    root.step(() => requestSettled() && !root.request.busy, function() {
+        root.same("listing.typed-alias-physical-parent", root.request.browser.currentPath, folder + "/a");
+        root.request.cancel();
+    });
+    root.step(settled, function() {
+        browser.navigate(root.aux + "/mime-filter");
+        browser.nameFilter = ["Images", [[1, "image/*"]]];
+    });
+    root.step(settled, function() {
+        root.same("listing.image-wildcard-excludes-pdf", rows().map(row => row.name), ["picture.png"]);
+        browser.nameFilter = ["PDF image alias", [[1, "image/pdf"]]];
+    });
+    root.step(settled, function() {
+        root.same("listing.exact-image-pdf-alias", rows().map(row => row.name), ["document.pdf"]);
+        browser.nameFilter = null;
+        browser.navigate(root.base);
+    });
 }

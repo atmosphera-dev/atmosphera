@@ -124,6 +124,7 @@ def main():
     with open(raw_name, "wb") as output_file:
         output_file.write(b"raw name, distinct identity")
     (listing / "alias").symlink_to(listing / "a/child", target_is_directory=True)
+    (listing / "same-a").symlink_to(listing / "a", target_is_directory=True)
     (listing / "broken").symlink_to(listing / "missing")
     (listing / "file-link").symlink_to(listing / "target.txt")
     os.mkfifo(listing / "pipe")
@@ -131,6 +132,11 @@ def main():
     with socket.socket(socket.AF_UNIX) as endpoint:
         endpoint.bind(str(listing / "socket"))
     (listing / "b/target.txt").write_text("intended selection")
+    mime_filter = aux / "mime-filter"
+    mime_filter.mkdir()
+    (mime_filter / "document.pdf").write_bytes(b"%PDF-1.4\n%%EOF\n")
+    (mime_filter / "picture.png").write_bytes(bytes.fromhex(
+        "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489"))
     for number in range(20000):
         (listing / "b" / f"bulk{number:05d}.txt").touch()
     links = aux / "path-links"
@@ -312,6 +318,17 @@ def main():
     required.update(f"listing.priority-{key}-{descending}" for key in ("name", "size", "type", "modified") for descending in ("false", "true"))
     required.update(f"listing.stored-count-{key}-{descending}" for key in ("name", "size", "type", "modified") for descending in ("false", "true"))
     required.update(f"listing.applied-query-{kind}-{attempt}" for kind in ("navigation", "history") for attempt in range(3))
+    required.update("listing." + name for name in (
+        "image-wildcard-excludes-pdf", "exact-image-pdf-alias", "typed-alias-physical-parent"))
+    for alias in ("/a/child/..", "/same-a/child/.."):
+        required.update("listing." + name + alias for name in (
+            "first-alias-async-", "first-alias-finishes-", "first-alias-token-",
+            "first-alias-no-reset-", "bookmark-alias-finished-", "typed-alias-finished-"))
+    for kind, events in (("navigation", ("leaving", "path", "status", "listing", "finished")),
+                         ("history", ("listing", "restored", "finished"))):
+        required.add(f"listing.{kind}-order-present")
+        required.add(f"listing.{kind}-order-reversed")
+        required.update(f"listing.{kind}-order-missing-{event}" for event in events)
     missing = sorted(required - {case["case"] for case in cases})
     required_media = {"playback." + name for name in ("initial", "inactive-intents", "volume-low", "volume-high", "volume-step", "invalid-volume", "times", "autoplay", "seek-low", "seek-high", "close-stops", "close-destroys-engine")}
     required_labels = {"labels." + name for name in ("extension-attached", "dots", "long-word", "cjk", "extension-only", "two-lines-only")}
