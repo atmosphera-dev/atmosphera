@@ -1,7 +1,8 @@
 """Guest-only real folder-read gate shared by the chooser regressions.
 
 Needs c++, pkg-config, fuse3 headers, fusermount3 and usable /dev/fuse. The
-read-only mount and backing files live in the case's disk-backed workspace.
+mount and backing files live in the case's disk-backed workspace. Mutations
+are opt-in; unlink, rename and rmdir are available, but only unlink can be held.
 No application code or libc calls are replaced. FUSE reports the blocked
 caller's thread ID; waiting for its exit proves the released read has ended.
 """
@@ -12,15 +13,17 @@ import time
 
 
 class FolderReadGate:
-    def __init__(self, base):
+    def __init__(self, base, mount=None, mutations=False):
         self.base = base
-        self.backing, self.mount = base / 'backing', base / 'mount'
+        self.backing, self.mount = base / 'backing', mount or base / 'mount'
         self.backing.mkdir(parents=True)
-        self.mount.mkdir()
+        self.mount.mkdir(exist_ok=True)
         self.log = base / 'gate.log'
         self.readers = {}
         self.offsets = {}
         self.process = None
+        self.mutations = mutations
+        self.mutation_offsets = {}
 
     def wait(self, read, label):
         # The gate outlives the shell during cleanup, so its waits must not
@@ -43,7 +46,7 @@ class FolderReadGate:
         (self.base / 'build.log').write_text(build.stdout + build.stderr)
         build.check_returncode()
         with self.log.open('w') as log:
-            self.process = subprocess.Popen([str(binary), str(self.backing), str(self.mount)],
+            self.process = subprocess.Popen([str(binary), str(self.backing), str(self.mount)] + (['mutations'] if self.mutations else []),
                                             stdin=subprocess.PIPE, stdout=log, stderr=subprocess.STDOUT, text=True)
         self.wait(lambda: 'ready' in self.lines(), 'folder gate mount ready')
 
@@ -97,3 +100,19 @@ class FolderReadGate:
             self.process.wait(timeout=20)
         assert not os.path.ismount(self.mount), f'gate mount leaked: {self.mount}'
         self.process = None
+
+    def hold_mutation(self, kind, path):
+        assert self.mutations and kind == 'unlink'
+        key = kind + ' /' + str(Path(path).relative_to(self.mount))
+        self.mutation_offsets[key] = len(self.lines())
+        self.command('hold ' + key)
+        return key
+
+    def mutation_held(self, key):
+        return self.wait(lambda: any(line.startswith('held-mutation ') and line.split(' ', 2)[2] == key
+                                     for line in self.lines()[self.mutation_offsets[key]:]), f'held {key}')
+
+    def release_mutation(self, key):
+        self.command('release ' + key)
+        self.wait(lambda: 'finished-mutation ' + key + ' 0' in self.lines()[self.mutation_offsets[key]:],
+                  f'finished {key}')

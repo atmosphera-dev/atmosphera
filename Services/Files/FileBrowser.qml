@@ -116,8 +116,9 @@ Scope {
   onListingSettledChanged: _sourceStateChanged()
 
   function _flushListing() {
-    // Do not reconcile a partial navigation or a rename before Fio has emitted
-    // entryRenamed. Every caller reaches here through the event queue.
+    // Fio holds only the rename's two names (with its own progress expiry).
+    // entryRenamed maps them before this queued edge; delete/trash never hold
+    // unrelated listing changes, selection, cursor or preview reconciliation.
     if (!_listingPending || _navigation || !listingSettled)
       return;
     _listingPending = false;

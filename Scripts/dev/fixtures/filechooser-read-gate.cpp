@@ -1,4 +1,5 @@
-// Test-only, read-only passthrough filesystem. No product/library interception.
+// Test-only passthrough filesystem. Writes are opt-in and limited to native
+// unlink/rename/rmdir. Only nested unlink is held: it doesn't lock the shown folder.
 #define FUSE_USE_VERSION 312
 #include <fuse3/fuse.h>
 #include <cerrno>
@@ -13,6 +14,7 @@
 #include <set>
 #include <string>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <thread>
 #include <unistd.h>
 
@@ -34,9 +36,9 @@ void commands() {
     while (std::getline(std::cin, line)) {
         {
             std::lock_guard lock(mutex);
-            if (line.starts_with("hold /"))
+            if (line.starts_with("hold /") || line.starts_with("hold unlink /"))
                 held.insert(line.substr(5));
-            else if (line.starts_with("release /"))
+            else if (line.starts_with("release /") || line.starts_with("release unlink /"))
                 held.erase(line.substr(8));
             else if (line == "release-all")
                 held.clear();
@@ -121,6 +123,35 @@ int closeFile(const char *, fuse_file_info *info) {
     return close(int(info->fh)) < 0 ? -errno : 0;
 }
 
+void waitMutation(const std::string &key) {
+    std::unique_lock lock(mutex);
+    if (held.contains(key)) {
+        report("held-mutation " + std::to_string(fuse_get_context()->pid) + " " + key);
+        changed.wait(lock, [&] { return !held.contains(key); });
+    }
+}
+
+int mutationResult(const std::string &key, int result) {
+    const int code = result < 0 ? -errno : 0;
+    report("finished-mutation " + key + " " + std::to_string(code));
+    return code;
+}
+
+int unlinkFile(const char *path) {
+    const std::string key = "unlink " + std::string(path);
+    waitMutation(key);
+    return mutationResult(key, unlink(realPath(path).c_str()));
+}
+
+int renameFile(const char *from, const char *to, unsigned flags) {
+    return syscall(SYS_renameat2, AT_FDCWD, realPath(from).c_str(),
+                   AT_FDCWD, realPath(to).c_str(), flags) < 0 ? -errno : 0;
+}
+
+int removeFolder(const char *path) {
+    return rmdir(realPath(path).c_str()) < 0 ? -errno : 0;
+}
+
 void *initialize(fuse_conn_info *connection, fuse_config *config) {
     connection->want |= connection->capable & FUSE_CAP_PARALLEL_DIROPS;
     config->entry_timeout = config->negative_timeout = config->attr_timeout = 0;
@@ -130,7 +161,7 @@ void *initialize(fuse_conn_info *connection, fuse_config *config) {
 } // namespace
 
 int main(int argc, char **argv) {
-    if (argc != 3)
+    if (argc != 3 && (argc != 4 || std::string(argv[3]) != "mutations"))
         return 2;
     backing = argv[1];
     fuse_operations operations{};
@@ -144,10 +175,15 @@ int main(int argc, char **argv) {
     operations.open = openFile;
     operations.read = readFile;
     operations.release = closeFile;
+    if (argc == 4) {
+        operations.unlink = unlinkFile;
+        operations.rename = renameFile;
+        operations.rmdir = removeFolder;
+    }
     std::thread(commands).detach();
     char foreground[] = "-f", option[] = "-o";
-    // No write callbacks are provided. Do not set MS_RDONLY: save validation
-    // must still see the backing folder's permissions without creating a file.
+    // Default remains read-only. Do not set MS_RDONLY: save validation must
+    // still see backing permissions without creating a file.
     char settings[] = "fsname=filechooser-read-gate,subtype=filechooser-read-gate";
     char *args[] = {argv[0], argv[2], foreground, option, settings};
     return fuse_main(5, args, &operations, nullptr);

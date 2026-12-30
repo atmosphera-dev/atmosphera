@@ -125,10 +125,15 @@ captures only the initial tree for diagnosis and is not a full verification.
 
 ## File operations
 
-The guest needs `wl-clipboard` and GLib's `gio` command, matching the runtime
-package dependencies. The unit runner also exercises the JSON mutation worker
-against real files, Trash metadata/collisions, permission errors, no-clobber
-rename, identity-checked permanent deletion and symlink-safe recursive deletion.
+The guest needs `wl-clipboard` and the Fio QML module with `kind`, `targetKind`,
+`arranging` and `remove(entries, {refuseMounts: true}, owner)`. The unit runner
+calls the chooser's real `FileOperations` against files and independently checks
+bytes, Trash metadata/collisions, permission errors, no-clobber rename,
+identity-checked deletion, symlink-safe recursion and whole-batch mount refusal.
+Units, reliability and command-children also need `c++`, `pkg-config`, fuse3
+headers, `fusermount3` and usable `/dev/fuse` inside the assigned guest/private
+namespace. Their task-owned FUSE mounts hold real reads or nested unlinks, not
+application results. Files, mounts and build outputs stay in disk-backed TMPDIR.
 The UI runner includes native keyboard/mouse file operations. For iteration only,
 `--operations-only` runs that partition with the same isolation/runtime gates;
 omit it for the full pre-commit proof. Native AT-SPI coverage includes action

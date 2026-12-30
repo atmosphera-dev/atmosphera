@@ -2670,6 +2670,7 @@
       "operation-mounted": "A drive or network share is mounted inside this folder. Unmount it first. Nothing was deleted.",
       "operation-unavailable": "Couldn't complete the operation. Try again or choose another location.",
       "operation-trash": "Couldn't move this item to Trash. Nothing was permanently deleted.",
+      "operation-look": "Check what is left: {places}.",
       "operation-clipboard": "Couldn't copy the path. Try again.",
       "no-matches": "No matches for \"{text}\"",
       "file-information": "File information",

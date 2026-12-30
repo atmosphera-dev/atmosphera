@@ -15,6 +15,7 @@ import wave
 from filechooser_regression import desktop_fixture
 from filechooser_isolation import enter, guest, profile_env
 from filechooser_profile import current_profile, workspace, exact_source, profile_argument
+from filechooser_operation_files import prepare as prepare_operations, operation_mounts, CASES as OPERATION_FILE_CASES
 PREFIX = "FILECHOOSER_UNITS|"
 ERRORS = re.compile(r"TypeError|ReferenceError|Cannot assign|Binding loop|Failed to load configuration|is not a type|Unable to assign|Error:")
 
@@ -26,8 +27,23 @@ def queue_callback_errors(log):
     return [line for line in lines if not expected.search(line)], warnings
 
 
+def enter_with_operation_mounts():
+    # Mount outside the private user namespace, then inherit those real drives.
+    # The outer controller owns their lifetime even when a shell check fails.
+    if "FILECHOOSER_ISOLATION" in os.environ:
+        enter()
+        return
+    output = Path(sys.argv[sys.argv.index("--output") + 1])
+    current_profile().verify(private=False)
+    current_profile().prepare_roots()
+    root = current_profile().runtime / (output.name + "-operation-files")
+    prepare_operations(root)
+    with operation_mounts(root.with_name(root.name + "-gates"), root):
+        enter()
+
+
 def main():
-    enter()
+    enter_with_operation_mounts()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
@@ -46,8 +62,8 @@ def main():
     shell = runtime / "shell"
     shutil.copytree(source, shell, symlinks=True)
     probe = shell / "filechooser-units.qml"
-    probe_text = (source / "Scripts/dev/fixtures/filechooser-units.qml").read_text().replace('"../../../Helpers/', '"Helpers/')
-    for name in ("filechooser-icon-cases.js", "filechooser-listing.js", "filechooser-extensions.js", "filechooser-navigation.js", "filechooser-paths.js", "filechooser-operations.js", "filechooser-views.js", "filechooser-places.js"):
+    probe_text = (source / "Scripts/dev/fixtures/filechooser-units.qml").read_text().replace('"../../../Helpers/', '"Helpers/').replace('"../../../Services/', '"Services/')
+    for name in ("filechooser-icon-cases.js", "filechooser-listing.js", "filechooser-extensions.js", "filechooser-navigation.js", "filechooser-paths.js", "filechooser-operations.js", "filechooser-operation-files.js", "filechooser-views.js", "filechooser-places.js"):
         probe_text = probe_text.replace('"' + name + '"', '"Scripts/dev/fixtures/' + name + '"')
     probe.write_text(probe_text)
     fixtures = runtime / "fixtures"
@@ -167,19 +183,18 @@ def main():
         schemes.append({"name": "mascot-" + mode, "colors": colors})
     env = dict(profile_env(profile), FILECHOOSER_ICON_SCHEMES=json.dumps(schemes),
                QT_FORCE_STDERR_LOGGING="1", FILECHOOSER_UNIT_ROOT=str(fixtures), FILECHOOSER_UNIT_AUX=str(aux),
+               FILECHOOSER_OPERATION_FIXTURE=str(shell / "Scripts/dev/filechooser_operation_files.py"),
+               FILECHOOSER_OPERATION_ROOT=str(runtime.with_name(runtime.name + "-operation-files")),
                ATMOSPHERA_DEBUG="0")
-    operation_tests = subprocess.run([sys.executable, "-B", str(source / "Scripts/dev/filechooser-operations-test.py"), str(runtime / "operation-files")],
-                                    env=env, capture_output=True, text=True, timeout=90)
-    (output / "operations-filesystem.log").write_text(operation_tests.stdout + operation_tests.stderr)
     bookmark_tests = subprocess.run([sys.executable, "-B", str(source / "Scripts/dev/filechooser-bookmarks-test.py"), str(runtime / "bookmark-files")],
                                     env=env, capture_output=True, text=True, timeout=90)
     (output / "bookmarks-filesystem.log").write_text(bookmark_tests.stdout + bookmark_tests.stderr)
     runs = []
     for mode in ("main", "reload"):
         try:
-            process = subprocess.run(["timeout", "--kill-after=5s", "90", "qs", "-p", str(probe)],
+            process = subprocess.run(["timeout", "--kill-after=5s", "180", "qs", "-p", str(probe)],
                                      cwd=shell, env=dict(env, FILECHOOSER_UNIT_RELOAD="1" if mode == "reload" else "0"),
-                                     capture_output=True, text=True, timeout=100)
+                                     capture_output=True, text=True, timeout=190)
         except subprocess.TimeoutExpired as error:
             def decoded(value):
                 return value.decode(errors="replace") if isinstance(value, bytes) else value or ""
@@ -197,7 +212,6 @@ def main():
     cases = [row for row in rows if "case" in row]
     cases.append(dict(case="queue.callback-error-logged", **{"pass": len(queue_warnings) == 1},
                       actual=queue_warnings))
-    cases += json.loads(operation_tests.stdout) if operation_tests.returncode == 0 else [dict(case="operations.filesystem", **{"pass": False})]
     cases += json.loads(bookmark_tests.stdout) if bookmark_tests.returncode == 0 else [dict(case="bookmarks.filesystem", **{"pass": False})]
     complete = sum(row.get("complete") is True for row in rows) == 2
     failures = [row for row in cases if not row["pass"]]
@@ -234,6 +248,7 @@ def main():
         "cursor", "current-item", "places-refreshed", "places-menu", "menu-forward", "menu-back"))
     required.update(("queue.view-rename-started", "queue.view-editor-started",
                      "queue.viewport-restored", "queue.folder-editor-selected"))
+    required.update(f"operations.destroy-settled-{i}" for i in range(8))
     required.update("folder-browser." + case for case in ("start", "directory-activation", "location", "file-activation",
                     "view-mode", "reject-file-location", "navigation-clears-error", "presentation-starts", "instance-api"))
     required.update("folder-browser." + case for case in ("location-key-delivered", "escape-dismisses-completion",
@@ -259,6 +274,22 @@ def main():
     required.update("extensions.unknown-" + kind + suffix for kind in ("numeric", "text") for suffix in ("-suffix-preserved", "-suffix-append"))
     required.update("operations." + name for name in ("single-owner", "rename-model-selection-name", "rename-no-overwrite", "rename-invalid", "trash-reconciles", "delete-awaits-confirmation", "delete-decline-retains", "delete-reconciles", "create-shares-owner", "navigation-retires-intents"))
     required.add("operations.rename-filtered-out-finishes")
+    required.add("operations.rename-event-order")
+    required.add("operations.rename-noop")
+    required.update("operations.missing-row-" + kind for kind in ("rename", "inspect", "trash"))
+    required.update("operations.fs-" + name for name in OPERATION_FILE_CASES)
+    required.update(("operations.fs-partial-result-retained", "operations.fs-partial-result-items",
+                     "operations.fs-partial-result-after-preflight"))
+    required.update("operations." + name for name in (
+        "state-valid-name", "message-aliases", "message-trash-untouched", "message-trash-certain",
+        "message-mounted-untouched", "message-mounted-uncertain", "message-mounted-no-item-promise",
+        "message-mounted-look-partial", "message-mounted-look-unknown",
+        "message-fallback-look-partial", "message-fallback-look-unknown",
+        "message-done", "message-fallback", "message-create", "message-create-exists",
+        "message-look-partial", "message-look-unknown", "message-mixed",
+        "confirmation-entries", "confirmation-refuses", "inspection-missing",
+        "current-row-entries", "no-path-entries", "rename-cursor"))
+    required.update("operations.message-" + code for code in ("exists", "invalid", "permission", "missing", "changed", "mounted", "unavailable"))
     required.update("views." + name for name in ("owner", "defaults", "per-mode-zoom", "zoom-upper-bound", "zoom-lower-bound", "partial-wheel", "accumulated-wheel", "pixel-wheel", "column-adjacent-resize", "column-minima", "no-write-before-success", "persist-success", "next-request", "cancel-no-write", "sanitize"))
     required.update(("views.reload-process-consumer", "views.reload-process-columns"))
     required.add("views.no-arbitrary-dialog-cap")

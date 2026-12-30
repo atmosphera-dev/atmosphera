@@ -1,19 +1,134 @@
-function build(root, Paths) {
-    var folder = root.aux + "/operations", ops;
+function stateCases(root, State) {
+    function translate(key, values) {
+        return key + (values ? ":" + values.places : "");
+    }
+    root.same("operations.state-valid-name",
+        ["", ".", "..", "../escape", "bad\u0000name", 5, "literal#?%.txt"].map(State.validName),
+        [false, false, false, false, false, false, true]);
+    for (var code of ["exists", "invalid", "permission", "missing", "changed", "mounted", "unavailable"])
+        root.same("operations.message-" + code, State.reason("rename", code, "untouched"), code);
+    root.same("operations.message-aliases",
+        ["read-only", "name-too-long", "no-trash", "in-trash", "unsupported"].map(code => State.reason("rename", code, "untouched")),
+        ["readonly", "long", "unavailable", "unavailable", "unavailable"]);
+    root.same("operations.message-trash-untouched",
+        ["no-trash", "in-trash", "unsupported"].map(code => State.reason("trash", code, "untouched")),
+        ["trash", "trash", "trash"]);
+    root.same("operations.message-trash-certain",
+        ["partial", "unknown"].map(status => State.reason("trash", "no-trash", status)),
+        ["unavailable", "unavailable"]);
+    root.same("operations.message-mounted-untouched", State.reason("delete", "mounted", "untouched"), "mounted");
+    root.same("operations.message-mounted-uncertain",
+        ["partial", "unknown", undefined].map(status => State.reason("delete", "mounted", status)),
+        ["unavailable", "unavailable", "unavailable"]);
+    root.same("operations.message-done", State.message("trash", {status: "done"}, translate), "");
+    root.same("operations.message-fallback", State.message("rename", {status: "failed", code: "read-only"}, translate), "operation-readonly");
+    root.same("operations.message-create", State.message("create", {status: "failed", code: "missing"}, translate), "create-folder-unavailable");
+    root.same("operations.message-create-exists", State.message("create", {status: "failed", code: "exists"}, translate), "create-folder-exists");
+    for (var status of ["partial", "unknown"]) {
+        root.same("operations.message-look-" + status,
+            State.message("trash", {status: "partial", items: [
+                {status: "done"},
+                {status: status, code: "no-trash", location: {name: "a"}, places: [{text: "/one #?%"}, {text: "/two"}]}
+            ]}, translate),
+            "a: operation-unavailable operation-look:/one #?%, /two");
+        root.same("operations.message-mounted-look-" + status,
+            State.message("delete", {status: "partial", items: [
+                {status: status, code: "mounted", location: {name: "drive"}, places: [{text: "/check drive"}]}
+            ]}, translate), "drive: operation-unavailable operation-look:/check drive");
+        root.same("operations.message-fallback-look-" + status,
+            State.message("trash", {status: status, code: "mounted", places: [{text: "/check"}]}, translate),
+            "operation-unavailable operation-look:/check");
+    }
+    root.same("operations.message-mounted-no-item-promise",
+        State.message("delete", {status: "failed", code: "mounted"}, translate), "operation-unavailable");
+    root.same("operations.message-mixed", State.message("trash", {status: "partial", items: [
+        {status: "done"},
+        {status: "untouched", code: "no-trash", location: {name: "kept"}},
+        {status: "unknown", code: "changed", places: [{text: "/check"}]}
+    ]}, translate), "kept: operation-trash\noperation-changed operation-look:/check");
+    var entry = {identity: "opaque"};
+    root.same("operations.confirmation-entries", State.confirmation({status: "done", items: [{exists: true, entry: entry}]}), [entry]);
+    root.same("operations.confirmation-refuses", [
+        {status: "done", items: []},
+        {status: "done", items: [{exists: false}]},
+        {status: "partial", items: [{exists: true, entry: entry}]},
+        {status: "done", items: [{exists: true, entry: entry, code: "permission"}]},
+        {status: "done", items: [{exists: true}]}
+    ].map(State.confirmation), [null, null, null, null, null]);
+    root.same("operations.inspection-missing", State.inspectionError({status: "done", items: [
+        {exists: true, entry: entry},
+        {exists: false, location: {name: "missing"}}
+    ]}), {status: "failed", code: "missing", items: [{location: {name: "missing"}, status: "untouched", code: "missing"}]});
+}
+
+function build(root, Paths, State) {
+    var folder = root.aux + "/operations", ops, events = [], recording = false;
+    function applied() { if (recording) events.push({kind: "applied"}); }
+    function renamed() { if (recording) events.push({kind: "renamed"}); }
+    function listing() {
+        if (recording)
+            events.push({kind: "listing", paths: root.request.selection.selectedPaths.slice(),
+                cursor: root.request.browser.entry(root.request.selection.cursor)?.path || ""});
+    }
     function ready() { return root.requestReady() && (!ops || !ops.busy); }
     function choose(name) { root.request.selection.click(root.request.browser.indexOfPath(folder + "/" + name), Qt.NoModifier); }
     root.step(() => true, function() {
+        stateCases(root, State);
         root.createRequest("save", {current_folder: Paths.encodeBytePath(folder).bytes, current_name: "keep.txt"}, "unit.operations");
     });
     root.step(() => root.requestReady(), function() {
         ops = root.request.browser.operations;
         root.report("operations.single-owner", !!ops, !!ops);
+        root.same("operations.current-row-entries", ops._rows([folder + "/first.txt"]).map(row => row.path), [folder + "/first.txt"]);
+        root.same("operations.no-path-entries", ops._rows([folder + "/missing"]), []);
+        for (var kind of ["rename", "inspect", "trash"]) {
+            ops.renameError = "";
+            ops.errorText = "";
+            ops._start(kind, [folder + "/missing"], {name: "not-created"});
+            root.report("operations.missing-row-" + kind,
+                (kind === "rename" ? ops.renameError : ops.errorText) !== "", kind);
+        }
+        ops.renameError = "";
+        ops.errorText = "";
+        ops.renameApplied.connect(applied);
+        ops.renamed.connect(renamed);
+        root.request.browser.listingChanged.connect(listing);
     });
     // Old trees report red without throwing or truncating the preceding suite.
-    root.step(ready, function() { if (ops) { choose("first.txt"); ops.beginRename(); ops.rename("renamed #%.txt"); } });
+    root.step(ready, function() {
+        if (ops) {
+            choose("first.txt"); ops.beginRename();
+            recording = true;
+            ops.rename("renamed #%.txt");
+        }
+    });
     root.step(() => ready() && (!ops || root.request.browser.indexOfPath(folder + "/renamed #%.txt") >= 0), function() {
         if (!ops) return;
         root.same("operations.rename-model-selection-name", [root.request.selection.selectedPaths, root.request.saveName, ops.renaming], [[folder + "/renamed #%.txt"], "renamed #%.txt", false]);
+        root.same("operations.rename-cursor", root.request.browser.entry(root.request.selection.cursor).path, folder + "/renamed #%.txt");
+        recording = false;
+        var order = events.map(event => event.kind);
+        var changes = events.filter(event => event.kind === "listing");
+        root.report("operations.rename-event-order",
+            order.filter(kind => kind === "applied").length === 1
+            && order.filter(kind => kind === "renamed").length === 1
+            && order.indexOf("applied") < order.indexOf("renamed")
+            && changes.length > 0 && order.indexOf("renamed") < order.indexOf("listing")
+            && changes.every(event => event.paths.length === 1 && event.paths[0] === folder + "/renamed #%.txt"
+                && event.cursor === folder + "/renamed #%.txt"), events);
+        ops.renameApplied.disconnect(applied);
+        ops.renamed.disconnect(renamed);
+        root.request.browser.listingChanged.disconnect(listing);
+        // A no-op may have no native entryRenamed edge. Finished must still
+        // close the editor and preserve the consumer's exact selection/name.
+        ops.beginRename(); ops.rename("renamed #%.txt");
+    });
+    root.step(ready, function() {
+        if (!ops) return;
+        root.same("operations.rename-noop",
+            [ops.renaming, ops.renameError, root.request.selection.selectedPaths,
+             root.request.browser.entry(root.request.selection.cursor)?.path, root.request.saveName],
+            [false, "", [folder + "/renamed #%.txt"], folder + "/renamed #%.txt", "renamed #%.txt"]);
         ops.beginRename(); ops.rename("taken.txt");
     });
     root.step(() => ready() && (!ops || ops.renameError !== ""), function() {
@@ -56,9 +171,8 @@ function build(root, Paths) {
     root.step(() => root.requestReady(), function() {
         ops = root.request.browser.operations;
         if (ops) { choose("taken.txt"); ops.beginRename(); ops.rename("filtered-out.png"); }
-        root.staleStarted = Date.now();
     });
-    root.step(() => !ops || !ops.busy || Date.now() - root.staleStarted > 1500, function() {
+    root.step(() => !ops || !ops.busy, function() {
         if (ops) root.report("operations.rename-filtered-out-finishes", !ops.busy && !ops.renaming && root.request.browser.indexOfPath(folder + "/filtered-out.png") < 0, ops.busy);
         root.request.cancel();
     });

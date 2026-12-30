@@ -667,6 +667,7 @@ except (ValueError, OSError) as e:
     if (_settled)
       return;
     _settled = true;
+    requestBrowser.operations.retire();
     _checking = false;
     _nameChecking = false;
     nameCheck.stop();

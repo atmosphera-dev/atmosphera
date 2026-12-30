@@ -4,10 +4,12 @@ import QtTest
 import Quickshell
 import Quickshell.Io
 import "../../../Helpers/PortalPaths.js" as PortalPaths
+import "../../../Services/Files/FileOperationState.js" as OperationState
 import "filechooser-extensions.js" as ExtensionCases
 import "filechooser-icon-cases.js" as IconCases
 import "filechooser-listing.js" as ListingCases
 import "filechooser-navigation.js" as NavigationCases
+import "filechooser-operation-files.js" as OperationFileCases
 import "filechooser-operations.js" as OperationCases
 import "filechooser-paths.js" as PathCases
 import "filechooser-places.js" as PlaceCases
@@ -76,6 +78,18 @@ ShellRoot {
       same("browser.presentation-starts", [browser.currentPath, browser.count, browser.entryCount(), browser.entry(-1), browser.indexOfPath(root.base + "/missing")], [root.base, 5, 5, null, -1]);
       chooserPresentation.active = false;
     });
+    // Ready can unload its context immediately. Operation reconciliation must
+    // not leave a delayed callback which tries to run in that destroyed context.
+    for (let i = 0; i < 8; i++) {
+      step(() => true, function () {
+        chooserPresentation.active = true;
+      });
+      step(() => chooserPresentation.item?.browser.status === "ready", function () {
+        same("operations.destroy-settled-" + i, chooserPresentation.item.browser.operations.busy, false);
+        chooserPresentation.item.browser.navigate(root.base + "/empty");
+        chooserPresentation.active = false;
+      });
+    }
   }
 
   property var queueEvents: []
@@ -471,6 +485,10 @@ ShellRoot {
     }
   }
   readonly property bool mutationRunning: mutate.running
+  readonly property bool mutationSucceeded: mutate.succeeded
+  readonly property string operationFixture: Quickshell.env("FILECHOOSER_OPERATION_FIXTURE")
+  readonly property string operationRoot: Quickshell.env("FILECHOOSER_OPERATION_ROOT")
+  readonly property string operationData: Quickshell.env("XDG_DATA_HOME")
   function mutateFiles(code, args) {
     mutate.command = ["timeout", "5", "python3", "-c", code].concat(args);
     mutate.running = true;
@@ -1434,29 +1452,29 @@ print(count)
       fileBrowser.showHidden = false;
       root.browserQuery = "ALP";
     });
-    step(() => fileBrowser.count === 1, function () {
+    step(() => ready() && fileBrowser.count === 1, function () {
       same("filter.substring-case", names(), ["Alpha.txt"]);
       fileBrowser.nameFilter = ["PNG", [[0, "*.png"]]];
     });
-    step(() => fileBrowser.count === 0, function () {
+    step(() => ready() && fileBrowser.count === 0, function () {
       same("filter.type-intersection", names(), []);
       fileBrowser.nameFilter = null;
       root.browserQuery = "FOLD";
     });
-    step(() => fileBrowser.count === 1, function () {
+    step(() => ready() && fileBrowser.count === 1, function () {
       same("filter.folders", names(), ["folder"]);
       root.browserQuery = "hidden";
     });
-    step(() => fileBrowser.count === 0, function () {
+    step(() => ready() && fileBrowser.count === 0, function () {
       same("filter.hidden-respected", names(), []);
       fileBrowser.showHidden = true;
     });
-    step(() => fileBrowser.count === 1, function () {
+    step(() => ready() && fileBrowser.count === 1, function () {
       same("filter.hidden-opt-in", names(), [".hidden.txt"]);
       root.browserQuery = "item";
       fileBrowser.saveFilterText = "10";
     });
-    step(() => fileBrowser.count === 1, function () {
+    step(() => ready() && fileBrowser.count === 1, function () {
       same("filter.combined-substrings", names(), ["item10.png"]);
       fileBrowser.saveFilterText = "";
       fileBrowser.navigate(aux + "/documents");
@@ -1484,13 +1502,13 @@ print(count)
       request.selection.click(request.browser.indexOfPath(base + "/Alpha.txt"), Qt.NoModifier);
       request.editSaveName("A draft.txt");
     });
-    step(() => request.browser.count === 0, function () {
+    step(() => requestReady() && request.browser.count === 0, function () {
       request.browser.listingChanged();
       same("filter.save-name-revalidation", [request.saveName, request.browser.saveFilterText], ["A draft.txt", "A draft"]);
       request.saveFilterEnabled = false;
       request.editSaveName("Another draft.txt");
     });
-    step(() => request.browser.indexOfPath(base + "/Alpha.txt") >= 0, function () {
+    step(() => requestReady() && request.browser.indexOfPath(base + "/Alpha.txt") >= 0, function () {
       same("filter.save-toggle", [request.saveName, request.browser.saveFilterText], ["Another draft.txt", ""]);
       request.cancel();
       fileBrowser.navigate(aux + "/creation");
@@ -1627,7 +1645,8 @@ ET.ElementTree(root).write(target, encoding='unicode')
     ExtensionCases.build(root, PortalPaths, FileTypes, FileChooserMemory);
     NavigationCases.build(root, fileBrowser, selection);
     PathCases.build(root, PortalPaths, FileChooserMemory, pathCompletion, fileBrowser);
-    OperationCases.build(root, PortalPaths);
+    OperationCases.build(root, PortalPaths, OperationState);
+    OperationFileCases.build(root, PortalPaths, I18n);
     ViewCases.build(root, PortalPaths, FileChooserMemory);
     ListingCases.build(root, fileBrowser, selection, Files, PortalPaths, FileTypes);
   }

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Guest-only: a command the shell stops takes everything it started with it.
 
-Covers custom buttons, clipboard watchers and file previews, and file operations,
-which must never be cut off. The programs they run are stand-ins; the product files
-and Scripts/python/command-group.py are real. Needs TMPDIR inside the assigned VM.
+Covers custom buttons, clipboard watchers and file previews, and native file
+operations which outlive their window, not their shell process. External programs
+are stand-ins; product files and native mutations are real. Needs guest TMPDIR.
 """
 import importlib
 import json
@@ -722,70 +722,112 @@ class ChecksTest(Commands):
 
 
 FILES = probe('''
-    function preview(path: string): void { probe.file = {"path": path, "name": path, "kind": "text", "directory": false}; }
+    function preview(path: string): void {
+      probe.manualPreview = true;
+      probe.file = path ? {"path": path, "name": path, "kind": "text", "directory": false} : null;
+    }
     function load(shown: bool): void { loader.active = shown; }
-    function trash(): void { loader.item.operations.trash(); }
+    function navigate(path: string): void { loader.item.request.browser.navigate(path); }
+    function choose(name: string, extend: bool): void {
+      const request = loader.item.request;
+      request.selection.click(request.browser.indexOfPath(request.browser.currentPath + "/" + name), extend ? Qt.ControlModifier : Qt.NoModifier);
+    }
+    function renameAndLeave(name: string, path: string): void {
+      loader.item.operations.beginRename();
+      loader.item.operations.rename(name);
+      probe.observe(loader.item.operations);
+      navigate(path);
+    }
     function requestDelete(): void { loader.item.operations.requestDelete(); }
+    function confirmDelete(): void {
+      loader.item.operations.confirmDelete();
+      probe.observe(loader.item.operations);
+    }
+    function cancel(): void { loader.item.request.cancel(); }
+    function filter(text: string): void { loader.item.request.filterText = text; }
     function state(): string {
       const item = loader.item;
-      return JSON.stringify(item ? {"status": item.preview.status, "text": item.preview.text, "busy": item.operations.busy,
-                                    "error": item.operations.errorText, "pending": item.operations.pendingDelete, "refreshed": probe.refreshed} : {});
+      return JSON.stringify({"ui": item ? item.snapshot() : null, "delivered": probe.delivered,
+                             "events": probe.events, "result": probe.result});
     }
 ''', 'import qs.Commons\nimport qs.Services.Files', '''
   property var file: null
-  property int refreshed: 0
+  property bool manualPreview: false
+  property int delivered: 0
+  property var events: []
+  property var result: null
   readonly property string folder: Quickshell.env("WORK") + "/files"
+  function record(kind) { events = events.concat([kind]); }
+  function observe(operationOwner) {
+    const operation = operationOwner._operation;
+    if (!operation) throw new Error("no native operation");
+    // Independent of the owner's Connections, including after its destruction.
+    // Two queued turns let the consumer finish its queued reconciliation first.
+    operation.finished.connect(function(value) {
+      probe.result = value.status;
+      Qt.callLater(function() { Qt.callLater(function() { probe.delivered++; }); });
+    });
+  }
   Loader {
     id: loader
     sourceComponent: Item {
-      property alias preview: shown
-      property alias operations: changes
-      FilePreview { id: shown; item: probe.file }
-      FileOperations {
-        id: changes
-        selection: ({"cursor": 0, "selectedPaths": ["first", "second"].map(name => probe.folder + "/" + name)})
-        browser: QtObject {
-          id: browser
-          property string currentPath: probe.folder
-          property string status: "ready"
-          property string errorText: ""
-          property bool showHidden: false
-          signal listingChanged
-          function entry(index) { return {"path": probe.folder + "/first"}; }
-          function refresh() { probe.refreshed++; listingChanged(); }
+      id: parts
+      property alias request: request
+      readonly property var operations: request.browser.operations
+      function snapshot() {
+        const browser = request.browser, selection = request.selection;
+        return {"status": shown.status, "text": shown.text, "preview": shown.path,
+                "busy": operations.busy, "error": operations.errorText, "pending": operations.pendingDelete,
+                "path": browser.currentPath, "browserStatus": browser.status, "settled": request.settled,
+                "listingSettled": browser.listingSettled, "names": names(), "selected": selection.selectedPaths,
+                "cursor": browser.entry(selection.cursor)?.path || "", "filter": request.filterText,
+                "hidden": browser.showHidden, "saveName": request.saveName, "renaming": operations.renaming,
+                "renameError": operations.renameError, "renamePath": operations.renamePath, "renameName": operations.renameName,
+                "creating": operations.creatingFolder, "createName": operations.newFolderName, "createError": operations.createFolderError,
+                "requestError": request.errorText, "browserError": browser.errorText, "openName": request.openDisplayName,
+                "replace": request.pendingReplace, "anchor": selection.snapshot().anchor};
+      }
+      function names() {
+        const browser = request.browser, result = [];
+        for (let i = 0; i < browser.count; i++) result.push(browser.entry(i).name);
+        return result;
+      }
+      FileRequest {
+        id: request
+        method: "open"
+        options: ({"multiple": true, "current_folder": Array.from(probe.folder + "/", letter => letter.charCodeAt(0)).concat([0])})
+      }
+      FilePreview {
+        id: shown
+        item: {
+          if (probe.manualPreview) return probe.file;
+          void request.browser.listingRevision;
+          const row = request.browser.entry(request.selection.cursor);
+          return row ? Object.assign({}, row, {kind: "text"}) : null;
         }
+      }
+      Connections {
+        target: parts.operations
+        function onRenameApplied() { probe.record("applied"); }
+        function onRenamed() { probe.record("renamed"); }
+        function onCompleted() { probe.record("completed"); }
       }
     }
   }
 ''')
-# Trashes one file at a time. The first waits until the test lets it go on.
-GIO = '''#!/bin/sh
-name=${3##*/}
-echo "$name" >> "$WORK/started"
-while [ ! -e "$WORK/release" ]; do sleep 0.02; done
-echo "$name" >> "$WORK/trashed"
-'''
-# As `timeout`, but the limit comes as soon as the first file is being trashed.
-CUTTING = '''#!/bin/sh
-shift
-"$@" <&0 &
-while [ ! -e "$WORK/started" ]; do sleep 0.02; done
-kill $!
-touch "$WORK/release"
-exit 124
-'''
 
 
 class FilesTest(Commands):
     def setUp(self):
         super().setUp()
         fixture = self.fixture
-        fixture.copy('Services/Files/FilePreview.qml', 'Services/Files/FileOperations.qml', 'Services/Files/FileBrowserState.js',
-                     'Services/Files/FilePaths.js', 'Services/Files/FilePdfProbe.js',
-                     'Scripts/python/src/filechooser/preview-text.py', 'Scripts/python/file-operations.py')
-        if (ROOT / 'Services/Files/FileWorker.qml').exists():
-            fixture.copy('Services/Files/FileWorker.qml')
-        fixture.write('Services/Files/FileTypes.qml', singleton('function previewKind() { return "text"; }'))
+        for path in sorted((ROOT / 'Services/Files').iterdir()):
+            fixture.copy(str(path.relative_to(ROOT)))
+        fixture.copy('Scripts/python/src/filechooser/preview-text.py',
+                     'Scripts/python/file-bookmarks.py', 'Scripts/python/src/path_watch.py')
+        fixture.real_settings()
+        colors = sorted(set(re.findall(r'AtmoColor\.(\w+)', (ROOT / 'Services/Files/FileTypes.qml').read_text())))
+        fixture.write('Commons/AtmoColor.qml', singleton('\n'.join(f'property color {name}: "white"' for name in colors)))
         self.files = fixture.work / 'files'
         self.files.mkdir()
         for name in ('first', 'second'):
@@ -804,12 +846,67 @@ class FilesTest(Commands):
         self.fixture.call('preview', str(self.stuck))
         self.fixture.wait(self.readers, 'the preview is being read')
 
+    def ui(self):
+        return self.fixture.state()['ui']
+
+    def ready(self, folder):
+        self.fixture.wait(lambda: self.ui() and self.ui()['path'] == str(folder)
+                          and self.ui()['browserStatus'] == 'ready' and self.ui()['listingSettled'],
+                          f'folder ready: {folder}')
+
+    def native_files(self, nested=False):
+        """Mutations run in a subfolder of a real, task-owned writable FUSE mount."""
+        self.gate = FolderReadGate(self.fixture.work / 'mutation-gate', mutations=True)
+        self.addCleanup(self.stop_gate)
+        for name in ('files', 'other', 'staging'):
+            (self.gate.backing / name).mkdir()
+        for name in ('first', 'second'):
+            (self.gate.backing / 'files' / name).write_text(f'{name} text')
+        if nested:
+            (self.gate.backing / 'files/directory').mkdir()
+            (self.gate.backing / 'files/directory/held').write_text('nested text')
+        (self.gate.backing / 'other/keep').write_text('other text')
+        (self.gate.backing / 'staging/added').write_text('added text')
+        self.gate.start()
+        self.fixture.start(FILES)
+        self.ready(self.files)
+        self.files = self.gate.mount / 'files'
+        self.fixture.call('navigate', str(self.files))
+        self.ready(self.files)
+        expected = (['directory'] if nested else []) + ['first', 'second']
+        self.fixture.wait(lambda: self.ui()['names'] == expected, 'native file rows have facts')
+
+    def stop_gate(self):
+        self.fixture.stop()
+        self.gate.close()
+
+    def choose(self, name, extend=False):
+        self.fixture.call('choose', name, extend)
+
+    def held_delete(self, batch=False, target='first'):
+        self.choose(target)
+        if batch:
+            self.choose('second', True)
+        self.fixture.call('requestDelete')
+        expected = [str(self.files / name) for name in ((target, 'second') if batch else (target,))]
+        self.fixture.wait(lambda: self.ui()['pending'] == expected, 'fresh stat confirmation')
+        # stat is not the mutation: all bytes still exist until confirmation.
+        self.assertEqual([(self.files / name).read_text() for name in ('first', 'second')], ['first text', 'second text'])
+        key = self.gate.hold_mutation('unlink', self.files / ('directory/held' if target == 'directory' else target))
+        self.fixture.call('confirmDelete')
+        self.gate.mutation_held(key)
+        self.assertTrue(self.ui()['busy'])
+        return key
+
+    def delivered(self):
+        self.fixture.wait(lambda: self.fixture.state()['delivered'] == 1, 'native result delivered after reconciliation')
+
     def test_the_next_preview_ends_the_one_before(self):
         self.preview_stuck()
         self.fixture.call('preview', str(self.files / 'first'))
-        self.fixture.wait(lambda: self.fixture.state()['text'] == 'first text', 'the next preview')
+        self.fixture.wait(lambda: self.ui()['text'] == 'first text', 'the next preview')
         self.fixture.wait(lambda: not self.readers(), 'the reader ended')
-        self.assertEqual(self.fixture.state()['status'], 'ready')
+        self.assertEqual(self.ui()['status'], 'ready')
 
     def test_a_preview_ends_with_its_window(self):
         self.preview_stuck()
@@ -817,39 +914,139 @@ class FilesTest(Commands):
         self.fixture.wait(lambda: not self.readers(), 'the reader ended')
 
     def test_a_change_finishes_when_its_window_goes_away(self):
-        self.fixture.program('gio', GIO)
-        self.fixture.start(FILES)
-        self.fixture.call('trash')
-        self.started('first')
+        self.native_files()
+        key = self.held_delete(batch=True)
         self.fixture.call('load', False)
-        (self.fixture.work / 'release').touch()
-        self.fixture.wait(lambda: self.fixture.lines('trashed') == ['first', 'second'], 'both files are trashed')
-
-    def test_a_change_finishes_when_the_shell_is_killed(self):
-        self.fixture.program('gio', GIO)
-        self.fixture.start(FILES)
-        self.fixture.call('trash')
-        self.started('first')
-        self.fixture.child.kill()
-        self.fixture.child.wait(timeout=10)
-        self.fixture.child = None
-        (self.fixture.work / 'release').touch()
-        self.fixture.wait(lambda: self.fixture.lines('trashed') == ['first', 'second'], 'both files are trashed')
+        self.assertIsNone(self.ui())
+        self.gate.release_mutation(key)
+        self.delivered()
+        self.assertFalse((self.files / 'first').exists())
+        self.assertFalse((self.files / 'second').exists())
+        self.assertEqual(self.fixture.state(), {'ui': None, 'delivered': 1, 'events': [], 'result': 'done'})
 
     def test_a_change_has_no_time_limit(self):
-        self.fixture.program('gio', GIO)
-        self.fixture.program('timeout', CUTTING)
-        self.fixture.start(FILES)
-        self.fixture.call('trash')
-        self.started('first')
-        (self.fixture.work / 'release').touch()
-        self.fixture.wait(lambda: self.fixture.state()['refreshed'] and not self.fixture.state()['busy'], 'the change is settled')
-        self.assertEqual((self.fixture.lines('trashed'), self.fixture.state()['error']), (['first', 'second'], ''))
+        self.native_files()
+        # Nothing pretends time passed: a native call is really held, and no
+        # timeout command owns it. Other chooser checks retain their timeouts.
+        self.fixture.call('preview', '')
+        self.fixture.program('timeout', '#!/bin/sh\necho "$*" >> "$WORK/timeouts"\nexec /usr/bin/timeout "$@"\n')
+        key = self.held_delete(batch=True)
+        self.assertEqual(self.fixture.lines('timeouts'), [])
+        self.gate.release_mutation(key)
+        self.delivered()
+        self.fixture.wait(lambda: not self.ui()['busy'], 'native mutation settled')
+        self.assertEqual(self.fixture.lines('timeouts'), [])
+        self.assertEqual((self.ui()['error'], self.fixture.state()['result']), ('', 'done'))
+        self.assertFalse((self.files / 'first').exists())
+        self.assertFalse((self.files / 'second').exists())
 
     def test_looking_at_files_still_answers(self):
         self.fixture.start(FILES)
+        self.ready(self.files)
+        self.choose('first')
+        self.choose('second', True)
         self.fixture.call('requestDelete')
-        self.fixture.wait(lambda: self.fixture.state()['pending'] == [str(self.files / name) for name in ('first', 'second')], 'the question')
+        self.fixture.wait(lambda: self.ui()['pending'] == [str(self.files / name) for name in ('first', 'second')], 'the question')
+        self.assertEqual([(self.files / name).read_text() for name in ('first', 'second')], ['first text', 'second text'])
+
+    def test_a_held_delete_does_not_hold_unrelated_listing_or_consumers(self):
+        # Hold a nested unlink: the kernel's parent-directory lock is on the
+        # selected tree, not the folder the chooser is watching.
+        self.native_files(nested=True)
+        key = self.held_delete(target='directory')
+        self.choose('second')
+        self.fixture.wait(lambda: self.ui()['text'] == 'second text', 'selected file preview')
+        (self.gate.mount / 'staging/added').rename(self.files / 'added')
+        (self.files / 'second').unlink()
+        self.fixture.wait(lambda: self.ui()['names'] == ['directory', 'added', 'first'] and self.ui()['selected'] == []
+                          and self.ui()['cursor'] == '' and self.ui()['preview'] == '' and self.ui()['text'] == '',
+                          'external changes reach listing, selection, cursor and preview while delete held')
+        self.assertTrue(self.ui()['busy'])
+        self.assertTrue((self.gate.backing / 'files/directory/held').exists())
+        self.gate.release_mutation(key)
+        self.delivered()
+        self.fixture.wait(lambda: self.ui()['names'] == ['added', 'first'] and not self.ui()['busy'], 'delete completes normally')
+        self.assertFalse((self.files / 'directory').exists())
+        self.assertEqual((self.files / 'first').read_text(), 'first text')
+        self.assertEqual((self.files / 'added').read_text(), 'added text')
+
+    def late_delete(self, action):
+        """A nested unlink locks its parent, not the folder being revisited."""
+        self.native_files(nested=True)
+        key = self.held_delete(target='directory')
+        if action in ('navigation', 'revisit'):
+            self.fixture.call('navigate', str(self.gate.mount / 'other'))
+            self.ready(self.gate.mount / 'other')
+        if action == 'revisit':
+            self.fixture.call('navigate', str(self.files))
+            self.ready(self.files)
+        elif action == 'cancel':
+            self.fixture.call('cancel')
+        elif action == 'destruction':
+            self.fixture.call('load', False)
+            self.assertIsNone(self.ui())
+            self.fixture.call('load', True)
+            self.ready(self.fixture.work / 'files')
+            self.fixture.call('navigate', str(self.files))
+            self.ready(self.files)
+        name = 'keep' if action == 'navigation' else 'second'
+        self.fixture.call('filter', name)
+        self.fixture.wait(lambda: self.ui()['names'] == [name] and self.ui()['listingSettled'], 'new filtered rows')
+        self.choose(name)
+        self.fixture.wait(lambda: self.ui()['text'] == ('other text' if action == 'navigation' else 'second text'),
+                          'new intent preview')
+        before = self.fixture.state()
+        self.gate.release_mutation(key)
+        self.delivered()
+        self.assertFalse((self.files / 'directory').exists())
+        self.assertEqual((self.files / 'first').read_text(), 'first text')
+        self.assertEqual((self.files / 'second').read_text(), 'second text')
+        after = self.fixture.state()
+        self.assertEqual(after['result'], 'done')
+        self.assertEqual(after['ui'], before['ui'])
+        self.assertEqual(after['events'], before['events'])
+
+    def test_late_delete_after_navigation(self):
+        self.late_delete('navigation')
+
+    def test_late_delete_after_revisit(self):
+        self.late_delete('revisit')
+
+    def test_late_delete_after_cancel(self):
+        self.late_delete('cancel')
+
+    def test_late_delete_after_destruction(self):
+        self.late_delete('destruction')
+
+    def test_rename_finishes_after_immediately_leaving(self):
+        # Both calls happen in one QML turn. Either the disk rename or the
+        # navigation may finish first; neither can leak into the other folder.
+        other = self.fixture.work / 'other'
+        other.mkdir()
+        (other / 'keep').write_text('other text')
+        self.fixture.start(FILES)
+        self.ready(self.files)
+        self.choose('first')
+        self.fixture.call('renameAndLeave', '.renamed', str(other))
+        self.ready(other)
+        self.fixture.call('filter', 'keep')
+        self.choose('keep')
+        self.fixture.wait(lambda: self.ui()['text'] == 'other text' and self.ui()['listingSettled'],
+                          'new folder intent ready')
+        before = self.fixture.state()
+        self.delivered()
+        self.assertFalse((self.files / 'first').exists())
+        self.assertEqual((self.files / '.renamed').read_text(), 'first text')
+        self.assertEqual((self.files / 'second').read_text(), 'second text')
+        after = self.fixture.state()
+        self.assertEqual(after['result'], 'done')
+        self.assertEqual(after['ui'], before['ui'])
+        self.assertEqual(after['events'], before['events'])
+        self.assertEqual(after['events'], [])
+        self.assertFalse(after['ui']['hidden'])
+        self.assertEqual(after['ui']['names'], ['keep'])
+        self.assertEqual(after['ui']['error'], '')
+        self.assertEqual(after['ui']['renameError'], '')
 
 
 if __name__ == '__main__':
