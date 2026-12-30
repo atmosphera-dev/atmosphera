@@ -70,8 +70,12 @@ Loader {
       readonly property real barMarginH: barFloating ? Math.ceil(Settings.data.bar.marginHorizontal) : 0
       readonly property real barMarginV: barFloating ? Math.ceil(Settings.data.bar.marginVertical) : 0
       readonly property int barHeight: Style.getBarHeightForScreen(modelData?.name)
-      // How far a bar on the dock's own edge keeps it from the edge of the screen.
-      readonly property real barDepth: barAtSameEdge ? barHeight + (barFloating ? (isVertical ? Settings.data.bar.marginHorizontal : Settings.data.bar.marginVertical) : 0) : 0
+      // How far a bar on the dock's own edge keeps it from the edge of the screen. One
+      // that is turned off leaves its place to a dock with a row of its own.
+      readonly property real barDepth: barAtSameEdge && (autoHide || BarService.isBarTurnedOn(modelData.name)) ? BarService.barDepth(modelData.name) : 0
+      // Whether the compositor places the dock clear of that bar. It does so for two
+      // rows, and a bar that reserves none would lie over the dock.
+      readonly property bool besideBarRow: !autoHide && BarService.reservesSpace(modelData?.name ?? "")
       readonly property bool staticPanelOpen: {
         if (!isAttachedMode)
           return false;
@@ -396,7 +400,7 @@ Loader {
           // of its own off the edge by its frame, and at a fractional scale the screen
           // is a part of a pixel longer than any surface.
           readonly property int overlap: barAtSameEdge ? 0 : 1 + (!autoHide && barIsFramed ? Settings.data.bar.frameThickness : 0)
-          readonly property int edgeMargin: (autoHide ? barDepth : 0) - overlap
+          readonly property int edgeMargin: (besideBarRow ? 0 : barDepth) - overlap
 
           anchors.top: isVertical || dockPosition === "top"
           anchors.bottom: isVertical || dockPosition === "bottom"

@@ -98,8 +98,23 @@ PROBE = r'''
     }
     return null;
   }
+  // The bar's window and its button, where they are on the screen
+  function testBar() {
+    const window = BarService._barOwners.find(owner => owner.screenName === root.modelData.name)?.window;
+    const button = root.testFind(window?.contentItem, item => item.leftClickExec !== undefined);
+    const at = button?.mapToItem(null, 0, 0, button.width, button.height);
+    return window ? {shown: window.visible, rect: [window.screenOrigin.x, window.screenOrigin.y, window.width, window.height],
+                     button: button ? [window.screenOrigin.x + at.x, window.screenOrigin.y + at.y, at.width, at.height] : null} : null;
+  }
   IpcHandler {
     target: "dockTest"
+    function turnBars(way: string) {
+      way === "on" ? BarService.show() : BarService.hide();
+    }
+    function barButton(command: string) {
+      Settings.data.bar.widgets.center = command ? [{id: "CustomButton", icon: "star", leftClickExec: command}] : [];
+      BarService.widgetsRevision++;
+    }
     function owner(): var {
       return root.isAttachedMode ? Array.from(root.getStaticDockPanel().data).find(child => child?.launchApp) : controller;
     }
@@ -113,7 +128,7 @@ PROBE = r'''
       if (root.dockView)
         root.testWatch(root.dockView);
       const result = {
-        ready: Settings.isLoaded, hidden: root.hidden, shown: root.dockShown, loaded: !!root.dockView, settled: root.dockView?.picturesSettled ?? false, reveals: root.testReveals, requests: root.testRequests, open: attached ? panel.isPanelOpen : root.dockShown,
+        ready: Settings.isLoaded, hidden: root.hidden, shown: root.dockShown, loaded: !!root.dockView, settled: root.dockView?.picturesSettled ?? false, bar: root.testBar(), reveals: root.testReveals, requests: root.testRequests, open: attached ? panel.isPanelOpen : root.dockShown,
         held: attached ? panel.held : root.held, events: root.testEvents, owned: DockGeometryService.revealRect(root.modelData.name),
         settings: PanelService.getPanel("settingsPanel", root.modelData, false)?.isPanelOpen ?? false, zone: EdgeScrollService.activeZone?.edge ?? "", pins: Array.from(Settings.data.dock.pinnedApps), writes: root.testPinWrites,
         menu: menu.visible ? Array.from(menu.items).map(item => item.text ?? "") : null, view: null
@@ -1233,6 +1248,84 @@ def beside_bar(session):
     session.configure()
 
 
+def beside_unreserving_bar(session, position, stays='always_visible', bar_types=('simple', 'framed', 'floating'),
+                           modes=('non_exclusive', 'auto_hide', 'always_visible')):
+    """A dock that doesn't hide stays clear of a bar on its own edge, and windows of both, whether the bar reserves space or not."""
+    axis = Along(session, position)
+    middle = (session.height if axis.vertical else session.width) / 2
+    session.ipc('barButton', f'"{session.work}/start" bar-button')
+
+    def far(rect):
+        return axis.distance(rect) + axis.depth(rect)
+    for kind in bar_types:
+        def configure(mode, **dock):
+            # Shadows would color the window
+            bar = dict(barType=kind, position=position, displayMode=mode, hideOnOverview=True)
+            return session.configure(position, bar=bar, general=dict(enableShadows=False), **dock)
+
+        def placed(what, distance, reserved, slack=0):
+            """The dock is drawn this far from the edge, says so, and a window ends beside its row."""
+            state = session.still(lambda now: now['view'] and not now['held'])
+            back, owned = state['view']['back'], [state['owned'][key] for key in ('x', 'y', 'width', 'height')]
+            assert abs(axis.distance(back) - distance - FLOATING_GAP - 1) <= slack, (what, position, kind, 'dock', back, 'from', distance)
+            session.drawn(state['view']['icons'], slack)
+            assert far(owned) == far(back) and axis.distance(owned) == distance, (what, position, kind, 'published', owned, 'dock', back)
+            # On this side alone: a frame that reserves takes some of the others
+            seen = []
+
+            def ends_there():
+                seen[:] = [session.window_rect()]
+                return axis.distance(seen[0]) == free + reserved
+            try:
+                wait_for(ends_there, 'the window making room')
+            except AssertionError:
+                raise AssertionError((what, position, kind, 'window', seen[0], 'expected at', free, '+', reserved))
+            return state
+        # Where a window ends with neither
+        configure('non_exclusive', monitors=['none'])
+        session.ipc('turnBars', 'off')
+        wait_for(lambda: not session.dock_surfaces(), 'a screen without a dock')
+        session.until(lambda state: not state['bar']['shown'], 'a screen without a bar')
+        free = axis.distance(session.settled_rect())
+        session.ipc('turnBars', 'on')
+        # As the user switches them, with the same dock
+        for mode in modes:
+            configure(mode, displayMode=stays)
+            bar = far(session.state()['bar']['rect'])
+            # A row begins a pixel under a bar that has one too
+            inset = mode == 'always_visible'
+            state = placed(mode, bar, bar + ROW - inset, inset)
+            icon = icon_of(state, APPS[2])
+            if mode == 'auto_hide':
+                assert not state['bar']['shown'], state['bar']
+                # The last pixel is the bar's, below the dock as well
+                session.move(*axis.point(middle, 0))
+            # A bar that comes back has a new surface, which takes its size later
+            state = session.still(lambda now: now['bar']['shown'] and now['bar']['button'] and far(now['bar']['rect']) == bar)
+            assert far(state['bar']['rect']) <= axis.distance(state['view']['back']), ('the bar is over the dock', mode, state['bar'], state['view']['back'])
+            session.expect_start('bar-button', lambda: session.click(*center(state['bar']['button'])))
+            session.expect_start(APPS[2], lambda: session.click(*center(icon)))
+            session.rest()
+            placed(mode + ' again', bar, bar + ROW - inset, inset)
+            # The overview hides the bar, and nothing moves for that
+            session.action('open-overview')
+            session.until(lambda now: not now['bar']['shown'], 'the bar hidden by the overview')
+            session.drawn(session.still()['view']['icons'], inset)
+            session.action('close-overview')
+            session.until(lambda now: now['bar']['shown'] or mode == 'auto_hide', 'the bar back from the overview')
+            placed('after the overview', bar, bar + ROW - inset, inset)
+            session.ipc('turnBars', 'off')
+            session.until(lambda now: not now['bar']['shown'], 'the bar turned off')
+            if mode == 'auto_hide':
+                placed('hidden by command', bar, bar + ROW)
+            else:
+                placed('without the bar', 0, ROW)
+            session.ipc('turnBars', 'on')
+            placed('with the bar again', bar, bar + ROW - inset, inset)
+    session.ipc('barButton', '')
+    session.configure(general=dict(enableShadows=True), bar=dict(displayMode='always_visible', hideOnOverview=False))
+
+
 def own_menu(session, position):
     """The dock's menu opens beside the divider and the icons, and its switches work at once."""
     axis = Along(session, position)
@@ -1523,6 +1616,11 @@ def inside(shell, work):
         for position in POSITIONS:
             reserving(session, position)
             session.passed(f'{position}: a dock that doesn\'t hide takes its row at rest and magnified, beside every bar, and one that hides takes nothing')
+        for position in ('bottom', 'left'):
+            beside_unreserving_bar(session, position)
+            session.passed(f'{position}: it stays clear of a bar that reserves nothing, and each gets its clicks')
+        beside_unreserving_bar(session, 'bottom', 'exclusive', ('simple',))
+        session.passed('a stored exclusive does as well')
         for scale in (1, 1.5, 2):
             session.set_scale(scale)
             for launcher in ('', 'star'):

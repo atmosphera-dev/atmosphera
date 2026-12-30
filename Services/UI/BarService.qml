@@ -35,6 +35,20 @@ Singleton {
     return !hiddenByOverview && isBarMonitor(screenName) && isBarTurnedOn(screenName);
   }
 
+  // Whether the bar and its frame keep windows off this output's edges. One that
+  // auto-hides doesn't, nor does one that windows go under. Hiding for the overview
+  // changes nothing: windows must not move into the bar's place there.
+  function reservesSpace(screenName: string): bool {
+    return isVisible && isBarConfigured(screenName) && !["auto_hide", "non_exclusive"].includes(Settings.getBarDisplayModeForScreen(screenName));
+  }
+
+  // How far the bar reaches from the edge of the screen, whether it reserves that or not.
+  function barDepth(screenName: string): real {
+    const vertical = ["left", "right"].includes(Settings.getBarPositionForScreen(screenName));
+    const margin = vertical ? Settings.data.bar.marginHorizontal : Settings.data.bar.marginVertical;
+    return Style.getBarHeightForScreen(screenName) + (Settings.data.bar.barType === "floating" ? Math.ceil(margin) : 0);
+  }
+
   readonly property string globalBarEdge: Settings.getBarPositionForScreen()
 
   // One row per live bar window, newest per output: { token, window, screen, screenName }.
