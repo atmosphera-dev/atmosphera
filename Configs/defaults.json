@@ -409,6 +409,7 @@
     "displayMode": "auto_hide",
     "dockType": "floating",
     "backgroundOpacity": 1,
+    "useSeparateOpacity": false,
     "floatingRatio": 1,
     "size": 1,
     "magnification": true,

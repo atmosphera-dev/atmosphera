@@ -242,7 +242,7 @@ TestCase {
       delete retained.useWallhaven;
       delete retained.monitorPools;
       compare(result.values, {
-                settingsVersion: 67,
+                settingsVersion: 68,
                 wallpaper: Object.assign({
                                            source: localKey
                                          }, retained)
@@ -275,7 +275,7 @@ TestCase {
                   },
                   compatibilityRaw: current
                 }).values, {
-              settingsVersion: 67,
+              settingsVersion: 68,
               wallpaper: current.wallpaper
             });
   }

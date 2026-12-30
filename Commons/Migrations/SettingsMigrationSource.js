@@ -19,6 +19,11 @@ var consumed = [
     {before: 0, paths: [["bar", "edgeScrolling"], ["wallpaper", "transitionEdgeSmoothness"], ["wallpaper", "useWallhaven"], ["wallpaper", "monitorPools"]]}
 ];
 
+// Whether resetting this path drops what was chosen for dock.useSeparateOpacity.
+function dropsDockOpacityChoice(path) {
+    return path[0] === "dock" && (path.length === 1 || path[1] === "useSeparateOpacity");
+}
+
 // A standalone worker function, not a stringified QML closure. Historical
 // compatibility never changes writable raw data or stamps the legacy file.
 var transform = `function(input) {
@@ -125,6 +130,11 @@ var transform = `function(input) {
     if (object(compatible))
       delete compatible.edgeScrolling;
   }
+  // A dock with an opacity of its own keeps it; the others follow the bar.
+  function keepDockOpacity(path) {
+    if (read(raw, path.concat("backgroundOpacity")) !== undefined && typeof read(raw, path.concat("useSeparateOpacity")) !== "boolean")
+      put(values, path.concat("useSeparateOpacity"), true);
+  }
   function migrateWallpaperSource(oldSettings) {
     // Migrate the read-only legacy projection, not its bytes. An authored
     // source in the higher-priority wallpaper shard still wins on restart.
@@ -173,6 +183,11 @@ var transform = `function(input) {
   // old value for its axis, including after the first save or reload.
   if (input.source.sourceId === "bar") {
     splitEdgeScrolling([], true);
+    return {values: values, compatibilityRaw: compatibilityRaw, effects: [], diagnostics: []};
+  }
+
+  if (input.source.sourceId === "dock") {
+    keepDockOpacity([]);
     return {values: values, compatibilityRaw: compatibilityRaw, effects: [], diagnostics: []};
   }
 
@@ -305,11 +320,13 @@ var transform = `function(input) {
     wallpaperTransitions(["wallpaper", "transitionType"]);
   retireWallpaperEdge(["wallpaper"]);
   splitEdgeScrolling(["bar"], version < 64);
+  if (version < 68)
+    keepDockOpacity(["dock"]);
   if (version < 66)
     migrateWallpaperSource(values);
   retireWallpaperSources(["wallpaper"]);
   // Desktop placement is migrated lazily by DesktopWidgetRegistry when its
   // owning viewport becomes known. Projection must not guess a screen size.
-  values.settingsVersion = 67;
+  values.settingsVersion = 68;
   return {values: values, compatibilityRaw: compatibilityRaw, effects: effects, diagnostics: []};
 }`;

@@ -6,7 +6,7 @@ ConfigSchema {
   property string homeDirectory: ""
   property string defaultFont: ""
   property string fixedFont: ""
-  property int compatibilityVersion: 67
+  property int compatibilityVersion: 68
   readonly property var groupFields: ({
                                         "[\"appLauncher\"]": ["autoPasteClipboard", "clipboardWatchImageCommand", "clipboardWatchTextCommand", "clipboardWrapText", "customLaunchPrefix", "customLaunchPrefixEnabled", "density", "enableClipPreview", "enableClipboardChips", "enableClipboardHistory", "enableClipboardSmartIcons", "enableSessionSearch",
                                           "enableSettingsSearch", "enableWindowsSearch", "iconMode", "ignoreMouseInput", "overviewLayer", "pinnedApps", "position", "screenshotAnnotationTool", "showCategories", "showIconBackground", "sortByMostUsed", "terminalCommand", "viewMode"],
@@ -27,7 +27,7 @@ ConfigSchema {
                                         "[\"desktopContextMenu\"]": ["enabled", "items"],
                                         "[\"desktopWidgets\"]": ["enabled", "gridSnap", "gridSnapScale", "iconBlendStrength", "iconHueAdjustment", "monitorWidgets", "overviewEnabled", "widgetContentPadding"],
                                         "[\"dock\"]": ["animationSpeed", "backgroundOpacity", "colorizeIcons", "deadOpacity", "displayMode", "dockType", "enabled", "floatingRatio", "groupApps", "groupClickAction", "groupContextMenuMode", "groupIndicatorStyle", "inactiveIndicators", "indicatorColor", "indicatorOpacity", "indicatorThickness", "launcherIcon", "launcherIconColor",
-                                          "launcherPosition", "launcherUseDistroLogo", "magnification", "magnificationScale", "monitors", "onlySameOutput", "pinnedApps", "pinnedStatic", "position", "showDockIndicator", "showLauncherIcon", "sitOnFrame", "size"],
+                                          "launcherPosition", "launcherUseDistroLogo", "magnification", "magnificationScale", "monitors", "onlySameOutput", "pinnedApps", "pinnedStatic", "position", "showDockIndicator", "showLauncherIcon", "sitOnFrame", "size", "useSeparateOpacity"],
                                         "[\"general\",\"hotCorners\"]": ["bottomLeft", "bottomRight", "delayMs", "topLeft", "topRight"],
                                         "[\"general\",\"keybinds\"]": ["keyDown", "keyEnter", "keyEscape", "keyLeft", "keyRemove", "keyRight", "keyUp"],
                                         "[\"general\"]": ["allowPanelsOnScreenWithoutBar", "allowPasswordWithFprintd", "animationDisabled", "animationSpeed", "autoStartAuth", "avatarImage", "boxRadiusRatio", "clockFormat", "clockStyle", "compactLockScreen", "dimmerOpacity", "enableBlurBehind", "enableLockScreenCountdown", "enableLockScreenMediaControls", "enableShadows", "externalLockCommand",
@@ -96,7 +96,8 @@ ConfigSchema {
                                                                                                                                                                                                                                                                                                                                                                     "displayMode"],
     ["dock", "dockType"], ["dock", "enabled"], ["dock", "floatingRatio"], ["dock", "groupApps"], ["dock", "groupClickAction"], ["dock", "groupContextMenuMode"], ["dock", "groupIndicatorStyle"], ["dock", "inactiveIndicators"], ["dock", "indicatorColor"], ["dock", "indicatorOpacity"], ["dock", "indicatorThickness"], ["dock", "launcherIcon"], ["dock",
                                                                                                                                                                                                                                                                                                                                                        "launcherIconColor"],
-    ["dock", "launcherPosition"], ["dock", "launcherUseDistroLogo"], ["dock", "magnification"], ["dock", "magnificationScale"], ["dock", "monitors"], ["dock", "onlySameOutput"], ["dock", "pinnedApps"], ["dock", "pinnedStatic"], ["dock", "position"], ["dock", "showDockIndicator"], ["dock", "showLauncherIcon"], ["dock", "sitOnFrame"], ["dock", "size"],
+    ["dock", "launcherPosition"], ["dock", "launcherUseDistroLogo"], ["dock", "magnification"], ["dock", "magnificationScale"], ["dock", "monitors"], ["dock", "onlySameOutput"], ["dock", "pinnedApps"], ["dock", "pinnedStatic"], ["dock", "position"], ["dock", "showDockIndicator"], ["dock", "showLauncherIcon"], ["dock", "sitOnFrame"], ["dock", "size"], ["dock",
+                                                                                                                                                                                                                                                                                                                                                                  "useSeparateOpacity"],
     ["general", "allowPanelsOnScreenWithoutBar"], ["general", "allowPasswordWithFprintd"], ["general", "animationDisabled"], ["general", "animationSpeed"], ["general", "autoStartAuth"], ["general", "avatarImage"], ["general", "boxRadiusRatio"], ["general", "clockFormat"], ["general", "clockStyle"], ["general", "compactLockScreen"], ["general",
                                                                                                                                                                                                                                                                                                                                                "dimmerOpacity"],
     ["general", "enableBlurBehind"], ["general", "enableLockScreenCountdown"], ["general", "enableLockScreenMediaControls"], ["general", "enableShadows"], ["general", "externalLockCommand"], ["general", "forceBlackScreenCorners"], ["general", "hotCorners", "bottomLeft"], ["general", "hotCorners", "bottomRight"], ["general", "hotCorners", "delayMs"],
@@ -8492,6 +8493,11 @@ ConfigSchema {
       key: "size"
       valueType: ConfigValue.Real
       defaultValue: 1
+    }
+    ConfigValue {
+      key: "useSeparateOpacity"
+      valueType: ConfigValue.Boolean
+      defaultValue: false
     }
   }
 

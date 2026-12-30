@@ -93,6 +93,13 @@
     return [floatingDock(), attachedDock()].map(dock => Array.from(Array.from(dock.data).find(child => child?.launchApp).rows).map(row => [row.type, row.appId, Array.from(row.toplevels).length]));
   }
 
+  // The bar's and the floating dock's, whether the attached dock is drawn with the
+  // bar, and what it adds to the opacity of its layer.
+  function dockOpacities() {
+    const attached = attachedDock();
+    return [Style.barBackgroundOpacity.toFixed(3), Style.dockBackgroundOpacity.toFixed(3), attached.drawnWithBar, attached.panelBackgroundColor.a.toFixed(3)];
+  }
+
   function newWindow(appId, title) {
     return surfaceWindow.createObject(shellRoot, {
                                         appId: appId,
@@ -283,6 +290,34 @@
         name: "values a profile has stored win over the defaults",
         actual: () => [dock.showLauncherIcon, dock.launcherPosition, dock.pinnedStatic, dock.inactiveIndicators, dock.groupApps, dock.groupIndicatorStyle, dock.deadOpacity],
         expected: [false, "end", false, false, false, "dots", 0.6]
+      },
+      ...[[false, true, "0.800"], [false, false, "0.716"], [true, true, "0.400"], [true, false, "0.400"]].map(([separate, dark, opacity]) => ({
+        name: `the docks have the bar's opacity: ${separate ? "its own" : "the panels'"}, ${dark ? "dark" : "light"} theme`,
+        act: () => {
+          Settings.data.ui.panelBackgroundOpacity = 0.8;
+          Settings.data.bar.backgroundOpacity = 0.4;
+          Settings.data.bar.useSeparateOpacity = separate;
+          Settings.data.colorSchemes.darkMode = dark;
+        },
+        actual: dockOpacities,
+        expected: [opacity, opacity, true, "1.000"]
+      })),
+      {
+        name: "and in performance mode both are opaque",
+        act: () => PowerProfileService.setAtmospheraPerformance(true),
+        actual: dockOpacities,
+        expected: ["1.000", "1.000", true, "1.000"]
+      },
+      {
+        name: "an opacity of its own is the dock's alone",
+        act: () => {
+          PowerProfileService.setAtmospheraPerformance(false);
+          Settings.data.colorSchemes.darkMode = true;
+          dock.useSeparateOpacity = true;
+          dock.backgroundOpacity = 0.5;
+        },
+        actual: dockOpacities,
+        expected: ["0.400", "0.500", false, "0.500"]
       },
       {
         name: "no rows and no launcher leave the floating dock closed",

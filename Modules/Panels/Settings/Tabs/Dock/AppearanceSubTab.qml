@@ -155,8 +155,18 @@ ColumnLayout {
       text: Math.floor(Settings.data.dock.indicatorOpacity * 100) + "%"
     }
 
+    NToggle {
+      Layout.fillWidth: true
+      label: I18n.tr("panels.dock.appearance-use-separate-opacity-label")
+      description: I18n.tr("panels.dock.appearance-use-separate-opacity-description")
+      checked: Settings.data.dock.useSeparateOpacity
+      defaultValue: Settings.getDefaultValue("dock.useSeparateOpacity")
+      onToggled: checked => Settings.data.dock.useSeparateOpacity = checked
+    }
+
     NValueSlider {
       Layout.fillWidth: true
+      visible: Settings.data.dock.useSeparateOpacity
       label: I18n.tr("panels.osd.background-opacity-label")
       description: I18n.tr("panels.dock.appearance-background-opacity-description")
       from: 0

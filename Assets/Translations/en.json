@@ -1333,6 +1333,8 @@
       "appearance-type-description": "Choose between a floating dock and one attached to the screen edge.",
       "appearance-type-floating": "Floating",
       "appearance-type-label": "Dock style",
+      "appearance-use-separate-opacity-description": "Enable to use a separate opacity value for the dock background. Otherwise it follows the bar.",
+      "appearance-use-separate-opacity-label": "Use separate dock opacity",
       "enabled-description": "Show or hide the dock entirely.",
       "enabled-label": "Enable dock",
       "monitors-desc": "Show dock on specific monitors. Defaults to all if none are chosen.",

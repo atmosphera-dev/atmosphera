@@ -11,6 +11,7 @@ Singleton {
 
   readonly property var _general: Settings.presentationSection("general")
   readonly property var _bar: Settings.presentationSection("bar")
+  readonly property var _dock: Settings.presentationSection("dock")
   readonly property var _ui: Settings.presentationSection("ui")
   readonly property var _sessionMenu: Settings.presentationSection("sessionMenu")
 
@@ -82,6 +83,9 @@ Singleton {
 
   readonly property real effectivePanelOpacity: PowerProfileService.atmospheraPerformanceMode ? 1.0 : AtmoColor.adaptiveOpacity(_ui.panelBackgroundOpacity)
   readonly property real effectiveBarOpacity: PowerProfileService.atmospheraPerformanceMode ? 1.0 : _bar.backgroundOpacity
+  // What the bar's background is drawn with, in either of its modes.
+  readonly property real barBackgroundOpacity: _bar.useSeparateOpacity ? effectiveBarOpacity : effectivePanelOpacity
+  readonly property real dockBackgroundOpacity: _dock.useSeparateOpacity ? AtmoColor.adaptiveOpacity(_dock.backgroundOpacity) : barBackgroundOpacity
 
   readonly property real effectiveSessionMenuOpacity: _sessionMenu.useSharedOpacity ? effectivePanelOpacity : _sessionMenu.backgroundOpacity
 

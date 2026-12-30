@@ -469,7 +469,7 @@ Loader {
             peak: root.peak
             inlineLabel: Settings.data.ui.tooltipsEnabled
             still: controller.menuOpen
-            backgroundOpacity: AtmoColor.adaptiveOpacity(Settings.data.dock.backgroundOpacity)
+            backgroundOpacity: Style.dockBackgroundOpacity
             edgeGap: root.edgeGap + dockWindow.overlap
             onActivated: (entry, button, item) => controller.activate(entry, button, item)
             onMenuRequested: (entry, item) => controller.openMenu(entry, item)

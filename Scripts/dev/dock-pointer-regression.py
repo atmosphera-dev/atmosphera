@@ -35,7 +35,7 @@ APPS = [f'dock-test-{number}' for number in range(len(COLORS))]
 DOCK = dict(enabled=True, displayMode='always_visible', dockType='floating', position='bottom', pinnedApps=APPS,
             deadOpacity=1, showLauncherIcon=False, pinnedStatic=True, groupApps=False, groupClickAction='cycle',
             inactiveIndicators=False, magnification=True, magnificationScale=1.6, onlySameOutput=True, monitors=[],
-            colorizeIcons=False, groupIndicatorStyle='dots')
+            colorizeIcons=False, groupIndicatorStyle='dots', useSeparateOpacity=False)
 ICON, FLOATING_GAP = 36, 13
 # Its icon is in no theme
 NO_ICON = 'dock-test-bare'
@@ -813,6 +813,46 @@ def auto_hide(session):
     edge_click_hidden(session)
 
 
+def as_the_bar(session):
+    """On the screen the dock's background is the bar's, whichever way the bar gets its opacity."""
+    def color(picture, x, y):
+        return tuple(channel.getpixel((round(x), round(y))) for channel in picture.channels)
+
+    def compare(expected_equal, attached, **settings):
+        dock = dict(DOCK, magnification=False, dockType='attached' if attached else 'floating', **settings.pop('dock', {}))
+        bar = dict(barType='framed', position='top', edgeScrollingWorkspaces=False, **settings.pop('bar'))
+        # Blur adds noise, so no two pixels would have to be the same
+        session.ipc('configure', json.dumps(dict(settings, dock=dock, bar=bar, general=dict(enableBlurBehind=False))))
+        if attached:
+            reveal_panel(session, Along(session, 'bottom'))
+        else:
+            session.rest()
+        back = session.still()['view']['back']
+        seen = [None]
+
+        def settled():
+            picture = session.shot('opacity')
+            # The dock's end, clear of its icons, the frame's side, and what is behind both
+            colors = color(picture, back[0] + 4, back[1] + back[3] / 2), color(picture, 1, session.height / 2), color(picture, session.width / 2, session.height / 3)
+            known, seen[0] = seen[0] == colors, colors
+            return known and colors
+        dock_color, bar_color, behind = wait_for(settled, 'settled colors')
+        assert near(dock_color, bar_color, 1) == expected_equal, (settings, bar, dock, dock_color, bar_color)
+        assert not near(bar_color, behind, 2), ('nothing to compare', bar_color, behind)
+        if attached:
+            session.move(session.width / 2, 200)
+            session.until(lambda state: not state['open'], 'the panel closing')
+        return bar_color
+    for attached in (False, True):
+        seen = {(dark, separate): compare(True, attached, colorSchemes=dict(darkMode=dark), ui=dict(panelBackgroundOpacity=.6), bar=dict(useSeparateOpacity=separate, backgroundOpacity=.9))
+                for dark in (True, False) for separate in (False, True)}
+        # A light theme makes the panels' opacity lower, and not the bar's own
+        assert len({seen[True, False], seen[False, False], seen[True, True]}) == 3, seen
+        compare(False, attached, colorSchemes=dict(darkMode=True), ui=dict(panelBackgroundOpacity=.6), bar=dict(useSeparateOpacity=False),
+                dock=dict(useSeparateOpacity=True, backgroundOpacity=.3))
+    session.configure(general=dict(enableBlurBehind=True), ui=dict(panelBackgroundOpacity=.55))
+
+
 def edge_click_hidden(session):
     """Reveal at the edge and click without leaving the last pixel row."""
     session.ipc('configure', json.dumps(dict(dock=dict(DOCK, displayMode='auto_hide'))))
@@ -1320,6 +1360,7 @@ def inside(shell, work):
                            ('animations off and magnification off end in the right state', without_animations),
                            ('edge scrolling keeps the rest of the edge', edge_ownership),
                            ('a bar on the same edge keeps its own room', beside_bar),
+                           ('both docks are as translucent as the bar, in both of its modes and themes', as_the_bar),
                            ('the attached dock names, clicks, drags and closes', attached),
                            ('its own menu has the settings alone', attached_menu),
                            ('attached at the bottom, a drag keeps and removes', lambda session: attached_drags(session, 'bottom')),
@@ -1378,6 +1419,8 @@ def main():
     parser.add_argument('--niri-config', type=Path, help='what niri runs with and gets back; default: $NIRI_CONFIG, then $XDG_CONFIG_HOME/niri/config.kdl')
     parser.add_argument('--inside', nargs=2, type=Path, help=argparse.SUPPRESS)
     add_execution_arguments(parser)
+    # Only ends a run that hangs: on a busy machine the cases take longer than others' do
+    parser.set_defaults(budget=1500)
     args = parser.parse_args()
     if args.inside:
         return inside(*args.inside)

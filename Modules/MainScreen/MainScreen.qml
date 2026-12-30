@@ -110,7 +110,7 @@ PanelWindow {
   // Check if bar should be visible on this screen
   readonly property bool barShouldShow: BarService.isBarAllowed(screen?.name ?? "")
   // An auto-hidden widget bar can leave its frame visible.
-  readonly property bool frameVisible: barPlaceholder.isFramed && barShouldShow && (Settings.data.bar.useSeparateOpacity ? Style.effectiveBarOpacity : Style.effectivePanelOpacity) > 0
+  readonly property bool frameVisible: barPlaceholder.isFramed && barShouldShow && Style.barBackgroundOpacity > 0
 
   // Overlay panels opt out with closeOnClickOutside: false. Clicks beside them
   // belong to the windows underneath, on every output.

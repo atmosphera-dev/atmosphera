@@ -64,6 +64,11 @@
         expected: [["launcher"], true]
       },
       {
+        name: "it is as translucent as the bar",
+        actual: () => [dockView().backgroundOpacity, Style.barBackgroundOpacity],
+        expected: [0.55, 0.55]
+      },
+      {
         name: "several windows of one app are one icon after it",
         act: () => {
           FixtureToplevels.toplevels.values = ["app", "app", "other"].map(appId => surfaceWindow.createObject(shellRoot, {

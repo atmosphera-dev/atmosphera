@@ -9,6 +9,7 @@ import "../Helpers/SettingsDraftEditor.js" as DraftEditor
 import "../Helpers/SettingsEditQueue.js" as EditQueue
 import "../Helpers/SettingsListCommands.js" as Lists
 import "../Helpers/SettingsPresentation.js" as Presentation
+import "Migrations/SettingsMigrationSource.js" as Migration
 import "Migrations"
 import qs.Commons
 
@@ -17,7 +18,7 @@ Singleton {
   readonly property var data: owner.values
   readonly property alias store: owner
   readonly property bool readOnly: Quickshell.env("ATMOSPHERA_LOCKSCREEN") === "1"
-  readonly property int settingsVersion: 67
+  readonly property int settingsVersion: 68
   readonly property string shellName: SettingsPaths.shellName
   readonly property string configDir: SettingsPaths.configDir
   readonly property string cacheDir: SettingsPaths.cacheDir
@@ -328,6 +329,9 @@ Singleton {
       return;
     }
     owner.reset(path, "user");
+    // Off has to be stored, or an opacity that is still stored would turn it on again
+    if (Migration.dropsDockOpacityChoice(path))
+      data.dock.useSeparateOpacity = false;
     owner.saveSelected([path]);
   }
   function resetSection(key) {
