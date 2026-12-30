@@ -24,8 +24,15 @@ CASES = (
     "trash-freedesktop-metadata", "trash-link-not-target",
     "partial-result", "no-delete-without-snapshot",
     "invalid-utf8-rename", "invalid-utf8-trash", "invalid-utf8-delete",
+    "replaced-folder",
 )
 LITERAL = "r\u00e9sum\u00e9 #%?.txt"
+
+
+def publish_reply(path, result):
+    pending = path.with_name(path.name + ".writing")
+    pending.write_text(json.dumps(result))
+    pending.replace(path)
 
 
 @contextmanager
@@ -50,29 +57,50 @@ def operation_mounts(base, root):
         controller = threading.Thread(target=serve_partial, args=(gate, control, stop))
         controller.start()
         cleanup.callback(stop_partial, stop, controller)
+        replaced = FolderReadGate(base / "replaced-folder", mount=root / "replaced-folder", mutations=True)
+        cleanup.callback(replaced.close)
+        for path in replaced.mount.iterdir():
+            path.rename(replaced.backing / path.name)
+        replaced.start()
+        control = replaced.base / "control"
+        control.mkdir()
+        stop = threading.Event()
+        controller = threading.Thread(target=serve_partial, args=(replaced, control, stop, True))
+        controller.start()
+        cleanup.callback(stop_partial, stop, controller)
         yield
 
 
-def serve_partial(gate, control, stop):
+def serve_partial(gate, control, stop, replaced=False):
     key = None
     while not stop.wait(0.02):
-        for action in ("hold", "finish"):
+        for action in ("hold", "replace", "finish"):
             request, done = control / (action + ".request"), control / (action + ".done")
             if not request.exists() or done.exists():
                 continue
             try:
                 if action == "hold":
-                    key = gate.hold_mutation("unlink", gate.mount / "partial/held")
+                    key = gate.hold_mutation("unlink", gate.mount / ("shown/partial/held" if replaced else "partial/held"))
+                elif action == "replace":
+                    assert replaced
+                    gate.mutation_held(key)
+                    (gate.backing / "shown").rename(gate.backing / "saved")
+                    (gate.backing / "shown").write_bytes(b"replacement file")
                 else:
                     gate.mutation_held(key)
                     # Only now has remove completed its whole-batch preflight.
                     # The held nested unlink locks partial, not this parent.
-                    (gate.mount / "vanishing").rmdir()
-                    gate.release_mutation(key)
+                    if replaced:
+                        gate.command("release " + key)
+                        gate.wait(lambda: any(line.startswith("finished-mutation " + key + " ")
+                                              for line in gate.lines()), "failed unlink after replacement")
+                    else:
+                        (gate.mount / "vanishing").rmdir()
+                        gate.release_mutation(key)
                 result = {"ok": True}
             except Exception as error:
                 result = {"ok": False, "error": repr(error)}
-            done.write_text(json.dumps(result))
+            publish_reply(done, result)
 
 
 def stop_partial(stop, controller):
@@ -81,8 +109,8 @@ def stop_partial(stop, controller):
     assert not controller.is_alive(), "partial-result controller did not end"
 
 
-def partial_control(root, action):
-    control = Path(root).with_name(Path(root).name + "-gates") / "partial-result/control"
+def partial_control(root, action, case="partial-result"):
+    control = Path(root).with_name(Path(root).name + "-gates") / case / "control"
     (control / (action + ".request")).touch()
     done = control / (action + ".done")
     deadline = time.monotonic() + 20
@@ -147,6 +175,10 @@ def prepare(root):
         (folder / "direct").mkdir()
         (folder / "beside").mkdir()
         (folder / "beside/kept").write_bytes(b"beside bytes")
+        if case == "replaced-folder":
+            (folder / "shown/partial").mkdir(parents=True)
+            (folder / "shown/partial/held").write_bytes(b"kept after failed unlink")
+            (folder / "shown/source").write_bytes(b"selected preview")
         (root / (case + ".before.json")).write_text(json.dumps(snapshot(folder)))
 
 
@@ -163,8 +195,10 @@ def mutate(root, case, action):
         folder.chmod(0o755)
     elif action == "second-trash":
         (folder / LITERAL).write_bytes(b"second trash bytes")
+    elif action == "replace-folder":
+        partial_control(root, "replace", case)
     elif action in ("hold", "finish"):
-        partial_control(root, action)
+        partial_control(root, action, case)
     else:
         raise AssertionError(action)
 
@@ -241,6 +275,10 @@ def verify(root, case, data):
         assert not (folder / "partial").exists()
         assert not (folder / "vanishing").exists()
         assert (folder / "source").read_bytes() == b"original bytes"
+    elif case == "replaced-folder":
+        assert (folder / "shown").read_bytes() == b"replacement file"
+        assert (folder / "saved/partial/held").read_bytes() == b"kept after failed unlink"
+        assert (folder / "saved/source").read_bytes() == b"selected preview"
     elif case.startswith("trash-"):
         records = trash_records(data)
         if case == "trash-link-not-target":

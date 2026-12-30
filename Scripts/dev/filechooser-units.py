@@ -7,7 +7,6 @@ import os
 from pathlib import Path
 import re
 import shutil
-import socket
 import subprocess
 import sys
 import wave
@@ -16,6 +15,7 @@ from filechooser_regression import desktop_fixture
 from filechooser_isolation import enter, guest, profile_env
 from filechooser_profile import current_profile, workspace, exact_source, profile_argument
 from filechooser_operation_files import prepare as prepare_operations, operation_mounts, CASES as OPERATION_FILE_CASES
+from filechooser_fixture import listing_socket
 PREFIX = "FILECHOOSER_UNITS|"
 ERRORS = re.compile(r"TypeError|ReferenceError|Cannot assign|Binding loop|Failed to load configuration|is not a type|Unable to assign|Error:")
 
@@ -129,8 +129,7 @@ def main():
     (listing / "file-link").symlink_to(listing / "target.txt")
     os.mkfifo(listing / "pipe")
     (listing / "pipe-link").symlink_to(listing / "pipe")
-    with socket.socket(socket.AF_UNIX) as endpoint:
-        endpoint.bind(str(listing / "socket"))
+    listing_socket(listing)
     (listing / "b/target.txt").write_text("intended selection")
     mime_filter = aux / "mime-filter"
     mime_filter.mkdir()
@@ -195,6 +194,9 @@ def main():
     bookmark_tests = subprocess.run([sys.executable, "-B", str(source / "Scripts/dev/filechooser-bookmarks-test.py"), str(runtime / "bookmark-files")],
                                     env=env, capture_output=True, text=True, timeout=90)
     (output / "bookmarks-filesystem.log").write_text(bookmark_tests.stdout + bookmark_tests.stderr)
+    fixture_tests = subprocess.run([sys.executable, "-B", str(source / "Scripts/dev/filechooser-fixture-test.py"), str(runtime / "fixture-files")],
+                                   env=env, capture_output=True, text=True, timeout=30)
+    (output / "fixture-filesystem.log").write_text(fixture_tests.stdout + fixture_tests.stderr)
     runs = []
     for mode in ("main", "reload"):
         try:
@@ -219,6 +221,7 @@ def main():
     cases.append(dict(case="queue.callback-error-logged", **{"pass": len(queue_warnings) == 1},
                       actual=queue_warnings))
     cases += json.loads(bookmark_tests.stdout) if bookmark_tests.returncode == 0 else [dict(case="bookmarks.filesystem", **{"pass": False})]
+    cases += json.loads(fixture_tests.stdout) if fixture_tests.returncode in (0, 1) else [dict(case="fixtures.filesystem", **{"pass": False})]
     complete = sum(row.get("complete") is True for row in rows) == 2
     failures = [row for row in cases if not row["pass"]]
     required = {"browser.navigate", "browser.failure-keeps-folder", "browser.failure-keeps-listing", "browser.natural-name",
@@ -286,6 +289,11 @@ def main():
     required.update("operations.fs-" + name for name in OPERATION_FILE_CASES)
     required.update(("operations.fs-partial-result-retained", "operations.fs-partial-result-items",
                      "operations.fs-partial-result-after-preflight"))
+    required.update("operations.fs-replaced-folder-" + name for name in (
+        "held", "still-running", "released", "error", "ui", "state", "listing-published", "snapshot", "outcome", "no-rename",
+        "preview-before", "preview-gone"))
+    required.update("listing.outcome-" + name for name in ("pending", "settled", "retained"))
+    required.update(("fixtures.reply-whole", "fixtures.socket-long-label", "fixtures.socket-restores-cwd"))
     required.update("operations." + name for name in (
         "state-valid-name", "message-aliases", "message-trash-untouched", "message-trash-certain",
         "message-mounted-untouched", "message-mounted-uncertain", "message-mounted-no-item-promise",

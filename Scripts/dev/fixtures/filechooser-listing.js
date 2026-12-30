@@ -66,6 +66,7 @@ function build(root, browser, selection, Files, Paths, Types, Places) {
             State.navigationPath("", "/home/me")
         ], ["/home/me", "/home/me/one", "/a#?%", "file:///a%FF", null, null, null, null, null]);
         var empty = Qt.createQmlObject('import qs.Services.Files; FileBrowser {}', root);
+        root.same("listing.outcome-pending", empty.listingOutcome, "pending");
         root.same("listing.empty-first-path", [empty.navigate(""), empty.currentPath, empty.status,
             empty.count, empty.entry(0), empty.indexOfPath(folder)], [null, "", "error", 0, null, -1]);
         empty.destroy();
@@ -190,6 +191,7 @@ function build(root, browser, selection, Files, Paths, Types, Places) {
     });
     root.step(() => settled() && browser.listingRevision > beforeRevision, function() {
         root.same("listing.settled-barrier", browser.listingSettled, true);
+        root.same("listing.outcome-settled", browser.listingOutcome, "settled");
         // A completed stale token cannot finish or republish the next request.
         var stale = browser.navigate(folder + "/a");
         navigation = browser.navigate(folder + "/b");
@@ -245,6 +247,7 @@ function build(root, browser, selection, Files, Paths, Types, Places) {
         browser.navigate(folder + "/missing");
     });
     root.step(() => browser.status === "error" && browser.listingSettled, function() {
+        root.same("listing.outcome-retained", browser.listingOutcome, "settled");
         root.report("listing.refused-navigation-keeps-rows", rows().map(row => row.name).join() === "child,needle.txt" && browser.currentPath === folder + "/a", rows().map(row => ({name: row.name, path: row.path})));
         beforeRevision = browser.listingRevision;
         mutate("from pathlib import Path; import sys; Path(sys.argv[1]).write_text('live after refused navigation')", [folder + "/a/live.txt"]);

@@ -15,7 +15,8 @@ Scope {
   readonly property var model: _listingInitialized ? listing : null
   readonly property Fio.DirectoryModel directory: directoryModel
   readonly property bool refreshing: directoryModel.refreshing
-  readonly property bool listingSettled: _listingSettled()
+  readonly property string listingOutcome: _listingOutcome()
+  readonly property bool listingSettled: listingOutcome === "settled"
   readonly property string status: _status
   readonly property string errorText: _errorText
   property string sortKey: "name"
@@ -106,20 +107,22 @@ Scope {
 
   // The one settings/rows barrier. Read only here if Fio changes its API name.
   // loadedPath is checked directly: its notifying stateChanged follows reset.
-  function _listingSettled() {
+  function _listingOutcome() {
+    if (_listingInitialized && _publication !== null && !_navigation && directoryModel.status === Fio.DirectoryModel.Error && !directoryModel.loadedPath.valid)
+      return "ended";
     // Error describes the refused requested path, not the retained loaded
     // folder. Its watched rows must keep reaching count/selection/views.
     var available = directoryModel.status === Fio.DirectoryModel.Ready || (directoryModel.status === Fio.DirectoryModel.Error && !_navigation);
-    return _listingInitialized && _publication !== null && available && !directoryModel.arranging && pathString(directoryModel.loadedPath) === currentPath;
+    return _listingInitialized && _publication !== null && available && !directoryModel.arranging && pathString(directoryModel.loadedPath) === currentPath ? "settled" : "pending";
   }
 
-  onListingSettledChanged: _sourceStateChanged()
+  onListingOutcomeChanged: _sourceStateChanged()
 
   function _flushListing() {
     // Fio holds only the rename's two names (with its own progress expiry).
     // entryRenamed maps them before this queued edge; delete/trash never hold
     // unrelated listing changes, selection, cursor or preview reconciliation.
-    if (!_listingPending || _navigation || !listingSettled)
+    if (!_listingPending || _navigation || listingOutcome === "pending")
       return;
     _listingPending = false;
     listingChanged();

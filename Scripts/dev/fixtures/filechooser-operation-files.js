@@ -1,7 +1,7 @@
 // Calls only the chooser mutation owner. Python supplies and inspects fixtures;
 // it never performs a create/rename/trash/delete on behalf of a test.
 function build(root, Paths, I18n) {
-    var base = root.operationRoot, ops, folder, partialResult = null;
+    var base = root.operationRoot, ops, folder, partialResult = null, vanishedPreview;
     function ready() { return root.requestReady() && ops && !ops.busy; }
     function choose(name, extend) {
         var path = folder + "/" + name;
@@ -51,18 +51,27 @@ function build(root, Paths, I18n) {
         {id: "no-delete-without-snapshot", kind: "unconfirmed", target: "target"},
         {id: "invalid-utf8-rename", kind: "rename", target: "@raw", name: "renamed-raw #%?.txt"},
         {id: "invalid-utf8-trash", kind: "trash", target: "@raw"},
-        {id: "invalid-utf8-delete", kind: "delete", target: "@raw"}
+        {id: "invalid-utf8-delete", kind: "delete", target: "@raw"},
+        {id: "replaced-folder", kind: "delete", target: "partial", confirmed: "hold", replaced: true}
     ];
     for (let spec of cases) {
         root.step(() => true, function() {
             ops = null;
+            partialResult = null;
             folder = base + "/" + spec.id;
+            if (spec.replaced) folder += "/shown";
             root.createRequest("open", {current_folder: Paths.encodeBytePath(folder).bytes,
-                directory: spec.batch === true || !!spec.second, multiple: spec.batch === true || !!spec.second}, "unit.operation-files." + spec.id);
+                directory: spec.batch === true || !!spec.second || spec.replaced === true, multiple: spec.batch === true || !!spec.second}, "unit.operation-files." + spec.id);
         });
         root.step(() => root.requestReady(), function() {
             ops = root.request.browser.operations;
             if (spec.target) choose(spec.target);
+            if (spec.replaced) {
+                var b = root.request.browser, s = root.request.selection;
+                vanishedPreview = Qt.createQmlObject('import qs.Services.Files; FilePreview {}', root);
+                vanishedPreview.item = Qt.binding(function() { b.listingRevision; return b.entry(s.cursor); });
+                root.same("operations.fs-replaced-folder-preview-before", vanishedPreview.path, folder + "/partial");
+            }
             if (spec.batch)
                 choose("beside", true);
             if (spec.second) choose(spec.second, true);
@@ -89,7 +98,7 @@ function build(root, Paths, I18n) {
             root.step(() => ready() && !root.mutationRunning, function() {
                 if (spec.confirmed) root.report("operations.fs-" + spec.id + "-replaced", root.mutationSucceeded, spec.confirmed);
                 ops.confirmDelete();
-                if (spec.second)
+                if (spec.second || spec.replaced)
                     ops._operation.finished.connect(function(result) { partialResult = result; });
             });
             if (spec.second) {
@@ -97,6 +106,50 @@ function build(root, Paths, I18n) {
                 root.step(() => !root.mutationRunning, function() {
                     root.report("operations.fs-partial-result-after-preflight", root.mutationSucceeded, "held unlink, then vanish");
                 });
+            }
+            if (spec.replaced) {
+                root.step(() => true, function() { python("mutate", spec.id, ["replace-folder"]); });
+                root.step(() => !root.mutationRunning, function() {
+                    root.report("operations.fs-replaced-folder-held", root.mutationSucceeded, "held unlink, then replace shown folder");
+                    root.request.browser.refresh();
+                });
+                root.step(() => root.request.browser.status === "error"
+                    && !root.request.browser.refreshing && !root.request.browser._navigation, function() {
+                    root.same("operations.fs-replaced-folder-still-running", ops._operation !== null, true);
+                    python("mutate", spec.id, ["finish"]);
+                });
+                root.step(() => partialResult !== null && root.request.browser.status === "error"
+                    && !root.mutationRunning && !root.request.browser.refreshing && !root.request.browser._navigation, function() {
+                    var b = root.request.browser, s = root.request.selection;
+                    root.same("operations.fs-replaced-folder-released", ops.busy, false);
+                    root.report("operations.fs-replaced-folder-error", b.errorText !== "", b.errorText);
+                    root.same("operations.fs-replaced-folder-ui", [b.count, s.selectedPaths, s.cursor,
+                        s.anchor, b.entry(s.cursor), ops._renameNotice, ops.pendingDelete], [0, [], -1, -1, null, null, []]);
+                    root.report("operations.fs-replaced-folder-state", !b.directory.loadedPath.valid, {
+                        status: b.directory.status, loaded: b.directory.loadedPath.valid, settled: b.listingSettled,
+                        pending: b._listingPending, result: partialResult.status
+                    });
+                    root.same("operations.fs-replaced-folder-listing-published", b._listingPending, false);
+                    root.same("operations.fs-replaced-folder-snapshot", s.snapshot(), {paths: [], cursor: "", anchor: ""});
+                    root.same("operations.fs-replaced-folder-preview-gone",
+                        [vanishedPreview.item, vanishedPreview.path, vanishedPreview.status], [null, "", "idle"]);
+                    vanishedPreview.destroy();
+                    root.same("operations.fs-replaced-folder-outcome", b.listingOutcome, "ended");
+                    var notices = 0;
+                    function renamed() { ++notices; }
+                    ops.renamed.connect(renamed);
+                    ops.renamePath = folder + "/source";
+                    ops._renameNotice = {job: {paths: [ops.renamePath]}, path: folder + "/gone"};
+                    ops._announceRename();
+                    ops.renamed.disconnect(renamed);
+                    root.same("operations.fs-replaced-folder-no-rename", [ops._renameNotice, ops.renamePath, notices], [null, "", 0]);
+                    python("verify", spec.id, [root.operationData]);
+                });
+                root.step(() => !root.mutationRunning, function() {
+                    root.report("operations.fs-" + spec.id, root.mutationSucceeded, spec.id);
+                    root.request.cancel();
+                });
+                continue;
             }
         }
         if (spec.twice) {

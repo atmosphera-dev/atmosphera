@@ -204,12 +204,13 @@ Scope {
     renameApplied(job.paths[0], path);
   }
   function _announceRename() {
-    if (!_renameNotice || !browser.listingSettled)
+    if (!_renameNotice || browser.listingOutcome === "pending")
       return;
     var notice = _renameNotice;
     _renameNotice = null;
     renamePath = "";
-    renamed(notice.job.paths[0], notice.path);
+    if (browser.listingOutcome === "settled")
+      renamed(notice.job.paths[0], notice.path);
   }
   function _finish(result) {
     var job = _job;
@@ -244,11 +245,15 @@ Scope {
   }
   function _reconciled() {
     _announceRename();
-    if (!_reconcile || browser.status === "loading" || !browser.listingSettled)
+    if (!_reconcile || browser.status === "loading" || browser.listingOutcome === "pending")
       return;
     var task = _reconcile, job = task.job, result = task.result;
-    var text = _message(result);
     _reconcile = null;
+    // No rows can arrive for an ended folder. Its error owns the explanation;
+    // do not announce a successful mutation into a listing that no longer exists.
+    if (browser.listingOutcome === "ended")
+      return;
+    var text = _message(result);
     if (text) {
       if (job.kind === "create")
         createFolderError = text;
@@ -301,7 +306,7 @@ Scope {
     function onCurrentPathChanged() {
       root._leave();
     }
-    function onListingSettledChanged() {
+    function onListingOutcomeChanged() {
       // Confirmed native rename -> filter projection -> selection/cursor ->
       // queued listingChanged. No chooser hold outlives Fio's expiring hold.
       root._announceRename();
