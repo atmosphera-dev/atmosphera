@@ -54,7 +54,7 @@
   property int surfaceLaunches: 0
   property int surfacePinWrites: 0
   property var surfaceClosed: []
-  // Whether the dock was hidden and loaded, after each change of either.
+  // Whether the dock was hidden and had a surface, after each change of either.
   property var surfaceHiding: []
   // The state of a launcher's large picture, each time it took the resting one's place.
   property var surfaceEnlarged: []
@@ -62,10 +62,10 @@
   Connections {
     target: floatingDock()
     function onHiddenChanged() {
-      surfaceHiding = surfaceHiding.concat([[target.hidden, target.dockLoaded]]);
+      surfaceHiding = surfaceHiding.concat([[target.hidden, target.dockShown]]);
     }
-    function onDockLoadedChanged() {
-      surfaceHiding = surfaceHiding.concat([[target.hidden, target.dockLoaded]]);
+    function onDockShownChanged() {
+      surfaceHiding = surfaceHiding.concat([[target.hidden, target.dockShown]]);
     }
   }
 
@@ -702,14 +702,28 @@
         expected: ["app:other", "auto_hide", null, true, []]
       },
       {
-        name: "when the pointer leaves it hides, and is unloaded after that",
-        act: leaveDock,
-        actual: () => [dockWindowShown(), surfaceHiding],
-        expected: [false, [[true, true], [true, false]]]
+        name: "when the pointer leaves it hides, and has no surface after that",
+        act: () => {
+          surfaceIcon = dockIcons();
+          leaveDock();
+        },
+        actual: () => [dockWindowShown(), surfaceHiding, floatingDock().shownRect, floatingDock().held],
+        expected: [false, [[true, true], [true, false]], null, false]
+      },
+      {
+        name: "hidden, it follows the windows with the icons it had, and nothing bounces",
+        act: () => {
+          dockController().launchApp(pin);
+          showWindows(surfaceWindows.concat([newWindow("another")]));
+        },
+        settle: 3,
+        actual: () => [dockWindowShown(), dockController().startingApps, Array.from(dockView().startingApps), dockView().entries.map(entry => dockView().itemFor(entry)).filter(item => surfaceIcon.includes(item)).length === surfaceIcon.length],
+        expected: [false, [pin], [], true]
       },
       {
         name: "the edge brings the dock back",
         act: () => {
+          dockController().forgetStart(pin);
           const strip = Array.from(floatingDock().data).find(child => child?.item?.revealRect !== undefined).item;
           pointer.mouseMove(strip.contentItem, strip.width / 2, 0, -1, Qt.NoButton, Qt.NoModifier);
         },
@@ -785,8 +799,8 @@
           showLauncher("/Assets/no-such-file.svg");
         },
         settle: 3,
-        actual: () => [pictures(surfaceIcon).map(picture => [picture.opacity, picture.ready]), _find(surfaceIcon, child => child.maskImage !== undefined).failed, surfaceEnlarged],
-        expected: [[[1, false]], true, []]
+        actual: () => [pictures(surfaceIcon).map(picture => [picture.opacity, picture.ready, picture.settled]), _find(surfaceIcon, child => child.maskImage !== undefined).failed, surfaceEnlarged],
+        expected: [[[1, false, true]], true, []]
       },
       {
         name: "two clicks start an app once, and its icon bounces",

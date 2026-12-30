@@ -146,11 +146,11 @@ Loader {
       // Not bound to the mode, which only sets where they start: from then on the
       // dock hides and shows by its timers and by what holds it.
       property bool hidden: true
-      // Controls the Loader: stays true while the dock slides away
-      property bool dockLoaded: false
+      // Whether it has a surface: stays true while the dock slides away
+      property bool dockShown: false
       Component.onCompleted: {
         hidden = autoHide;
-        dockLoaded = !autoHide;
+        dockShown = !autoHide;
       }
 
       onHeldChanged: {
@@ -196,13 +196,13 @@ Loader {
       onOwnedRectChanged: publishOwnedRect()
       Component.onDestruction: DockGeometryService.removeReveal(root, modelData?.name ?? "")
 
-      // Unloads the dock once it has slid away
+      // Takes the surface away once the dock has slid out
       Timer {
-        id: unloadTimer
+        id: concealTimer
         interval: hideAnimationDuration + 50 // Add small buffer
         onTriggered: {
           if (hidden && autoHide)
-            dockLoaded = false;
+            dockShown = false;
         }
       }
 
@@ -211,7 +211,7 @@ Loader {
         interval: hideDelay
         onTriggered: {
           hidden = true;
-          unloadTimer.restart();
+          concealTimer.restart();
         }
       }
 
@@ -219,9 +219,9 @@ Loader {
         id: showTimer
         interval: showDelay
         onTriggered: {
-          dockLoaded = true; // Load the dock first, then let it slide in
+          dockShown = true; // Load the dock first, then let it slide in
           hidden = false;
-          unloadTimer.stop();
+          concealTimer.stop();
         }
       }
 
@@ -229,13 +229,13 @@ Loader {
       onAutoHideChanged: {
         if (!autoHide) {
           hidden = false;
-          dockLoaded = true;
+          dockShown = true;
           hideTimer.stop();
           showTimer.stop();
-          unloadTimer.stop();
+          concealTimer.stop();
         } else if (!held) {
           hidden = true;
-          unloadTimer.restart(); // Schedule unload after animation
+          concealTimer.restart(); // After the animation
         }
       }
 
@@ -348,7 +348,10 @@ Loader {
 
       Loader {
         id: dockWindowLoader
-        active: Settings.data.dock.enabled && !isAttachedMode && barSettled && modelData && (Settings.data.dock.monitors.length === 0 || Settings.data.dock.monitors.includes(modelData.name)) && dockLoaded && dockItemCount > 0
+        active: Settings.data.dock.enabled && !isAttachedMode && barSettled && modelData && (Settings.data.dock.monitors.length === 0 || Settings.data.dock.monitors.includes(modelData.name)) && dockItemCount > 0
+        // A hidden dock is loaded as well, so that it comes back with every icon in
+        // place. That can take its time, unless the dock is wanted now.
+        asynchronous: !dockShown
 
         // Spans the whole edge, so neither its icons nor the pointer resize it.
         sourceComponent: PanelWindow {
@@ -357,6 +360,9 @@ Loader {
           readonly property alias view: dockView
 
           screen: modelData
+          // Pictures load only on a surface. While some are missing a hidden dock has
+          // one too: its content is slid out and it takes no input.
+          visible: dockShown || !dockView.picturesSettled
 
           focusable: false
           color: "transparent"
@@ -462,7 +468,8 @@ Loader {
             activeWindow: controller.activeWindow
             recentWindows: controller.recentWindows
             launcherLook: controller.launcherLook
-            startingApps: controller.startingApps
+            // Nothing bounces out of sight
+            startingApps: dockShown ? controller.startingApps : []
             position: dockPosition
             wantedIconSize: root.iconSize
             maximumLength: isVertical ? maxHeight : maxWidth
@@ -471,6 +478,7 @@ Loader {
             still: controller.menuOpen
             backgroundOpacity: Style.dockBackgroundOpacity
             edgeGap: root.edgeGap + dockWindow.overlap
+            screenScale: CompositorService.getDisplayInfo(root.modelData?.name)?.scale ?? 0
             onActivated: (entry, button, item) => controller.activate(entry, button, item)
             onMenuRequested: (entry, item) => controller.openMenu(entry, item)
             onDockMenuRequested: item => controller.openDockMenu(item)

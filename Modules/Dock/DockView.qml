@@ -60,12 +60,19 @@ Item {
   readonly property bool vertical: DockLayout.isVertical(position)
   readonly property int padding: Style.marginS
   readonly property real pixelRatio: QsWindow.window?.devicePixelRatio ?? Screen.devicePixelRatio
+  // The scale of the screen, for a host whose surface comes and goes: at a
+  // fractional scale a new one starts with the next whole ratio. 0 if unknown.
+  property real screenScale: 0
   readonly property var kinds: entries.map(entry => entry.kind)
   readonly property int iconSize: DockLayout.fitIconSize(wantedIconSize, kinds, maximumLength, peak, padding)
   readonly property int thickness: DockLayout.thickness(iconSize)
   // How far icons and a name reach from the screen edge at most, whatever the
   // dock shows.
   readonly property real depth: edgeGap + DockLayout.iconReach(wantedIconSize, peak) + (inlineLabel ? Style.marginS + (vertical ? label.maximumWidth : label.implicitHeight) : 0)
+  // Whether every picture has been loaded, or can't be.
+  readonly property bool picturesSettled: createdIcons >= entries.length && entries.every(entry => itemFor(entry)?.settled ?? false)
+  // Counted because Repeater.itemAt() doesn't tell when an icon is created.
+  property int createdIcons: 0
   // The dock alone, for a host that is sized by it.
   readonly property int restLength: DockLayout.dockLength(kinds, iconSize, padding)
 
@@ -223,6 +230,8 @@ Item {
 
   Repeater {
     id: icons
+    onItemAdded: root.createdIcons++
+    onItemRemoved: root.createdIcons--
     // Ids, so an icon lives through every update of its entry.
     model: ScriptModel {
       values: root.entries.map(entry => entry.id)
@@ -274,6 +283,7 @@ Item {
       iconSize: root.iconSize
       peak: root.peak
       pixelRatio: root.pixelRatio
+      screenScale: root.screenScale || root.pixelRatio
       shownSize: shownLength
       highlighted: root.hoveredItem === item
       lifted: root.dragId === modelData

@@ -22,6 +22,8 @@ Item {
   // How far it is held above its place in the dock.
   property real raise: 0
   property real pixelRatio: 1
+  // The scale of the screen, where that isn't always the ratio.
+  property real screenScale: pixelRatio
   property bool highlighted: false
   property bool lifted: false
   // Faded, because its app is about to leave the dock.
@@ -47,6 +49,9 @@ Item {
   readonly property bool active: focusedIndex >= 0
   readonly property string name: isLauncher ? I18n.tr("actions.open-launcher") : isApp ? entry.row.name : ""
   readonly property string title: isApp ? DockModel.windowTitle(entry.row, recentWindows) : name
+
+  // Whether its pictures have been loaded, or can't be.
+  readonly property bool settled: isDivider || (resting.settled && (!large.active || (large.item?.settled ?? false)))
 
   // Whether its name can be shown beside it: a bouncing icon needs that room.
   readonly property bool nameable: name !== "" && !starting && holder.jump === 0
@@ -133,8 +138,7 @@ Item {
     Picture {
       id: resting
       anchors.alignWhenCentered: !holder.magnified
-      width: root.iconSize
-      scale: root.shownSize / root.iconSize
+      size: root.iconSize
       opacity: holder.enlarged ? 0 : 1
     }
 
@@ -144,9 +148,8 @@ Item {
       anchors.alignWhenCentered: false
       active: root.peak > 1 && resting.ready
       sourceComponent: Picture {
-        width: root.largeSize
+        size: root.largeSize
         opacity: holder.enlarged ? 1 : 0
-        scale: root.shownSize / width
       }
     }
   }
@@ -154,8 +157,13 @@ Item {
   readonly property int largeSize: Math.ceil(iconSize * peak)
 
   component Picture: DockIcon {
+    // The largest it is drawn. It has the pixels for that on this screen, whatever
+    // the ratio is, or a new surface would load it again.
+    property int size
     anchors.centerIn: parent
+    width: size * (root.screenScale / root.pixelRatio)
     height: width
+    scale: root.shownSize / width
     pixelRatio: root.pixelRatio
     iconName: root.isApp ? ThemeIcons.iconNameForAppId(root.appId.toLowerCase()) : ""
     running: root.toplevels.length > 0

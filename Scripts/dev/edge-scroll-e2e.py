@@ -92,7 +92,7 @@ DOCK_PROBE = r'''
   IpcHandler {
     target: "edgeDock-" + (peekWindow.screen?.name || "unknown")
     function state(): string {
-      return JSON.stringify({hidden: root.hidden, loaded: root.dockLoaded,
+      return JSON.stringify({hidden: root.hidden, shown: root.dockShown,
         hovered: root.held, rect: peekWindow.revealRect});
     }
   }
@@ -329,13 +329,13 @@ def inside(shell, work, daemon=False):
         assert dock_state()['rect'] == dock
         for enabled in (False, True):
             configure(setting=enabled)
-            wait_for(lambda: dock_state()['hidden'] and not dock_state()['loaded'], 'dock initially hidden/unloaded')
+            wait_for(lambda: dock_state()['hidden'] and not dock_state()['shown'], 'dock initially hidden, without a surface')
             move(int(dock['x'] + dock['width'] / 2), 799)
-            wait_for(lambda: dock_state()['hovered'] and not dock_state()['hidden'] and dock_state()['loaded'], 'dock reveal still shows/loads')
+            wait_for(lambda: dock_state()['hovered'] and not dock_state()['hidden'] and dock_state()['shown'], 'dock reveal still shows it')
             time.sleep(.8)
             assert workspace() == before_ws and state()['active'] is None
             rest()
-            wait_for(lambda: dock_state()['hidden'] and not dock_state()['loaded'], 'dock still hides/unloads on leave')
+            wait_for(lambda: dock_state()['hidden'] and not dock_state()['shown'], 'dock still hides it on leave')
         passed('auto-hide dock reveal/show/hide unchanged with edge scrolling off/on', dock=dock)
         configure(dock=False)
         # Same widget, same outer-row hit target: a passive sensor cannot steal it.

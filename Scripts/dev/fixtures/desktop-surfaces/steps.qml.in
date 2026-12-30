@@ -32,7 +32,7 @@
   // Whether the dock, as far as it is open, is on the screen, laid out and has
   // stopped moving. What the pointer does on a surface before that is lost.
   function _dockStill(dock) {
-    const surfaces = Array.from(dock.data).map(child => child?.item).filter(item => item?.contentItem);
+    const surfaces = Array.from(dock.data).map(child => child?.item).filter(item => item?.contentItem && item.visible);
     const onScreen = ({ backingWindowVisible, contentItem, width, height }) => backingWindowVisible && width > 0 && height > 0 && contentItem.width === width && contentItem.height === height;
     if (!surfaces.every(onScreen))
       return false;

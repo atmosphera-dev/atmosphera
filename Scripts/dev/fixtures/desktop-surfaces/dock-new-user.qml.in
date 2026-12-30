@@ -13,9 +13,9 @@
     }
   }
   property bool surfaceFresh: false
-  // Whether the dock has ever been open
+  // Whether the dock has ever been on the screen
   property bool surfaceSeen: false
-  readonly property bool surfaceOpen: !!floatingDock()?.dockView
+  readonly property bool surfaceOpen: floatingDock()?.dockShown ?? false
   onSurfaceOpenChanged: surfaceSeen = surfaceSeen || surfaceOpen
 
   function floatingDock() {
@@ -51,8 +51,13 @@
       {
         name: "the profile is empty, and the dock is on and has been hidden from the start",
         settle: 10,
-        actual: () => [surfaceFresh, floatingDock().hidden, dockView(), surfaceSeen],
-        expected: [true, true, null, false]
+        actual: () => [surfaceFresh, floatingDock().hidden, surfaceOpen, surfaceSeen],
+        expected: [true, true, false, false]
+      },
+      {
+        name: "it is loaded all the same, and has no surface once its pictures are there",
+        actual: () => [!!dockView(), dockView()?.picturesSettled, Array.from(floatingDock().data).some(child => child?.item?.slideDistance !== undefined && child.item.visible)],
+        expected: [true, true, false]
       },
       {
         name: "at the edge it appears, with the launcher alone, and the logo is drawn",

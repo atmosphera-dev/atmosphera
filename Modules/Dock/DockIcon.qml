@@ -19,6 +19,8 @@ Item {
 
   // Whether the picture can be seen.
   readonly property bool ready: picture.item?.ready ?? false
+  // Whether it won't change any more: it is ready, or can't be loaded.
+  readonly property bool settled: ready || (picture.item?.failed ?? false)
 
   readonly property color _launcherColor: AtmoColor.resolveColorKey(launcherLook?.color ?? "none")
 
@@ -32,6 +34,7 @@ Item {
     id: shellLogo
     AtmoImage {
       readonly property bool ready: status === Image.Ready
+      readonly property bool failed: status === Image.Error
       source: Quickshell.shellDir + "/Assets/Logo/atmosphera.png"
       // In its own colors unless one was chosen
       alphaMaskTint: root.launcherLook?.color === "none" ? null : root._launcherColor
@@ -42,6 +45,7 @@ Item {
     id: launcherGlyph
     Item {
       readonly property bool ready: glyph.ready
+      readonly property bool failed: glyph.failed
       AtmoIcon {
         id: glyph
         anchors.centerIn: parent
@@ -56,6 +60,8 @@ Item {
     id: distroLogo
     Item {
       readonly property bool ready: logo.status === Image.Ready
+      // Also without a logo to load
+      readonly property bool failed: logo.status === Image.Error || logo.status === Image.Null
       NImageIcon {
         id: logo
         anchors.centerIn: parent
@@ -82,6 +88,7 @@ Item {
       // The theme answers at once, so this is never about an icon still loading.
       readonly property bool missing: themed.name === "" || themed.source === ""
       readonly property bool ready: missing || themed.status === Image.Ready
+      readonly property bool failed: themed.status === Image.Error
       AtmoAppIcon {
         id: themed
         anchors.fill: parent
