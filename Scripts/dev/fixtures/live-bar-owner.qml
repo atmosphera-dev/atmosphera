@@ -15,6 +15,9 @@ ShellRoot {
 
   SettingsBootstrap {}
 
+  // A hidden dock stays loaded without a surface. On the screen are what reveals it and
+  // its indicator.
+  readonly property string hiddenDock: "strip, indicator, dock without a surface"
   property var keptWindows: []
   property int keptToken: 0
 
@@ -89,9 +92,14 @@ ShellRoot {
     return found;
   }
 
-    // The windows the first output's dock has open
+    // The windows the first output's dock has loaded, whether they have a surface or not
     function dockWindows(): var {
     return openLoaders(shell.item.dock.item?.instances[0]).map(loader => loader.item);
+  }
+
+    // Each of them by its name, and whether it is on the screen
+    function dockSurfaces(): string {
+    return dockWindows().map(window => ("view" in window ? "dock" : "revealRect" in window ? "strip" : "indicator") + (window.backingWindowVisible ? "" : " without a surface")).join(", ");
   }
 
     function recreateBarWindow(): void {
@@ -107,15 +115,14 @@ ShellRoot {
     return now.length === keptWindows.length && now.every((window, index) => window === keptWindows[index]);
   }
 
-    // An always visible dock has its own window open, a hidden one its reveal strip and indicator
-    function recreationSteps(mode: string, count: int): var {
+    function recreationSteps(mode: string, surfaces: string): var {
     return [
     {
     name: mode + ": the dock is open beside a bar",
     act: () => Settings.data.dock.displayMode = mode,
     settle: 40,
-    until: () => dockWindows().length === count && BarService.isBarReady(output),
-    detail: () => dockWindows().length
+    until: () => dockSurfaces() === surfaces && BarService.isBarReady(output),
+    detail: dockSurfaces
   },
     {
     name: mode + ": a new bar window leaves the dock's windows alone",
@@ -125,8 +132,8 @@ ShellRoot {
     recreateBarWindow();
   },
     settle: 10,
-    until: () => BarService.isBarReady(output) && BarService.barTokenForScreen(output) !== keptToken && sameWindows(),
-    detail: () => [dockWindows().length, sameWindows(), keptToken, BarService.barTokenForScreen(output)]
+    until: () => BarService.isBarReady(output) && BarService.barTokenForScreen(output) !== keptToken && sameWindows() && dockSurfaces() === surfaces,
+    detail: () => [dockSurfaces(), sameWindows(), keptToken, BarService.barTokenForScreen(output)]
   }
     ];
   }
@@ -149,7 +156,7 @@ ShellRoot {
     return;
   }
     if (Quickshell.env("BAR_CASE") === "dock") {
-    steps.start(recreationSteps("always_visible", 1).concat(recreationSteps("auto_hide", 2), [
+    steps.start(recreationSteps("always_visible", "dock").concat(recreationSteps("auto_hide", hiddenDock), [
     {
     name: "a dock turned on after the bar is ready opens",
     act: () => {
@@ -158,8 +165,8 @@ ShellRoot {
     throw new Error("expected a ready bar and no dock");
     Settings.data.dock.enabled = true;
   },
-    until: () => dockWindows().length === 2,
-    detail: () => dockWindows().length
+    until: () => dockSurfaces() === hiddenDock,
+    detail: dockSurfaces
   }
     ]));
     return;
