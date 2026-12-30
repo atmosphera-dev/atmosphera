@@ -215,6 +215,7 @@ def main():
     required.add("create.error-completes-at-ready")
     required.add("breadcrumbs.settings-ready")
     required.add("browser.presentation-starts")
+    required.add("listing.readiness")
     required.update("folder-browser." + case for case in ("start", "directory-activation", "location", "file-activation",
                     "view-mode", "reject-file-location", "navigation-clears-error", "presentation-starts", "instance-api"))
     required.update("folder-browser." + case for case in ("location-key-delivered", "escape-dismisses-completion",

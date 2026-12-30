@@ -177,7 +177,8 @@ class Run:
         out = self.output / f"{len(self.commands)}-{method}.json"
         proc = self.launch(["timeout", "40", "python3", "-B", SCRIPTS / "filechooser-portal-regression.py", "--call", method,
                             "--options", json.dumps(options), "--out", out], out.stem + ".log")
-        s = self.wait(lambda s: len(s["requests"]) == 1 and s["requests"][0]["status"] == "ready")["requests"][0]
+        s = self.wait(lambda s: len(s["requests"]) == 1 and s["requests"][0]["status"] == "ready"
+                      and s["requests"][0]["listingSettled"])["requests"][0]
         self.check(method + "-routed-to-Atmosphera", s["title"] == "File chooser " + method, s)
         return proc, out
 

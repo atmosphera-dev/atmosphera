@@ -106,7 +106,7 @@ ShellRoot {
     var selected = request ? request.selection : null;
     var entry = request ? request.browser.entry(selected.cursor) : null;
     return JSON.stringify({
-                            ready: !!request && request.browser.status === "ready",
+                            ready: !!request && request.browser.status === "ready" && request.browser.listingSettled,
                             status: request ? request.browser.status : "",
                             path: request ? request.browser.currentPath : "",
                             error: request ? request.errorText || request.browser.errorText : "",

@@ -201,12 +201,12 @@ function build(root, browser, selection, Files, Paths, Types) {
             [folder + "/a", true, true, 0, 0]);
         browser.navigate(folder + "/missing");
     });
-    root.step(() => browser.status === "error", function() {
+    root.step(() => browser.status === "error" && browser.listingSettled, function() {
         root.report("listing.refused-navigation-keeps-rows", rows().map(row => row.name).join() === "child,needle.txt" && browser.currentPath === folder + "/a", rows().map(row => ({name: row.name, path: row.path})));
         beforeRevision = browser.listingRevision;
         mutate("from pathlib import Path; import sys; Path(sys.argv[1]).write_text('live after refused navigation')", [folder + "/a/live.txt"]);
     });
-    root.step(() => browser.status === "error" && browser.listingRevision > beforeRevision && !root.mutationRunning, function() {
+    root.step(() => browser.status === "error" && browser.listingSettled && browser.listingRevision > beforeRevision && !root.mutationRunning, function() {
         root.same("listing.refused-navigation-live-count", [browser.currentPath, browser.count, rows().map(row => row.name)],
             [folder + "/a", 3, ["child", "live.txt", "needle.txt"]]);
         finished = [];

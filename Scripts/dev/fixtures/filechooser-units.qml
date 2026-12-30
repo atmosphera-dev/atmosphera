@@ -69,7 +69,7 @@ ShellRoot {
     step(() => Settings.isLoaded && I18n.isLoaded, function () {
       chooserPresentation.active = true;
     });
-    step(() => chooserPresentation.item?.browser.status === "ready", function () {
+    step(() => listingReady(chooserPresentation.item?.browser), function () {
       var browser = chooserPresentation.item.browser;
       same("browser.presentation-starts", [browser.currentPath, browser.count, browser.entryCount(), browser.entry(-1), browser.indexOfPath(root.base + "/missing")], [root.base, 5, 5, null, -1]);
       chooserPresentation.active = false;
@@ -258,15 +258,18 @@ print(count)
                  run: run
                });
   }
+  function listingReady(browser) {
+    return !!browser && browser.status === "ready" && browser.listingSettled;
+  }
   function ready() {
-    return fileBrowser.status === "ready";
+    return listingReady(fileBrowser);
   }
   function requestReady() {
-    return request && request.browser.status === "ready";
+    return listingReady(request?.browser);
   }
 
   function embeddedReady() {
-    return embedded.browser.status === "ready";
+    return listingReady(embedded.browser);
   }
 
   function buildEmbeddedTests() {
@@ -511,6 +514,19 @@ print(count)
   }
 
   function buildTests() {
+    same("listing.readiness", [listingReady(null), listingReady({
+                                                                  status: "loading",
+                                                                  listingSettled: false
+                                                                }), listingReady({
+                                                                                   status: "ready",
+                                                                                   listingSettled: false
+                                                                                 }), listingReady({
+                                                                                                    status: "ready",
+                                                                                                    listingSettled: true
+                                                                                                  }), listingReady({
+                                                                                                                     status: "error",
+                                                                                                                     listingSettled: true
+                                                                                                                   })], [false, false, false, true, false]);
     PlaceCases.build(root, PortalPaths, FilePlaces);
     step(() => true, function () {
       same("playback.initial", [playback.status, playback.playing, playback.seekable], ["idle", false, false]);
@@ -692,7 +708,7 @@ print(count)
       beforeNames = names();
       fileBrowser.navigate(base + "/missing");
     });
-    step(() => fileBrowser.status === "error", function () {
+    step(() => fileBrowser.status === "error" && fileBrowser.listingSettled, function () {
       same("browser.failure-keeps-folder", fileBrowser.currentPath, base);
       same("browser.failure-keeps-listing", names(), beforeNames);
       report("browser.failure-inline", fileBrowser.errorText.length > 0, fileBrowser.errorText);

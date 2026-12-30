@@ -208,7 +208,7 @@ class Chooser:
         self.run(f'root.open({json.dumps(method)}, {json.dumps(options)}, {json.dumps(app)})')
 
     def ready(self):
-        self.wait('root.request.browser.status', 'ready')
+        self.wait('root.request.browser.status === "ready" && root.request.browser.listingSettled')
 
     # Workers -------------------------------------------------------------
     def gated_folder(self, name, *files):
