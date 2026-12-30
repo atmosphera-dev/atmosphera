@@ -204,7 +204,7 @@ Scope {
     browser.refresh();
   }
     function _reconciled() {
-    if (!_reconcile || browser.status === "loading")
+    if (!_reconcile || browser.status === "loading" || browser.refreshing === true || (browser.status === "ready" && browser.listingSettled === false))
     return;
     var task = _reconcile, job = task.job;
     var path = Paths.join(job.folder, job.kind === "rename" ? job.name : job.names[0]);

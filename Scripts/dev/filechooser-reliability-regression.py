@@ -6,7 +6,8 @@ session with its own bus and profile, so it never touches the guest's desktop:
 
 TMPDIR=<disk workspace>/tmp python3 -B Scripts/dev/filechooser-reliability-regression.py
 
-Needs qs, sway, swaymsg, dbus-run-session and, for the output cases, grim.
+Needs qs, sway, swaymsg, dbus-run-session, c++, pkg-config, fuse3 headers,
+fusermount3, usable /dev/fuse, update-mime-database and, for the output cases, grim.
 FILECHOOSER_SOURCE selects another source tree, for running these cases against
 a parent commit, and FILECHOOSER_EVIDENCE an existing folder to keep each case's
 logs in. A case that holds a worker waits for that exact worker to finish before
@@ -23,8 +24,10 @@ import subprocess
 from tempfile import TemporaryDirectory
 import time
 import unittest
+import xml.etree.ElementTree as ET
 
 from fixture_profile import without_shell_overrides
+from filechooser_read_gate import FolderReadGate
 from workspace_guard import require_disk_backed_paths
 
 
@@ -33,17 +36,14 @@ SOURCE = Path(os.environ.get('FILECHOOSER_SOURCE', ROOT)).resolve()
 FIXTURE = ROOT / 'Scripts/dev/fixtures/filechooser-reliability.qml'
 DEADLINE = 20
 
-# Chooser workers all start through `timeout`. This stands in for it on PATH and
-# keeps the finished result of a held kind back until the case releases it. A
-# slow kind takes longer than the browser's interval between health checks.
+# The path and memory workers still start through timeout. Folder scans are
+# native now: FolderReadGate blocks an actual filesystem read instead.
 HOLDER = r'''#!/usr/bin/env bash
 case "$*" in
-  *"any(e.name.startswith"*) kind=folder ;;
   *"unavailable parent"*) kind=path ;;
   *"os.path.isabs(p) and os.path.isdir(p)"*) kind=remembered ;;
   *) exec /usr/bin/timeout "$@" ;;
 esac
-[ -e "$RELIABILITY_HOLD/$kind.slow" ] && sleep 2.5
 [ -e "$RELIABILITY_HOLD/$kind" ] || exec /usr/bin/timeout "$@"
 output=$(/usr/bin/timeout "$@"; printf 'x%s' "$?")
 : > "$RELIABILITY_HOLD/$kind.held.$$"
@@ -109,6 +109,8 @@ class Chooser:
         self.hold_dir = base / 'hold'
         self.memory_file = base / 'cache/filechooser.json'
         self.processes = []
+        self.gate = None
+        self.folder_holds = {}
         for name in ('files', 'hold', 'bin', 'home', 'config', 'cache', 'state', 'data', 'tmp', 'r'):
             (base / name).mkdir(mode=0o700)
         holder = base / 'bin/timeout'
@@ -176,6 +178,8 @@ class Chooser:
         for process in reversed(self.processes):
             end_group(process.pid)
             process.wait(timeout=10)
+        if self.gate:
+            self.gate.close()
         self.live.discard(self)
 
     def sway(self, *command):
@@ -207,6 +211,32 @@ class Chooser:
         self.wait('root.request.browser.status', 'ready')
 
     # Workers -------------------------------------------------------------
+    def gated_folder(self, name, *files):
+        if not self.gate:
+            self.gate = FolderReadGate(self.base / 'folder-gate')
+            self.gate.start()
+        backing = self.gate.backing / name
+        backing.mkdir(parents=True)
+        for file in files:
+            (backing / file).write_text(f'{file} in {name}\n')
+        return str(self.gate.mount / name)
+
+    def hold_folder(self, path):
+        self.folder_holds[path] = self.gate.hold(path)
+
+    def held_folder(self, path):
+        return self.gate.held(self.folder_holds[path])
+
+    def release_folder(self, path):
+        self.gate.release(self.folder_holds.pop(path))
+        self.delivery_barrier()
+
+    def delivery_barrier(self):
+        for _ in range(2):
+            seen = self.run('root.probes')
+            self.run('root.startProbe()')
+            self.wait('root.probes', seen + 1)
+
     def hold(self, kind):
         (self.hold_dir / kind).touch()
 
@@ -214,15 +244,6 @@ class Chooser:
         found = eventually(lambda: sorted(self.hold_dir.glob(f'{kind}.held.*')), lambda rows: len(rows) >= count,
                            f'{count} held {kind} worker(s)')
         return [int(path.name.rsplit('.', 1)[1]) for path in found]
-
-    def held_for(self, kind, argument):
-        """Wait for the held worker that was started with this exact argument."""
-        def arguments():
-            found = []
-            for pid in (path.name.rsplit('.', 1)[1] for path in self.hold_dir.glob(f'{kind}.held.*')):
-                found += Path(f'/proc/{pid}/cmdline').read_text().split('\0')
-            return found
-        eventually(arguments, lambda found: argument in found, f'a held {kind} worker for {argument}')
 
     def release(self, kind):
         """Let held workers finish and wait until the shell has heard from each."""
@@ -232,10 +253,7 @@ class Chooser:
                    f'{kind} workers to exit')
         for path in self.hold_dir.glob(f'{kind}.held.*'):
             path.unlink()
-        for _ in range(2):
-            seen = self.run('root.probes')
-            self.run('root.startProbe()')
-            self.wait('root.probes', seen + 1)
+        self.delivery_barrier()
 
     def script_errors(self):
         """Uncaught errors the shell logged from the chooser's own files."""
@@ -259,6 +277,9 @@ class ReliabilityCase(unittest.TestCase):
         if os.environ.get('FILECHOOSER_EVIDENCE'):
             for log in self.chooser.base.glob('*.log'):
                 shutil.copy2(log, Path(os.environ['FILECHOOSER_EVIDENCE']) / f'{self.id().split(".", 1)[1]}.{log.name}')
+            if self.chooser.gate:
+                for log in self.chooser.gate.base.glob('*.log'):
+                    shutil.copy2(log, Path(os.environ['FILECHOOSER_EVIDENCE']) / f'{self.id().split(".", 1)[1]}.gate-{log.name}')
 
     def tearDown(self):
         self.assertEqual(self.chooser.script_errors(), [])
@@ -282,11 +303,16 @@ class Session(ReliabilityCase):
     """What these cases start, they end."""
 
     def test_stopping_ends_every_process(self):
+        self.chooser.gated_folder('cleanup', 'one.txt')
+        gate = self.chooser.gate
+        process = gate.process
         self.chooser.start_shell()
         groups = [process.pid for process in self.chooser.processes]
         self.assertTrue(all(map(group_members, groups)))
         self.chooser.stop()
         self.assertEqual([group_members(group) for group in groups], [[], []])
+        self.assertIsNotNone(process.poll())
+        self.assertFalse(os.path.ismount(gate.mount))
 
 
 class Memory(ReliabilityCase):
@@ -439,10 +465,47 @@ class Browser(ReliabilityCase):
                                 'root.names(root.request.browser)]')
 
     def health_check(self):
-        """One health check that started after this call has been answered."""
-        self.chooser.hold('folder')
-        self.chooser.held('folder')
-        self.chooser.release('folder')
+        """A live change forces a read of the still-shown healthy folder."""
+        folder = self.chooser.run('root.request.browser.currentPath')
+        marker = Path(folder, 'health-probe.txt')
+        marker.touch()
+        self.chooser.wait('root.names(root.request.browser).includes("health-probe.txt")')
+        marker.unlink()
+        self.chooser.wait('root.names(root.request.browser).includes("health-probe.txt")', False)
+
+    def test_real_folder_gate_contract(self):
+        folder = self.chooser.gated_folder('gate', 'one.txt')
+        backing = self.chooser.gate.backing / 'gate'
+        (backing / 'sub').mkdir()
+        (backing / 'link').symlink_to('one.txt')
+        # Exercise passthrough facts, access, file reads, links and directory
+        # offsets before using the same mount for a held native scan.
+        code = '''import json, os, pathlib, sys
+p = pathlib.Path(sys.argv[1])
+try:
+    with (p / "one.txt").open("a") as output:
+        output.write("must not be written")
+except OSError:
+    refused = True
+else:
+    refused = False
+print(json.dumps([sorted(os.listdir(p)), (p / "one.txt").read_text(),
+                  os.readlink(p / "link"), os.access(p, os.R_OK | os.X_OK),
+                  (p / "sub").is_dir(), refused]))
+'''
+        result = subprocess.run(['python3', '-c', code, folder], capture_output=True, text=True,
+                                check=True, timeout=DEADLINE)
+        self.assertEqual(json.loads(result.stdout),
+                         [['link', 'one.txt', 'sub'], 'one.txt in gate\n', 'one.txt', True, True, True])
+        self.chooser.start_shell()
+        self.chooser.hold_folder(folder)
+        self.chooser.open(current_folder=folder)
+        readers = self.chooser.held_folder(folder)
+        self.assertTrue(readers)
+        self.assertEqual(self.state(), ['loading', '', []])
+        self.chooser.release_folder(folder)
+        self.chooser.ready()
+        self.assertEqual(self.state(), ['ready', folder, ['sub', 'link', 'one.txt']])
 
     def test_a_recovered_folder_accepts_operations_again(self):
         folder = self.folder('locked', 'one.txt')
@@ -459,26 +522,51 @@ class Browser(ReliabilityCase):
         self.chooser.run('root.request.browser.createFolder("made")')
         eventually(lambda: Path(folder, 'made').is_dir(), bool, 'the new folder')
 
-    def test_checks_slower_than_their_interval_still_report(self):
-        folder = self.folder('slow', 'one.txt')
-        self.addCleanup(os.chmod, folder, 0o755)
+    def test_held_checks_still_report_and_recover(self):
+        folder = self.chooser.gated_folder('slow', 'one.txt')
+        backing = self.chooser.gate.backing / 'slow'
+        self.addCleanup(os.chmod, backing, 0o755)
         self.start(folder)
-        (self.chooser.hold_dir / 'folder.slow').touch()
-        os.chmod(folder, 0)
+        self.chooser.hold_folder(folder)
+        self.chooser.run('root.request.browser.refresh()')
+        self.chooser.held_folder(folder)
+        os.chmod(backing, 0)
+        self.chooser.delivery_barrier()
+        self.assertEqual(self.state(), ['ready', folder, ['one.txt']])
+        self.chooser.release_folder(folder)
         self.chooser.wait('root.request.browser.status', 'error')
-        os.chmod(folder, 0o755)
+        os.chmod(backing, 0o755)
+        self.chooser.run('root.request.browser.refresh()')
         self.chooser.ready()
 
     def test_a_late_check_of_the_previous_folder_is_ignored(self):
-        old, new = self.folder('old', 'old.txt'), self.folder('new', 'new.txt')
-        self.addCleanup(os.chmod, old, 0o755)
+        old, new = self.chooser.gated_folder('old', 'old.txt'), self.folder('new', 'new.txt')
+        backing = self.chooser.gate.backing / 'old'
+        self.addCleanup(os.chmod, backing, 0o755)
         self.start(old)
-        self.chooser.hold('folder')
-        os.chmod(old, 0)
-        self.chooser.held('folder')
+        self.chooser.hold_folder(old)
+        self.chooser.run('root.request.browser.refresh()')
+        self.chooser.held_folder(old)
+        os.chmod(backing, 0)
         self.chooser.run(f'root.request.browser.navigate({json.dumps(new)})')
-        self.chooser.held('folder', 2)
-        self.chooser.release('folder')
+        self.chooser.ready()
+        self.chooser.release_folder(old)
+        self.chooser.ready()
+        self.assertEqual(self.state(), ['ready', new, ['new.txt']])
+        self.assertNotIn('error', self.chooser.run('root.statuses'))
+
+    def test_a_previous_folder_disappearing_does_not_replace_a_newer_navigation(self):
+        old = self.folder('old', 'old.txt')
+        new = self.chooser.gated_folder('new', 'new.txt')
+        self.start(old)
+        self.chooser.hold_folder(new)
+        self.chooser.run(f'root.request.browser.navigate({json.dumps(new)})')
+        self.chooser.held_folder(new)
+        Path(old, 'old.txt').unlink()
+        os.rmdir(old)
+        self.chooser.delivery_barrier()
+        self.assertEqual(self.chooser.run('root.request.browser.status'), 'loading')
+        self.chooser.release_folder(new)
         self.chooser.ready()
         self.assertEqual(self.state(), ['ready', new, ['new.txt']])
         self.assertNotIn('error', self.chooser.run('root.statuses'))
@@ -492,15 +580,31 @@ class Browser(ReliabilityCase):
         self.assertEqual(self.state(), ['error', folder, ['one.txt']])
         self.assertNotEqual(self.chooser.run('root.request.browser.errorText'), '')
 
+    def test_health_recovery_does_not_clear_a_refused_navigation(self):
+        folder = self.folder('here', 'one.txt')
+        self.addCleanup(os.chmod, folder, 0o755)
+        self.start(folder)
+        self.chooser.run(f'root.request.browser.navigate({json.dumps(folder + "/missing")})')
+        self.chooser.wait('root.request.browser.status', 'error')
+        error = self.chooser.run('root.request.browser.errorText')
+        os.chmod(folder, 0)
+        self.chooser.wait('root.request.browser.directory.stale')
+        self.assertEqual(self.chooser.run('root.request.browser.errorText'), error)
+        os.chmod(folder, 0o755)
+        self.chooser.wait('root.request.browser.directory.stale', False)
+        self.health_check()
+        self.assertEqual(self.state(), ['error', folder, ['one.txt']])
+        self.assertEqual(self.chooser.run('root.request.browser.errorText'), error)
+
     def test_a_folder_lost_after_its_check_settles_and_keeps_the_old_one(self):
         folder, other = self.folder('here', 'one.txt'), self.folder('other', 'two.txt')
-        lost = self.folder('here/lost')
+        lost = self.chooser.gated_folder('lost')
         self.start(folder)
-        self.chooser.hold('folder')
+        self.chooser.hold_folder(lost)
         self.chooser.run(f'root.request.browser.navigate({json.dumps(lost)})')
-        self.chooser.held_for('folder', lost)
-        os.rmdir(lost)
-        self.chooser.release('folder')
+        self.chooser.held_folder(lost)
+        os.rmdir(self.chooser.gate.backing / 'lost')
+        self.chooser.release_folder(lost)
         self.chooser.wait('root.request.browser.status', 'error')
         self.chooser.wait('root.names(root.request.browser)', ['one.txt'])
         self.assertEqual(self.chooser.run('root.request.browser.currentPath'), folder)
@@ -575,19 +679,18 @@ class Browser(ReliabilityCase):
         def state(code):
             return self.pure('FileBrowserState.js', code)
 
-        unavailable = {'ok': False, 'reason': 'unavailable'}
-        for success, text, expected in ((True, '{"ok": true, "path": "/a", "hidden": false}', {'ok': True, 'path': '/a', 'hidden': False}),
-                                        (False, '{"ok": true, "path": "/a"}', unavailable), (True, '{"ok": true}', unavailable),
-                                        (True, 'null', unavailable), (True, '', unavailable)):
-            result = json.dumps({'success': success, 'stdout': text})
-            self.assertEqual(state(f'Lib.checkAnswer({result})'), expected)
-        for answer, broken, expected in (({'ok': True}, False, 'none'), ({'ok': True}, True, 'recover'),
-                                         ({'ok': False, 'missing': True, 'parent': '/'}, False, 'leave'),
-                                         ({'ok': False, 'missing': True, 'parent': '/a'}, True, 'report'),
-                                         ({'ok': False, 'missing': False, 'parent': '/'}, True, 'report')):
-            self.assertEqual(state(f'Lib.healthAction({json.dumps(answer)}, "/a", {json.dumps(broken)})'), expected)
+        # There is no JSON listing protocol now. Admission errors are Fio
+        # codes, but every old health-policy branch remains asserted.
+        for code, expected in (('not-a-folder', 'not-folder'), ('missing', 'missing'), ('permission', 'permission'),
+                               ('link-loop', 'link-loop'), ('name-too-long', 'name-too-long'),
+                               ('unknown', 'unavailable'), ('', 'unavailable')):
+            self.assertEqual(state(f'Lib.folderReason({json.dumps(code)})'), expected)
+        for code, nearest, broken, expected in (('', '', False, 'none'), ('', '', True, 'recover'),
+                                                ('missing', '/', False, 'leave'), ('missing', '/a', True, 'report'),
+                                                ('permission', '/', True, 'report')):
+            self.assertEqual(state(f'Lib.healthAction({json.dumps(code)}, {json.dumps(nearest)}, "/a", {json.dumps(broken)})'), expected)
         history = state("""(() => {
-          var go = (current, path, index) => Lib.publish(current, {path: path, historyIndex: index, hidden: false, source: null});
+          var go = (current, path, index) => Lib.publish(current, {path: path, historyIndex: index});
           var a = go(null, "/a", -1).publication;
           var remembered = Lib.rememberState(a, "viewport", 3);
           var b = go(remembered, "/b", -1).publication;
@@ -607,9 +710,9 @@ class Browser(ReliabilityCase):
 class Input(ReliabilityCase):
     """The newest input wins over anything older still in progress (row 45)."""
 
-    def start(self, method='open', **options):
+    def start(self, method='open', held_folder=False, **options):
         self.here = self.folder('here', 'mine.txt', 'other.txt')
-        self.there = self.folder('there', 'dropped.txt')
+        self.there = (self.chooser.gated_folder if held_folder else self.folder)('there', 'dropped.txt')
         self.dropped = self.there + '/dropped.txt'
         self.chooser.start_shell()
         self.chooser.open(method, current_folder=self.here, **options)
@@ -693,12 +796,12 @@ class Input(ReliabilityCase):
         self.assert_untouched_by_the_drop()
 
     def test_a_name_edited_while_the_dropped_folder_loads_is_kept(self):
-        self.start('save', current_name='draft.txt')
-        self.chooser.hold('folder')
+        self.start('save', held_folder=True, current_name='draft.txt')
+        self.chooser.hold_folder(self.there)
         self.drop(self.dropped)
-        self.chooser.held_for('folder', self.there)
+        self.chooser.held_folder(self.there)
         self.chooser.run('root.request.editSaveName("newer.txt")')
-        self.chooser.release('folder')
+        self.chooser.release_folder(self.there)
         self.chooser.wait('root.request.browser.currentPath', self.there)
         self.chooser.ready()
         self.assertEqual(self.chooser.run('[root.request.saveName, root.request.selection.selectedPaths]'), ['newer.txt', []])
@@ -721,12 +824,12 @@ class Input(ReliabilityCase):
         self.assertEqual(self.chooser.run('root.replies[0][1].uris'), [Path(self.there, 'typed.txt').as_uri()])
 
     def test_a_typed_save_path_replaced_before_it_loads_does_not_accept(self):
-        self.start('save', current_name='draft.txt')
-        self.chooser.hold('folder')
+        self.start('save', held_folder=True, current_name='draft.txt')
+        self.chooser.hold_folder(self.there)
         self.chooser.run(f'root.request.submitPath({json.dumps(self.there + "/typed.txt")}, "name")')
-        self.chooser.held_for('folder', self.there)
+        self.chooser.held_folder(self.there)
         self.chooser.run('root.request.editSaveName("newer.txt")')
-        self.chooser.release('folder')
+        self.chooser.release_folder(self.there)
         self.chooser.wait('root.request.browser.currentPath', self.there)
         self.chooser.ready()
         self.assertEqual(self.chooser.run('[root.request.saveName, root.replies]'), ['newer.txt', []])
@@ -930,9 +1033,39 @@ class Mime(ReliabilityCase):
 
     def data_folder(self, name, globs, aliases='', subclasses=''):
         folder = self.chooser.base / name
-        (folder / 'mime').mkdir(parents=True, exist_ok=True)
+        mime = folder / 'mime'
+        (mime / 'packages').mkdir(parents=True, exist_ok=True)
+        package = ET.Element('mime-info', xmlns='http://www.freedesktop.org/standards/shared-mime-info')
+        types = {}
+        for line in globs.splitlines():
+            fields = line.split(':')
+            if len(fields) not in (3, 4) or not fields[0].isdigit():
+                continue
+            weight, kind, pattern = fields[:3]
+            if kind not in types:
+                types[kind] = ET.SubElement(package, 'mime-type', type=kind)
+            attributes = {'pattern': pattern, 'weight': weight}
+            if len(fields) == 4 and fields[3] == 'cs':
+                attributes['case-sensitive'] = 'true'
+            ET.SubElement(types[kind], 'glob', attributes)
+        for table, tag in ((aliases, 'alias'), (subclasses, 'sub-class-of')):
+            for line in table.splitlines():
+                pair = line.split()
+                if len(pair) != 2:
+                    continue
+                kind, related = (pair[1], pair[0]) if tag == 'alias' else pair
+                if kind not in types:
+                    types[kind] = ET.SubElement(package, 'mime-type', type=kind)
+                ET.SubElement(types[kind], tag, type=related)
+        ET.ElementTree(package).write(mime / 'packages/chooser-test.xml', encoding='utf-8', xml_declaration=True)
+        compiled = subprocess.run(['update-mime-database', str(mime)], capture_output=True, text=True,
+                                  check=True, timeout=DEADLINE)
+        (self.chooser.base / (name + '-mime.log')).write_text(compiled.stdout + compiled.stderr)
+        self.assertTrue((mime / 'mime.cache').is_file())
+        # Qt reads the real package/cache. Keep the original tables too, so
+        # FileTypes still exercises exact precedence and malformed-line inputs.
         for table, text in (('globs2', globs), ('aliases', aliases), ('subclasses', subclasses)):
-            (folder / 'mime' / table).write_text(text)
+            (mime / table).write_text(text)
         return folder
 
     def start(self, *folders):

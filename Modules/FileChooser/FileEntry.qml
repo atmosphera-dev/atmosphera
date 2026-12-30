@@ -17,7 +17,7 @@ Rectangle {
   required property string name
   required property string path
   required property bool directory
-  required property double bytes
+  required property var bytes
   required property var modified
   property bool listMode: false
   property bool compactMode: false

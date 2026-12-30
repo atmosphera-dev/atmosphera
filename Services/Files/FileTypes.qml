@@ -274,6 +274,8 @@ Singleton {
   }
 
   function formatSize(bytes, locale) {
+    if (bytes === undefined || !Number.isFinite(bytes))
+      return "";
     var size = Math.max(0, bytes);
     var unit = size < 1024 ? 0 : Math.min(4, Math.floor(Math.log(size) / Math.log(1024)));
     // QML's Number.toLocaleString defaults to two decimal places, unlike the
@@ -282,6 +284,7 @@ Singleton {
   }
 
   function formatDate(value, locale) {
-    return new Date(value).toLocaleString(locale || Qt.locale(), Locale.ShortFormat);
+    var date = new Date(value);
+    return Number.isNaN(date.getTime()) ? "" : date.toLocaleString(locale || Qt.locale(), Locale.ShortFormat);
   }
 }

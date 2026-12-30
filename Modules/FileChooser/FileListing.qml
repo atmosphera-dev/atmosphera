@@ -581,19 +581,15 @@ FocusScope {
     GridView.onPooled: inPool = true
     GridView.onReused: inPool = false
     required property int index
-    required property string fileName
-    required property string filePath
-    required property bool fileIsDir
-    required property double fileSize
-    required property var fileModified
+    required property var model
     width: grid.cellWidth - Style.marginXS
     height: grid.cellHeight - Style.marginXS
-    name: fileName
-    path: filePath
-    directory: fileIsDir
-    bytes: fileSize
-    modified: fileModified
-    selected: root.request.selection.selectedPaths.includes(filePath)
+    name: model.name
+    path: root.request.browser.pathString(model.path)
+    directory: model.isFolder
+    bytes: model.size
+    modified: model.modified
+    selected: root.request.selection.selectedPaths.includes(path)
     selectable: directory === (root.request.selection.selectable === "folders")
     cursor: root.request.selection.cursor === index
     listingFocused: root.navigationFocused
@@ -637,18 +633,14 @@ FocusScope {
     ListView.onPooled: inPool = true
     ListView.onReused: inPool = false
     required property int index
-    required property string fileName
-    required property string filePath
-    required property bool fileIsDir
-    required property double fileSize
-    required property var fileModified
+    required property var model
     width: list.width
     height: root.rowHeight
-    name: fileName
-    path: filePath
-    directory: fileIsDir
-    bytes: fileSize
-    modified: fileModified
+    name: model.name
+    path: root.request.browser.pathString(model.path)
+    directory: model.isFolder
+    bytes: model.size
+    modified: model.modified
     listMode: true
     fileAccessory: root.fileAccessory
     fileAccessoryWidth: root.fileAccessoryWidth
@@ -656,7 +648,7 @@ FocusScope {
     columnWidths: listHeaders.widths
     thumbnailActive: !root.request.settled && root.settings.thumbnails && !inPool && visible && list.visible && y + height > list.contentY && y < list.contentY + list.height
     operations: root.fileActions
-    selected: root.request.selection.selectedPaths.includes(filePath)
+    selected: root.request.selection.selectedPaths.includes(path)
     selectable: directory === (root.request.selection.selectable === "folders")
     cursor: root.request.selection.cursor === index
     listingFocused: root.navigationFocused

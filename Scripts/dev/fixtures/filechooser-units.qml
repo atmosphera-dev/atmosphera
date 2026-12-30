@@ -1,3 +1,4 @@
+import Fio
 import QtQuick
 import QtTest
 import Quickshell
@@ -5,6 +6,7 @@ import Quickshell.Io
 import "../../../Helpers/PortalPaths.js" as PortalPaths
 import "filechooser-extensions.js" as ExtensionCases
 import "filechooser-icon-cases.js" as IconCases
+import "filechooser-listing.js" as ListingCases
 import "filechooser-navigation.js" as NavigationCases
 import "filechooser-operations.js" as OperationCases
 import "filechooser-paths.js" as PathCases
@@ -189,6 +191,11 @@ ShellRoot {
     stdout: StdioCollector {
       id: mutateOutput
     }
+  }
+  readonly property bool mutationRunning: mutate.running
+  function mutateFiles(code, args) {
+    mutate.command = ["timeout", "5", "python3", "-c", code].concat(args);
+    mutate.running = true;
   }
   function sampleWatchers() {
     mutate.command = ["timeout", "3", "python3", "-c", `
@@ -1328,6 +1335,7 @@ ET.ElementTree(root).write(target, encoding='unicode')
     PathCases.build(root, PortalPaths, FileChooserMemory, pathCompletion, fileBrowser);
     OperationCases.build(root, PortalPaths);
     ViewCases.build(root, PortalPaths, FileChooserMemory);
+    ListingCases.build(root, fileBrowser, selection, Files, PortalPaths, FileTypes);
   }
 
   Component.onCompleted: {
@@ -1385,7 +1393,12 @@ ET.ElementTree(root).write(target, encoding='unicode')
                                                                            }));
         Qt.exit(0);
       } else if (root.steps[root.phase].wait()) {
-        root.steps[root.phase].run();
+        stop();
+        try {
+          root.steps[root.phase].run();
+        } finally {
+          start();
+        }
         root.phase++;
         root.ticks = 0;
       }

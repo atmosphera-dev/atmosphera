@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import wave
@@ -39,7 +40,7 @@ def main():
     shutil.copytree(source, shell, symlinks=True)
     probe = shell / "filechooser-units.qml"
     probe_text = (source / "Scripts/dev/fixtures/filechooser-units.qml").read_text().replace('"../../../Helpers/', '"Helpers/')
-    for name in ("filechooser-icon-cases.js", "filechooser-extensions.js", "filechooser-navigation.js", "filechooser-paths.js", "filechooser-operations.js", "filechooser-views.js", "filechooser-places.js"):
+    for name in ("filechooser-icon-cases.js", "filechooser-listing.js", "filechooser-extensions.js", "filechooser-navigation.js", "filechooser-paths.js", "filechooser-operations.js", "filechooser-views.js", "filechooser-places.js"):
         probe_text = probe_text.replace('"' + name + '"', '"Scripts/dev/fixtures/' + name + '"')
     probe.write_text(probe_text)
     fixtures = runtime / "fixtures"
@@ -89,6 +90,26 @@ def main():
         folder.mkdir(parents=True)
         (folder / "fixture.txt").write_text(name, encoding="utf-8")
     for i in range(6): (aux / ("model%watch" + str(i))).mkdir()
+    listing = aux / "listing"
+    (listing / "a").mkdir(parents=True)
+    (listing / "b").mkdir()
+    (listing / "a/child").mkdir()
+    (listing / "a/needle.txt").write_text("needle")
+    for name in ("target.txt", "hash#question?percent%.txt", "literal\ufffd.txt", "invalid\ufffd.txt", ".hidden.txt"):
+        (listing / name).write_text(name)
+    raw_name = os.fsencode(listing) + b"/invalid\xff.txt"
+    with open(raw_name, "wb") as output_file:
+        output_file.write(b"raw name, distinct identity")
+    (listing / "alias").symlink_to(listing / "a/child", target_is_directory=True)
+    (listing / "broken").symlink_to(listing / "missing")
+    (listing / "file-link").symlink_to(listing / "target.txt")
+    os.mkfifo(listing / "pipe")
+    (listing / "pipe-link").symlink_to(listing / "pipe")
+    with socket.socket(socket.AF_UNIX) as endpoint:
+        endpoint.bind(str(listing / "socket"))
+    (listing / "b/target.txt").write_text("intended selection")
+    for number in range(20000):
+        (listing / "b" / f"bulk{number:05d}.txt").touch()
     links = aux / "path-links"
     (links / "target/sub").mkdir(parents=True)
     (links / "link").symlink_to(links / "target/sub", target_is_directory=True)
@@ -227,6 +248,20 @@ def main():
     required.add("places.favorite-edit-completes-at-consumer")
     required.update("bookmarks." + name for name in ("add", "dedup", "reorder", "preserve-foreign-labels", "remove", "external-edits", "invalid-no-write", "permission-no-write", "symlink-preserved"))
     required.update(("bookmarks.trailing-reorder", "bookmarks.trailing-remove"))
+    required.update("listing." + name for name in (
+        "navigation-path", "empty-first-path", "portal-rules", "folder-reasons", "health-decisions", "history-policy",
+        "path-string", "unknown-facts", "special-files", "invalid-utf8-identities", "index-roundtrip",
+        "invalid-indices", "pending-facts-visible", "navigation-event-order", "old-rows-before-leaving", "old-listing-before-leaving",
+        "new-path-has-new-rows", "navigation-token", "bound-view-during-switch", "history-event-order", "history-restores-selection-cursor",
+        "coalesced-change", "settled-barrier", "stale-completion-ignored", "newest-navigation",
+        "alias-physical-path", "alias-reread-start", "alias-no-early-finish", "alias-reread-complete",
+        "refused-navigation-keeps-rows", "refused-navigation-live-count", "refresh-repairs-request", "refresh-stays-ready",
+        "refresh-token-after-refreshed", "priority-order-live-add", "priority-order-live",
+        "no-sorter-keeps-fio-order", "refresh-with-unchanged-rows", "filter-keeps-ready",
+        "applied-filter-rows", "dot-create-applied-query"))
+    required.update(f"listing.priority-{key}-{descending}" for key in ("name", "size", "type", "modified") for descending in ("false", "true"))
+    required.update(f"listing.stored-count-{key}-{descending}" for key in ("name", "size", "type", "modified") for descending in ("false", "true"))
+    required.update(f"listing.applied-query-{kind}-{attempt}" for kind in ("navigation", "history") for attempt in range(3))
     missing = sorted(required - {case["case"] for case in cases})
     required_media = {"playback." + name for name in ("initial", "inactive-intents", "volume-low", "volume-high", "volume-step", "invalid-volume", "times", "autoplay", "seek-low", "seek-high", "close-stops", "close-destroys-engine")}
     required_labels = {"labels." + name for name in ("extension-attached", "dots", "long-word", "cjk", "extension-only", "two-lines-only")}

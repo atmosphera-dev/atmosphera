@@ -16,6 +16,7 @@ import sys
 import unittest
 
 from service_fixture import ROOT, probe, service_fixture, singleton
+from filechooser_read_gate import FolderReadGate
 
 buttons = importlib.import_module('custom-button-ipc-regression')
 
@@ -473,6 +474,7 @@ exec /usr/bin/timeout "$@"
 CHECKS = probe('''
     function start(name: string, argument: string): void { probe.start(name, argument); }
     function unload(): void { loader.active = false; }
+    function refreshBrowser(): void { loader.item.browser.refresh(); }
     function state(): string { return JSON.stringify(loader.item?.state ?? null); }
 ''', 'import qs.Commons\nimport qs.Services.Files', '''
   readonly property string folder: Quickshell.env("WORK") + "/files"
@@ -483,7 +485,7 @@ CHECKS = probe('''
     else if (name === "completion")
       parts.completion.text = argument;
     else if (name === "browser")
-      parts.browser.navigate(folder + argument);
+      parts.browser.navigate(argument === "/stuck-folder" ? Quickshell.env("WORK") + "/folder-gate/mount/stuck-folder" : folder + argument);
     else if (name === "name")
       parts.request.editSaveName(argument);
     else if (name === "prepare")
@@ -549,6 +551,8 @@ class ChecksTest(Commands):
         for name in ('first', 'stuck-file'):
             (self.files / name).write_text(name)
         fixture.start(CHECKS)
+        self.gate = None
+        self.browser_read = None
         self.shows('requestFolder', str(self.files))
         self.fixture.wait(lambda: not self.fixture.state()['requestBusy'], 'the request is ready')
 
@@ -557,6 +561,13 @@ class ChecksTest(Commands):
 
     def stick(self, name, argument=''):
         """Start a check that gets stuck, and let every later one through."""
+        if name == 'browser':
+            before = set(self.workers('check'))
+            self.hold_browser()
+            self.fixture.call('start', name, argument)
+            self.gate.held(self.browser_read)
+            self.assertEqual(set(self.workers('check')), before, 'native listing started no checking child')
+            return
         before = set(self.workers('check'))
         (self.fixture.work / 'block').touch()
         self.fixture.call('start', name, argument)
@@ -565,6 +576,21 @@ class ChecksTest(Commands):
 
     def replaced(self):
         self.gone('check')
+        if self.browser_read is not None:
+            self.gate.release(self.browser_read)
+            self.browser_read = None
+
+    def hold_browser(self):
+        if not self.gate:
+            self.gate = FolderReadGate(self.fixture.work / 'folder-gate')
+            self.addCleanup(self.stop_gate)
+            self.gate.start()
+            (self.gate.backing / 'stuck-folder').mkdir()
+        self.browser_read = self.gate.hold(self.gate.mount / 'stuck-folder')
+
+    def stop_gate(self):
+        self.fixture.stop()
+        self.gate.close()
 
     def test_a_newer_path_ends_the_check_of_the_one_before(self):
         self.stick('resolver', 'stuck-file')
@@ -582,16 +608,23 @@ class ChecksTest(Commands):
         self.stick('browser', '/stuck-folder')
         self.fixture.call('start', 'browser', '/other')
         self.shows('browser', str(self.files / 'other'))
+        self.shows('status', 'ready')
         self.replaced()
 
     def test_leaving_a_folder_ends_its_own_check(self):
+        # Native Fio has no Python checking process. Hold the actual loaded
+        # folder's re-read, then require the replacement to work independently.
+        self.hold_browser()
+        self.gate.command('release ' + self.browser_read)
         self.fixture.call('start', 'browser', '/stuck-folder')
-        self.shows('browser', str(self.files / 'stuck-folder'))
-        (self.fixture.work / 'block').touch()
-        self.fixture.wait(lambda: self.workers('check'), 'the check of the shown folder is stuck')
-        (self.fixture.work / 'block').unlink()
+        self.shows('browser', str(self.gate.mount / 'stuck-folder'))
+        self.shows('status', 'ready')
+        self.hold_browser()
+        self.fixture.call('refreshBrowser')
+        self.gate.held(self.browser_read)
         self.fixture.call('start', 'browser', '/other')
         self.shows('browser', str(self.files / 'other'))
+        self.shows('status', 'ready')
         self.replaced()
 
     def test_a_changed_name_ends_the_checks_of_the_one_before(self):
@@ -615,9 +648,13 @@ class ChecksTest(Commands):
     def test_every_check_ends_with_its_window(self):
         for name, argument in (('resolver', 'stuck-file'), ('completion', 'stuck'), ('browser', '/stuck-folder'), ('prepare', 'stuck.txt')):
             self.stick(name, argument)
-        self.assertGreaterEqual(len(self.workers('check')), 4)
+        # Three external checks and one native read are all genuinely held.
+        # Fio's native read has no child process to retire.
+        self.assertGreaterEqual(len(self.workers('check')), 3)
+        self.assertTrue(self.gate.readers[self.browser_read])
         self.fixture.call('unload')
-        self.gone('check')
+        self.replaced()
+        self.assertIsNone(self.fixture.state())
 
 
 FILES = probe('''

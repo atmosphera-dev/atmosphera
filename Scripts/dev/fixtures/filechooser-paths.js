@@ -122,6 +122,11 @@ function build(root, Paths, Memory, completion, browser) {
         completion.text = "item";
         completion.active = false;
         root.same("completion.inactive-invalidates", completion.suggestions, []);
+        // Fio shares ancestor watches. Warm this depth before measuring so a
+        // new parent/current-folder pair is not mistaken for retained visits.
+        browser.navigate(root.aux + "/model%watch0");
+    });
+    root.step(() => root.ready(), function() {
         root.sampleWatchers();
     });
     root.step(() => root.watcherSampleReady(), function() {
