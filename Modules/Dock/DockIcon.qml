@@ -14,7 +14,7 @@ Item {
   property real pixelRatio: 1
   property bool running: false
   property bool active: false
-  // Set for the launcher: {icon, color, distroLogo}.
+  // Set for the launcher, from DockModel.launcherLook().
   property var launcherLook: null
 
   // Whether the picture can be seen.
@@ -25,7 +25,17 @@ Item {
   Loader {
     id: picture
     anchors.fill: parent
-    sourceComponent: !root.launcherLook ? appIcon : root.launcherLook.distroLogo ? distroLogo : launcherGlyph
+    sourceComponent: !root.launcherLook ? appIcon : root.launcherLook.distroLogo ? distroLogo : root.launcherLook.icon ? launcherGlyph : shellLogo
+  }
+
+  Component {
+    id: shellLogo
+    AtmoImage {
+      readonly property bool ready: status === Image.Ready
+      source: Quickshell.shellDir + "/Assets/Logo/atmosphera.png"
+      // In its own colors unless one was chosen
+      alphaMaskTint: root.launcherLook?.color === "none" ? null : root._launcherColor
+    }
   }
 
   Component {

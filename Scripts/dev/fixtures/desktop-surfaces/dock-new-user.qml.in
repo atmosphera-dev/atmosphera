@@ -55,13 +55,16 @@
         expected: [true, true, null, false]
       },
       {
-        name: "at the edge it appears, with the launcher alone",
+        name: "at the edge it appears, with the launcher alone, and the logo is drawn",
         act: () => {
           const strip = Array.from(floatingDock().data).find(child => child?.item?.revealRect !== undefined).item;
           pointer.mouseMove(strip.contentItem, strip.width / 2, 0, -1, Qt.NoButton, Qt.NoModifier);
         },
-        actual: () => [kinds(), surfaceSeen],
-        expected: [["launcher"], true]
+        actual: () => {
+          const logo = _find(dockItems()[0], child => child.imageState !== undefined);
+          return [kinds(), surfaceSeen, logo.source.split("/Assets/")[1], logo.imageState];
+        },
+        expected: [["launcher"], true, "Logo/atmosphera.png", "ready"]
       },
       {
         name: "it is as translucent as the bar",

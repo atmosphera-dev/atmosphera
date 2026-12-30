@@ -493,24 +493,24 @@ TestCase {
   }
 
     function test_launcher_look() {
-    const bar = {
-    icon: "rocket",
-    iconColor: "secondary",
-    useDistroLogo: true
-  };
-    const look = (dock, widget, defaults) => {
-    const found = Dock.launcherLook(dock, widget, defaults);
+    const look = dock => {
+    const found = Dock.launcherLook(dock);
     return [found.icon, found.color, found.distroLogo];
   };
+    // Without an icon of its own: the logo, whatever the bar's button shows
     compare(look({
-    launcherIcon: "star",
+    launcherIcon: "",
     launcherIconColor: "none",
     launcherUseDistroLogo: false
-  }, bar), ["star", "none", false]);
+  }), ["", "none", false]);
+    compare(look({}), ["", "none", false]);
     compare(look({
-    launcherIcon: ""
-  }, bar), ["rocket", "secondary", true]);
-    compare(look({}, {}, bar), ["rocket", "secondary", true]);
-    compare(look({}, {}), ["search", "none", false]);
+    launcherIcon: "star",
+    launcherIconColor: "primary"
+  }), ["star", "primary", false]);
+    compare(look({
+    launcherIcon: "star",
+    launcherUseDistroLogo: true
+  }), ["star", "none", true]);
   }
   }

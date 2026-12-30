@@ -1317,6 +1317,7 @@
       "appearance-launcher-position-start": "Start",
       "appearance-launcher-use-distro-logo-description": "Use your distribution logo as the dock launcher icon.",
       "appearance-launcher-use-distro-logo-label": "Use distro logo instead of icon",
+      "appearance-launcher-use-logo": "Use the Atmosphera logo",
       "appearance-magnification-description": "Enlarge icons under the pointer.",
       "appearance-magnification-label": "Magnification",
       "appearance-magnification-scale-description": "Set how large the icon under the pointer gets.",
