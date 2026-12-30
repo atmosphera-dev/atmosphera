@@ -1601,6 +1601,22 @@ def own_niri_config(named, env):
     return config.absolute()
 
 
+def restore(scales, config, run=run):
+    """Gives niri each output's scale and its own configuration back.
+
+    Each is attempted, whatever happened to the others. Returns what failed.
+    """
+    commands = [['niri', 'msg', 'output', name, 'scale', str(scale)] for name, scale in scales.items()]
+    commands.append(['niri', 'msg', 'action', 'load-config-file', '--path', str(config)])
+    failures = []
+    for command in commands:
+        try:
+            run(command)
+        except (subprocess.SubprocessError, OSError) as error:
+            failures.append(f"{' '.join(command)}: {(getattr(error, 'stderr', None) or str(error)).strip()}")
+    return failures
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--source', type=Path, default=Path(__file__).resolve().parents[2])
@@ -1650,9 +1666,10 @@ def main():
         execution = run_harness(['dbus-run-session', '--', sys.executable, '-B', Path(__file__).resolve(), '--inside', shell, work],
                                 work, env, args.budget)
     finally:
-        for name, scale in scales.items():
-            run(['niri', 'msg', 'output', name, 'scale', str(scale)])
-        run(['niri', 'msg', 'action', 'load-config-file', '--path', own_config])
+        # Said here as well, for a run that ends with an exception
+        not_restored = restore(scales, own_config)
+        for failure in not_restored:
+            print('NOT RESTORED ' + failure, flush=True)
     text = (work / 'shell.log').read_text(errors='replace')
     errors = Counter(line for line in text.splitlines()
                      if any(kind in line for kind in ('TypeError:', 'ReferenceError:', 'SyntaxError:', 'Failed to load configuration',
@@ -1660,7 +1677,8 @@ def main():
     stand_ins = {line.split('STAND_IN ')[1] for line in text.splitlines() if 'STAND_IN ' in line}
     if stand_ins & set(APPS):
         errors['the stand-in flashed for ' + ', '.join(sorted(stand_ins & set(APPS)))] += 1
-    receipt = dict(passed='DOCK_POINTER: PASS' in text and not errors, qml_errors=errors, stand_ins=sorted(stand_ins))
+    receipt = dict(passed='DOCK_POINTER: PASS' in text and not errors and not not_restored, qml_errors=errors, stand_ins=sorted(stand_ins),
+                   not_restored=not_restored)
     write_receipt(work, receipt, execution)
     print('\n'.join(line for line in text.splitlines() if line.startswith(('PASS ', 'NOTE ', 'DOCK_POINTER', 'AssertionError'))))
     for line, count in errors.items():

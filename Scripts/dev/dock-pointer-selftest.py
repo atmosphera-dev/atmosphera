@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Which niri configuration dock-pointer-regression.py gives back when it ends."""
+"""What dock-pointer-regression.py gives niri back when it ends."""
 import importlib.util
 import os
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 
@@ -41,6 +42,35 @@ class OwnNiriConfigTest(unittest.TestCase):
                             (None, dict(XDG_CONFIG_HOME=str(self.root / 'gone')))):
             with self.subTest(named=named, more=more), self.assertRaisesRegex(FileNotFoundError, 'gone'):
                 runner.own_niri_config(named, dict(self.env, **more))
+
+
+class RestoreTest(unittest.TestCase):
+    COMMANDS = ['niri msg output DP-1 scale 1.5', 'niri msg output DP-2 scale 2.0',
+                'niri msg action load-config-file --path /own/config.kdl']
+
+    def restore(self, *errors):
+        tried = []
+
+        def run(command):
+            tried.append(' '.join(command))
+            error = errors[len(tried) - 1] if len(tried) <= len(errors) else None
+            if error:
+                raise error
+        return tried, runner.restore({'DP-1': 1.5, 'DP-2': 2.0}, Path('/own/config.kdl'), run)
+
+    def test_the_scales_and_then_the_configuration(self):
+        self.assertEqual(self.restore(), (self.COMMANDS, []))
+
+    def test_each_is_attempted_and_every_failure_is_returned(self):
+        errors = (subprocess.CalledProcessError(1, 'niri', stderr='no such output\n'), subprocess.TimeoutExpired('niri', 30),
+                  FileNotFoundError('no niri'))
+        tried, failures = self.restore(*errors)
+        self.assertEqual(tried, self.COMMANDS)
+        self.assertEqual([failure.split(': ')[0] for failure in failures], self.COMMANDS)
+        for failure, reason in zip(failures, ('no such output', 'timed out', 'no niri'), strict=True):
+            self.assertIn(reason, failure)
+        tried, failures = self.restore(errors[0])
+        self.assertEqual((tried, len(failures)), (self.COMMANDS, 1))
 
 
 if __name__ == '__main__':
