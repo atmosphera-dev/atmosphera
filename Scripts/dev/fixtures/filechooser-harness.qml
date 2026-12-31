@@ -430,6 +430,9 @@ ShellRoot {
     function preferredSize(width: real, height: real): void {
       root.request.viewSettings.setDialogSize(width, height);
     }
+    function accept(): void {
+      root.request.accept();
+    }
     function failFolder(): void {
       root.request.browser.navigate(root.base + "/Missing");
     }

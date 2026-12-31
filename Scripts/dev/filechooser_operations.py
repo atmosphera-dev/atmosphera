@@ -3,6 +3,22 @@ from pathlib import Path
 import os
 
 
+def exercise_layers(runtime, ipc, state, wait, check, open_request, key, focus):
+    """What stays open when a question ends a layer."""
+    base = runtime / "Layers"
+    base.mkdir()
+    (base / "taken.txt").write_text("kept bytes\n")
+    for label, opened in (("View", lambda s: s["views"]["optionsOpen"]), ("File type", lambda s: bool(s["popupFrames"]))):
+        open_request("save", "dev.filechooser.layers", str(base), current_name="taken.txt",
+                     filters=[["Text", [[0, "*.txt"]]], ["All files", [[0, "*"]]]])
+        focus(label); key(57); wait(opened)
+        # The save check answers later, so a popup can be open by then.
+        ipc("accept")
+        wait(lambda s: s["replace"] and s["focusedControl"] == "Change name" and not s["popupFrames"])
+        check("layers-question-closes-" + label, lambda s: not s["views"]["optionsOpen"] and not s["replies"])
+        key(1); wait(lambda s: not s["replace"])
+
+
 def exercise(runtime, evidence, command, ipc, state, wait, check, open_request, key, focus):
     base = runtime / "Operations"
     base.mkdir()
@@ -202,3 +218,4 @@ def exercise(runtime, evidence, command, ipc, state, wait, check, open_request, 
     check("delete-many-cancel-keeps-bytes-and-focus", lambda s: all((base / name).read_text() == "kept bytes\n" for name in kept)
           and not s["settled"])
     key(1)
+    exercise_layers(runtime, ipc, state, wait, check, open_request, key, focus)

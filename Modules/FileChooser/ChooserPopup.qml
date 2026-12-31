@@ -18,6 +18,10 @@ Popup {
                                                                     width: implicitWidth,
                                                                     height: implicitHeight
                                                                   }, availableBounds, opensAtPoint || !parent ? null : anchorRect, preferAbove)
+  // Its content lives in the overlay, so disabling the owner doesn't reach it.
+  readonly property bool ownerEnabled: parent?.enabled ?? true
+  onOwnerEnabledChanged: if (!ownerEnabled)
+                           close()
   popupType: Popup.Item
   x: boundedGeometry.x
   y: boundedGeometry.y
