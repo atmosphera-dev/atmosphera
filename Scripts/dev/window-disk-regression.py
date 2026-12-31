@@ -181,6 +181,8 @@ def main():
     parser.add_argument('--session', action='store_true', help=argparse.SUPPRESS)
     add_execution_arguments(parser)
     args = parser.parse_args()
+    # The harness starts its child in the workspace; relative paths would move.
+    args.source, args.workspace = args.source.resolve(), args.workspace.resolve()
     check_execution_paths(parser, args.workspace, source=args.source)
     virtual = subprocess.run(['systemd-detect-virt', '--vm'], capture_output=True, text=True, timeout=5)
     if virtual.returncode != 0:
