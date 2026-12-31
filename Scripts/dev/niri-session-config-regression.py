@@ -402,7 +402,7 @@ fi
     # first one for good. The log has what was validated.
     def record_validations(self, *writes):
         tools = self.home / 'niri-bin'
-        tools.mkdir()
+        tools.mkdir(exist_ok=True)
         log, commands = self.home / 'validations', self.home / 'writes'
         log.write_text('')
         commands.write_text(''.join(line + '\n' for line in writes))
@@ -415,7 +415,7 @@ cat "{self.niri}"/*.kdl >> "{log}"
 count=$(grep -c VALIDATE "{log}")
 line=$(sed -n "${{count}}p" "{commands}")
 if [ "$(tail -n 1 "{commands}")" = "=" ]; then line=$(head -n 1 "{commands}"); fi
-case "$line" in "") ;; *) COUNT=$count sh -c "$line" ;; esac
+case "$line" in "") ;; *) COUNT=$count WORKER=$PPID sh -c "$line" ;; esac
 exit $code
 ''')
         niri.chmod(0o700)
@@ -482,7 +482,94 @@ exit $code
                 self.assertNotIn('Skipped', result.stderr)
                 self.assertIn('mine.kdl', self.wrapper.read_text())
                 self.assert_valid()
-                subprocess.run(['rm', '-r', str(self.home / 'niri-bin')], check=True)
+
+    def test_result_of_an_earlier_validation_is_checked_again(self):
+        # With an invalid snippet the last validation fails and an earlier one is
+        # the result. The base changes between the two, first to something valid.
+        driver = """
+import importlib.util, os, sys
+helper, base = sys.argv[1:3]
+sys.path.insert(0, os.path.dirname(helper))
+spec = importlib.util.spec_from_file_location('session_config', helper)
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+validated, edits = module.validated_wrapper, ['// Edited', 'no-such-option']
+def validate_then_edit(*args):
+    result = validated(*args)
+    if not args[-1] and edits:
+        with open(base, 'a') as stream:
+            stream.write(edits.pop(0) + '\\n')
+    return result
+module.validated_wrapper = validate_then_edit
+import argparse
+from pathlib import Path
+try:
+    module.generate(argparse.Namespace(
+        directory=Path(sys.argv[3]), baseline=Path(sys.argv[4]), peer_pid=-1, environment='none', exclude_i18n=False,
+        enabled_snippet=['broken.kdl'], saved_snippet=[], required_snippet=None, skip_invalid_snippets=True,
+        recover=None, handoff=False, setup=False, systemd_route='no'))
+except module.ConfigError as error:
+    sys.exit(str(error))
+"""
+        self.base.write_text('prefer-no-csd\n')
+        self.assert_ok(self.generate())
+        previous = self.wrapper.read_bytes()
+        (self.snippets / 'broken.kdl').write_text('no-such-option\n')
+        self.baseline_source.write_text('// Newer\nprefer-no-csd\n')
+        result = self.command('python3', '-B', '-c', driver, str(SOURCE / 'Scripts/python/src/niri/session-config.py'),
+                              str(self.base), str(self.niri), str(self.baseline_source))
+        self.assertIn('no-such-option', self.base.read_text(), 'the second edit never happened')
+        self.assertNotEqual(result.returncode, 0, 'published with a config that niri refuses')
+        self.assertIn('Niri validation failed', result.stderr)
+        self.assertEqual((self.wrapper.read_bytes(), self.baseline.read_text()), (previous, 'prefer-no-csd\n'))
+
+    def test_cancellation_during_validation_publishes_nothing(self):
+        layer = self.niri / 'atmosphera-input.kdl'
+        change = self.replace_input('// Changed')
+        # The writer finishes first; niri then goes on until the worker ends it.
+        stop = 'kill -TERM $WORKER; sleep 20'
+        for changed in (False, True):
+            for flags in ([], ['--enabled-snippet=mine.kdl', '--skip-invalid-snippets'], ['--handoff']):
+                for fresh in (True, False):
+                    with self.subTest(changed=changed, flags=flags, fresh=fresh):
+                        for file in self.niri.iterdir():
+                            file.unlink()
+                        self.base.write_text('prefer-no-csd\n')
+                        (self.snippets / 'mine.kdl').write_text('hotkey-overlay { skip-at-startup; }\n')
+                        if not fresh:
+                            self.baseline_source.write_text('prefer-no-csd\n')
+                            self.assert_ok(self.generate())
+                        self.baseline_source.write_text('// Newer\nprefer-no-csd\n')
+                        generated = [file.read_bytes() if file.exists() else None for file in (self.baseline, self.wrapper)]
+                        log = self.record_validations(f'{change}; {stop}' if changed else stop)
+                        result = self.generate(*flags)
+                        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                        self.assertIn('was stopped', result.stderr)
+                        self.assertEqual(log.read_text().count('VALIDATE'), 1, 'validated again after the cancellation')
+                        self.assertEqual([file.read_bytes() if file.exists() else None
+                                          for file in (self.baseline, self.wrapper)], generated)
+                        self.assertEqual(layer.read_text(), '// Changed\n' if changed else '')
+                        self.assertNotIn('published', result.stdout)
+
+    def test_cancelled_setup_withdraws_what_it_enrolled(self):
+        # The signal waits during a setup, also while it validates once more.
+        self.mock_systemd()
+        self.mock_real_enrollment()
+        self.base.write_text('prefer-no-csd\n')
+        self.baseline_source.write_bytes(
+            b'spawn-at-startup "qs" "-n" "-c" "atmosphera"\nspawn-at-startup "atmosphera"\n')
+        self.assert_ok(self.generate('--systemd-route=no'))
+        previous = self.baseline.read_bytes(), self.wrapper.read_bytes()
+        self.env.update(MOCK_RACED_FILE=str(self.base), MOCK_RACED_LINE='// Edited')
+        for change in ('', f"echo '// Edited again' >> '{self.base}'; "):
+            with self.subTest(change=change):
+                log = self.record_validations('', f'{change}kill -TERM $WORKER')
+                result = self.setup()
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn('was stopped', result.stderr)
+                self.assertEqual(log.read_text().count('VALIDATE'), 2)
+                self.assertFalse(self.wants_link.is_symlink())
+                self.assertEqual((self.baseline.read_bytes(), self.wrapper.read_bytes()), previous)
 
     def test_no_other_profile_relies_on_an_enrollment_that_can_be_withdrawn(self):
         # Another profile runs right after this setup created the shared link,
