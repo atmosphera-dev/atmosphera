@@ -27,6 +27,8 @@ function build(root, Paths, Memory, completion, browser) {
         ].map(query => [query.folder, query.stem]), [
             ["/one/two", "rep"], ["/one/two", ""], ["/one/two", ""], ["/one/two", "rep%2F"]
         ]);
+        root.same("path-entry.leaf-of-plain-name", ["file:report.txt", "file:", "/a/file:report.txt", "file:///a/b%20c"].map(LocalPaths.leaf),
+            ["file:report.txt", "file:", "file:report.txt", "b c"]);
         root.same("completion.invalid-query", LocalPaths.completionQuery("file://remote/one%2Ftwo", "/", "/home/me").ok, false);
         previousFolder = Memory.folderFor(""); previousPrefs = JSON.parse(JSON.stringify(Memory.preferences));
         request("open");

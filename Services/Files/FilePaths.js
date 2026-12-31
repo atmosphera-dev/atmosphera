@@ -107,7 +107,7 @@ function quote(values) {
 
 function parent(path) { return pathString(Fio.Files.location(path).parent); }
 function leaf(path) {
-    return path.startsWith("file:") ? Fio.Files.location(path).name : path.slice(path.lastIndexOf("/") + 1);
+    return path.startsWith("file://") ? Fio.Files.location(path).name : path.slice(path.lastIndexOf("/") + 1);
 }
 function join(folder, name) {
     var encoded = isText(folder) ? null : PortalPaths.pathToUri("/" + name);
