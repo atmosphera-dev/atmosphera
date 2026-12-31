@@ -13,6 +13,7 @@ function build(root) {
         root.same("preview-layout.close-intents", ["navigation", "filter", "create"].map(reason => Preview.closesFor(reason, item)), [true, true, true]);
         root.same("preview-layout.keep-live-row", ["sort", "hidden", "listing"].map(reason => Preview.closesFor(reason, item)), [false, false, false]);
         root.same("preview-layout.close-missing", Preview.closesFor("listing", null), true);
+        root.same("preview-layout.returns-focus", ["navigation", "listing", "filter", "create"].map(reason => Preview.returnsFocus?.(reason)), [true, true, false, false]);
         root.same("preview-layout.ends", [-1, 0, 1, 2].map(index => Preview.neighbors(index, 3)),
                   [{previous: false, next: false}, {previous: false, next: true}, {previous: true, next: true}, {previous: true, next: false}]);
         root.same("preview-layout.single", Preview.neighbors(0, 1), {previous: false, next: false});

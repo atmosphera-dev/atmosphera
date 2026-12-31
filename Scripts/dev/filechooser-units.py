@@ -425,7 +425,7 @@ def main():
         "reopen-forgets-toggle", "new-target-forgets-toggle", "confirm-callback"))
     required.update("overwrite.worker-" + name for name in ("vanished-not-replacement", "dangling-refused", "stable-error-key"))
     required.update("preview-layout." + name for name in (
-        "close-intents", "keep-live-row", "close-missing", "ends", "single", "type", "folder-type",
+        "close-intents", "keep-live-row", "close-missing", "returns-focus", "ends", "single", "type", "folder-type",
         "no-extension", "absent", "details", "no-type-details", "unknown-facts", "folder-details", "retain-active-view"))
     required.update("preview-frame." + name for name in (
         "idle-before-open", "details-and-ends", "Tab-leaves-preview", "outside-arrows-not-navigation",

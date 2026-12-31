@@ -6,6 +6,11 @@ function closesFor(reason, item) {
     return reason === "navigation" || reason === "filter" || reason === "create" || !item;
 }
 
+// Creating a folder and filtering put the focus into their own field.
+function returnsFocus(reason) {
+    return reason === "navigation" || reason === "listing";
+}
+
 function neighbors(index, count) {
     return {previous: index > 0 && index < count, next: index >= 0 && index + 1 < count};
 }

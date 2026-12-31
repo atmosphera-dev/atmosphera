@@ -131,9 +131,10 @@ FocusScope {
     grow.stop();
     opened = false;
   }
-  function updateContext(reason) {
-    if (opened && PreviewLayout.closesFor(reason, item))
-      close(false);
+  // The listing says which row it has now; this view's own item follows later.
+  function updateContext(reason, current = item) {
+    if (opened && PreviewLayout.closesFor(reason, current))
+      close(PreviewLayout.returnsFocus(reason));
   }
   function snapshot(target) {
     function rect(item) {

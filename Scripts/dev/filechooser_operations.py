@@ -4,10 +4,11 @@ import os
 
 
 def exercise_layers(runtime, ipc, state, wait, check, open_request, key, focus):
-    """What stays open when a question ends a layer."""
+    """What stays open, and who gets the keys, when a question or a change ends a layer."""
     base = runtime / "Layers"
-    base.mkdir()
+    (base / "Inner").mkdir(parents=True)
     (base / "taken.txt").write_text("kept bytes\n")
+    (base / "Inner/only.txt").write_text("the only file\n")
     for label, opened in (("View", lambda s: s["views"]["optionsOpen"]), ("File type", lambda s: bool(s["popupFrames"]))):
         open_request("save", "dev.filechooser.layers", str(base), current_name="taken.txt",
                      filters=[["Text", [[0, "*.txt"]]], ["All files", [[0, "*"]]]])
@@ -17,6 +18,17 @@ def exercise_layers(runtime, ipc, state, wait, check, open_request, key, focus):
         wait(lambda s: s["replace"] and s["focusedControl"] == "Change name" and not s["popupFrames"])
         check("layers-question-closes-" + label, lambda s: not s["views"]["optionsOpen"] and not s["replies"])
         key(1); wait(lambda s: not s["replace"])
+    for case in ("navigation", "vanished"):
+        open_request("open", "dev.filechooser.layers", str(base / "Inner"))
+        key(102); key(57)
+        wait(lambda s: s["preview"] and s["rendered"] == "ready" and not s["motion"]["running"])
+        if case == "navigation":
+            key(103, 56)
+            wait(lambda s: s["ready"] and s["path"] == str(base))
+        else:
+            (base / "Inner/only.txt").unlink()
+        wait(lambda s: not s["preview"] and s["focus"] == "listing")
+        check("layers-preview-" + case + "-returns-keys", lambda s: not s["settled"])
 
 
 def exercise(runtime, evidence, command, ipc, state, wait, check, open_request, key, focus):

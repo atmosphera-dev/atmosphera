@@ -394,7 +394,7 @@ PanelWindow {
       Connections {
       target: listing
       function onCursorItemChanged() {
-      quickLook.updateContext("listing");
+      quickLook.updateContext("listing", listing.cursorItem);
     }
     }
       NScopedShortcut {

@@ -281,7 +281,7 @@ def main():
         base = state()["path"]
         key("Up", "alt")
         wait(lambda s: not s["preview"] and s["ready"] and s["path"] != base)
-        check("preview-navigation-closes", lambda s: s["path"] == str(Path(base).parent) and not s["settled"])
+        check("preview-navigation-closes", lambda s: s["path"] == str(Path(base).parent) and not s["settled"] and s["focus"] == "listing")
         open_mode(); choose("co"); key("space")
         wait(lambda s: s["rendered"] == "ready")
         focus("New folder"); key("Return")
