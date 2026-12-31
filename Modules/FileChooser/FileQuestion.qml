@@ -19,6 +19,7 @@ ChooserFocusScope {
   property string questionIdentity: ""
   property Item returnFocus: null
   property Item safeFocusTarget: null
+  property bool focusHistoryActive: true
   property Item _previousFocus: null
   property bool _applyAll: false
   readonly property var shown: QuestionState.summary(items)
@@ -32,13 +33,17 @@ ChooserFocusScope {
                       _applyAll = false
 
   function rememberFocus() {
-    if (visible || !root.Window.window)
+    if (visible || !focusHistoryActive || !root.Window.window)
       return;
     var item = root.Window.window.activeFocusItem, owner = item;
     while (owner && owner !== root)
       owner = owner.parent;
     if (item && !owner && item.activeFocusOnTab && item.visible && item.enabled)
       _previousFocus = item;
+  }
+  function focusQuestion() {
+    if (visible)
+      safeButton.forceActiveFocus();
   }
   function controlGeometry(target) {
     if (!visible)

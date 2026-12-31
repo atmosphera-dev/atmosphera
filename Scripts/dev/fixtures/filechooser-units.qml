@@ -56,6 +56,19 @@ ShellRoot {
     implicitHeight: 300
     minimumSize: Qt.size(implicitWidth, implicitHeight)
     maximumSize: minimumSize
+    TextInput {
+      id: favoriteOutside
+      x: 8
+      y: 250
+      width: 190
+      height: 30
+      activeFocusOnTab: true
+    }
+    Item {
+      TestEvent {
+        id: favoriteInput
+      }
+    }
   }
   Loader {
     id: popupSample
@@ -1001,6 +1014,30 @@ ShellRoot {
       step(() => true, function () {
         var sample = favoriteSample.item;
         same("favorites.release-publishes-refreshed-rows", sample.snapshot(sample).rows.map(row => row.path), [root.aux, root.base]);
+        sample.prepareFocus(root.base);
+        sample.restorePlaceFocus();
+      });
+      step(() => favoriteWindow.contentItem.Window.activeFocusItem?.text === "One", function () {
+        var sample = favoriteSample.item;
+        sample.loading = true;
+        favoriteInput.mouseClick(favoriteOutside, 10, 10, Qt.LeftButton, Qt.NoModifier, 0);
+        favoriteInput.keyClick(Qt.Key_A, Qt.NoModifier, 0);
+        sample.rows = sample.rows.slice();
+        sample.loading = false;
+      });
+      step(() => true, function () {
+        favoriteInput.keyClick(Qt.Key_B, Qt.NoModifier, 0);
+        same("favorites.refresh-keeps-new-focus", [favoriteOutside.activeFocus, favoriteOutside.text], [true, "ab"]);
+        var sample = favoriteSample.item;
+        favoriteWindow.contentItem.forceActiveFocus();
+        sample.prepareFocus(root.base);
+        sample.restorePlaceFocus();
+        sample.loading = true;
+        sample.rows = sample.rows.slice();
+        sample.loading = false;
+      });
+      step(() => true, function () {
+        same("favorites.refresh-restores-lost-row", favoriteWindow.contentItem.Window.activeFocusItem?.text, "One");
         favoriteSample.active = false;
         gc();
       });
@@ -1257,7 +1294,7 @@ ShellRoot {
              });
     }
     function buildPresentationTests() {
-      var sample, feedback, input;
+      var sample, feedback, input, beforePlaces;
       function hoverTitle() {
         var g = sample.layoutGeometry(), t = sample.placesState().titleGeometry;
         input.mouseMove(sample.contentItem, g.x + t.x + t.width / 2, g.y + t.y + t.height / 2, 0, Qt.NoButton, Qt.NoModifier);
@@ -1318,6 +1355,39 @@ ShellRoot {
                });
         report("look.sidebar-popup-surface", p.radius > 0 && p.border > 0 && p.padding > 0, p);
         sample.dismissPlaces();
+      });
+      for (let kind of ["delete", "replace"]) {
+        step(() => true, function () {
+          beforePlaces = sample.contentItem.Window.activeFocusItem;
+          sample.togglePlaces();
+        });
+        step(() => sample.layoutGeometry().placesOpen && sample.contentItem.Window.activeFocusItem !== beforePlaces, function () {
+          if (kind === "delete")
+            sample.operations._pendingDelete = {
+              paths: [root.base + "/Alpha.txt"],
+              entries: [],
+              items: [
+                {
+                  path: root.base + "/Alpha.txt",
+                  name: "Alpha.txt"
+                }
+              ]
+            };
+          else
+          sample.request._pendingReplace = root.base + "/Alpha.txt";
+        });
+        step(() => sample.questionState() !== null, function () {
+          report("questions.sidebar-closed-" + kind, !sample.layoutGeometry().placesOpen && sample.contentItem.Window.activeFocusItem?.Accessible.name === (kind === "delete" ? "Cancel" : "Change name"), {
+                   popup: sample.layoutGeometry().placesOpen,
+                   focused: sample.contentItem.Window.activeFocusItem?.Accessible.name
+                 });
+          input.keyClick(Qt.Key_Escape, Qt.NoModifier, 0);
+        });
+        step(() => sample.questionState() === null, function () {
+          report("questions.sidebar-return-" + kind, sample.contentItem.Window.activeFocusItem === beforePlaces, sample.contentItem.Window.activeFocusItem?.Accessible.name);
+        });
+      }
+      step(() => true, function () {
         chooserPresentation.active = false;
         gc();
       });

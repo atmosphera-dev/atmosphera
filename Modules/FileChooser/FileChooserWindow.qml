@@ -30,6 +30,14 @@ PanelWindow {
   }
   readonly property var operations: request.browser.operations
   readonly property bool deleteConfirmOpen: operations.pendingDelete.length > 0
+  readonly property bool questionOpen: deleteConfirmOpen || request.pendingReplace !== ""
+  onQuestionOpenChanged: calls.enqueue(settleQuestion)
+  function settleQuestion() {
+    if (!questionOpen)
+      return;
+    placesPopup.close();
+    (deleteConfirmOpen ? deleteOverlay : replaceOverlay).focusQuestion();
+  }
   function questionState() {
     return request.pendingReplace ? replaceOverlay.snapshot(root.contentItem) : deleteConfirmOpen ? deleteOverlay.snapshot(root.contentItem) : null;
   }
@@ -70,12 +78,14 @@ PanelWindow {
       return;
     var focused = rail.focusedPlace();
     rail.relocate(narrow ? placesPopup.contentItem : sidebarSlot);
-    if (narrow && focused)
+    if (narrow && focused && !questionOpen)
       placesPopup.open();
     if (!narrow)
       placesPopup.close();
   }
   function togglePlaces() {
+    if (questionOpen)
+      return;
     if (placesPopup.visible)
       dismissPlaces();
     else
@@ -695,6 +705,7 @@ PanelWindow {
       anchors.margins: panel.border.width
       operations: root.operations
       returnFocus: listing
+      focusHistoryActive: !placesPopup.visible
     }
       FileQuestion {
       id: replaceOverlay
@@ -716,6 +727,7 @@ PanelWindow {
       applyAllLabel: root.request.method === "saveFiles" && root.request.pendingReplaceCount > 1 ? I18n.trp("widgets.file-picker.apply-all", root.request.pendingReplaceCount) : ""
       returnFocus: root.request.method === "save" ? footer.nameFocusTarget : listing
       safeFocusTarget: root.request.method === "save" ? footer.nameFocusTarget : null
+      focusHistoryActive: !placesPopup.visible
       onSafeAnswer: root.editAfterReplace()
       onConfirmed: applyAll => root.request.confirmReplace(applyAll)
     }

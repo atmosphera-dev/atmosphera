@@ -461,6 +461,9 @@ def main():
     required.update("favorites." + name for name in ("empty-add-heading", "add-callback", "empty-no-add-hidden",
                     "populated-heading", "current-one-row", "other-group-wins", "drag-retains-original-model",
                     "cancel-no-edit", "release-publishes-refreshed-rows"))
+    required.update(("favorites.refresh-keeps-new-focus", "favorites.refresh-restores-lost-row"))
+    required.update("questions.sidebar-" + case + "-" + kind
+                    for case in ("closed", "return") for kind in ("delete", "replace"))
     required.update("bookmarks." + name for name in ("add", "dedup", "reorder", "preserve-foreign-labels", "remove", "external-edits", "invalid-no-write", "permission-no-write", "symlink-preserved"))
     required.update(("bookmarks.trailing-reorder", "bookmarks.trailing-remove"))
     required.update("bookmarks." + name for name in ("before-up", "before-down", "before-noop",

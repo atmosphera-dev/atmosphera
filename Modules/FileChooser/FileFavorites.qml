@@ -118,6 +118,9 @@ ColumnLayout {
   function restorePlaceFocus() {
     if (!_focusPending || loading || dragging || menuOpen)
       return;
+    _focusPending = false;
+    if (hasOutsideFocus())
+      return;
     var target = null;
     for (var path of [_focusPath, _focusNeighbor]) {
       for (var i = 0; i < favoriteRepeater.count && !target; i++) {
@@ -126,7 +129,6 @@ ColumnLayout {
           target = item;
       }
     }
-    _focusPending = false;
     if (!target && addFavorite.visible)
       target = addFavorite;
     if (target) {
@@ -134,6 +136,17 @@ ColumnLayout {
       target.forceActiveFocus();
     } else
       focusFallback();
+  }
+  function hasOutsideFocus() {
+    var focused = root.Window.window?.activeFocusItem, control = false;
+    for (var item = focused; item; item = item.parent) {
+      if (item === root)
+        return false;
+      control = control || item.activeFocusOnTab;
+    }
+    // Losing a rebuilt row can leave focus on the window's content item.
+    // A newer focusable control is the user's new intent, not a lost row.
+    return control;
   }
   function dismissMenu() {
     favoriteMenu.close();
