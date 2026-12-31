@@ -30,3 +30,9 @@ function folderName(path) {
 function reasonSentence(reason) {
     return reason ? reason.charAt(0).toLocaleUpperCase() + reason.slice(1) : "";
 }
+
+// An unavailable folder is explained in its place, and the line under it can say
+// what an operation left behind. That comes later, so it is announced instead.
+function announcedError(request, folder, operation, unavailable) {
+    return request || (unavailable && operation) || folder || operation;
+}

@@ -431,7 +431,7 @@ def main():
         "idle-before-open", "details-and-ends", "Tab-leaves-preview", "outside-arrows-not-navigation",
         "filter-keeps-outside-focus", "close-releases-text", "last-end", "live-row-retained",
         "explicit-close-returns", "navigation-closes", "details-follow-name", "long-name-yields-to-details"))
-    required.update("empty." + name for name in ("states", "filters", "recovery-label", "folder-availability", "reason-starts-sentence"))
+    required.update("empty." + name for name in ("states", "filters", "recovery-label", "folder-availability", "reason-starts-sentence", "announced-error"))
     required.update({"look.empty-icon-mock-size", "preview-frame.short-name-not-elided", "preview-frame.player-gets-only-real-outputs",
                      "preview-frame.other-short-name-not-elided", "preview-frame.spaced-name-not-elided",
                      "preview-frame.first-height-exact-centerline", "preview-frame.opposite-parity-exact-centerline",

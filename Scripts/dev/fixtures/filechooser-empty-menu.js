@@ -23,6 +23,8 @@ function build(root) {
         root.same("empty.reason-starts-sentence",
             ["you don't have permission", "it no longer exists", "I/O error", "", "not a folder"].map(Empty.reasonSentence),
             ["You don't have permission", "It no longer exists", "I/O error", "", "Not a folder"]);
+        root.same("empty.announced-error", [["", "gone", "", false], ["", "gone", "2 left", true], ["", "gone", "", true], ["", "gone", "2 left", false], ["refused", "gone", "2 left", true]]
+            .map(row => Empty.announcedError?.(...row)), ["gone", "2 left", "gone", "gone", "refused"]);
         root.same("empty.folder-availability", [
             Browser.folderUnavailable("error", "", "permission"),
             Browser.folderUnavailable("error", "/kept", "", 0, "navigation"),

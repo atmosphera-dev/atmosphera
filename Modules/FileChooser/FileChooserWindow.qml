@@ -5,6 +5,7 @@ import Quickshell
 import Quickshell.Wayland
 import "../../Services/Files/FilePaths.js" as Paths
 import "FileChooserLayout.js" as ChooserLayout
+import "FileEmptyState.js" as EmptyState
 import "FileQuestionState.js" as QuestionState
 import qs.Commons
 import qs.Services.Files
@@ -139,7 +140,7 @@ PanelWindow {
     };
   }
   readonly property bool textEntryFocused: footer.nameFocused || header.editingText || request.browser.creatingFolder || operations.renaming
-  readonly property string announcementError: request.errorText || request.browser.errorText || request.browser.createFolderError || operations.renameError || operations.errorText || FilePlaces.errorText || FileVolumes.errorText
+  readonly property string announcementError: EmptyState.announcedError(request.errorText, request.browser.errorText || request.browser.createFolderError || operations.renameError, operations.errorText, request.browser.folderUnavailable) || FilePlaces.errorText || FileVolumes.errorText
   onAnnouncementErrorChanged: if (visible && announcementError)
                                 panel.Accessible.announce(announcementError, Accessible.Assertive)
   Timer {

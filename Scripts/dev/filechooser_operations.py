@@ -9,10 +9,14 @@ def exercise_layers(runtime, ipc, state, wait, check, open_request, key, focus):
     (base / "Inner").mkdir(parents=True)
     (base / "taken.txt").write_text("kept bytes\n")
     (base / "Inner/only.txt").write_text("the only file\n")
-    for label, opened in (("View", lambda s: s["views"]["optionsOpen"]), ("File type", lambda s: bool(s["popupFrames"]))):
+    for label, frames in (("View", 1), ("Sort by", 2), ("File type", 1)):
         open_request("save", "dev.filechooser.layers", str(base), current_name="taken.txt",
                      filters=[["Text", [[0, "*.txt"]]], ["All files", [[0, "*"]]]])
-        focus(label); key(57); wait(opened)
+        if label == "Sort by":
+            focus("View"); key(57)
+            wait(lambda s: s["views"]["optionsOpen"])
+        focus(label); key(57)
+        wait(lambda s: len(s["popupFrames"]) == frames)
         # The save check answers later, so a popup can be open by then.
         ipc("accept")
         wait(lambda s: s["replace"] and s["focusedControl"] == "Change name" and not s["popupFrames"])
