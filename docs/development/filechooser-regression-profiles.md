@@ -22,9 +22,9 @@ guest, from `/home/tester/Projects/filechooser-usability/source`:
 ```sh
 export TMPDIR=/home/tester/Projects/filechooser-usability/tmp
 profile=$PWD/Scripts/dev/fixtures/guest-profiles/atmosphera-mov-filter.json
-timeout 900 python3 -B Scripts/dev/filechooser-units.py --guest-profile "$profile" --source "$PWD" --output "$PWD/../evidence/units-run-1"
+timeout 1620 python3 -B Scripts/dev/filechooser-units.py --guest-profile "$profile" --source "$PWD" --output "$PWD/../evidence/units-run-1"
 timeout 900 python3 -B Scripts/dev/filechooser-portal-regression.py --guest-profile "$profile" --source "$PWD" --label portal-run-1
-timeout 1320 python3 -B Scripts/dev/filechooser-ui-regression.py --guest-profile "$profile" --source "$PWD" --label ui-run-1
+timeout 4320 python3 -B Scripts/dev/filechooser-ui-regression.py --guest-profile "$profile" --source "$PWD" --label ui-run-1
 ```
 
 Each label must be fresh and use only lowercase letters, digits, dots and hyphens;
@@ -34,8 +34,8 @@ not a CLI. These commands preserve complete extracted working trees and evidence
 they create no workspace capsules. The profile must be explicitly updated when
 the authorized guest changes. Do not spoof a MAC or weaken a failing check.
 
-The complete UI walk has a 1,200-second workload envelope; short partitions keep
-840 seconds. Harness and isolated-service watchdogs retain their existing +20
+The complete UI walk has a 4,200-second workload envelope, the units 1,500
+seconds; short partitions keep 840 seconds. Harness and isolated-service watchdogs retain their existing +20
 and +40 second margins. The outer command above allows controller teardown.
 The inner `qs` watchdog inherits that session budget rather than a fixed 840 seconds.
 Assertions, per-interaction deadlines and memory/CPU/task/swap limits are unchanged.

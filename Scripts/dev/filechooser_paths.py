@@ -30,7 +30,8 @@ def exercise(runtime, evidence, command, ipc, state, wait, check, open_request, 
     edit("File name", "Pic")
     wait(lambda s: s.get("pathEntry", {}).get("name", {}).get("completionOpen", False))
     check("open-name-prefix-completion", lambda s: [e["name"] for e in s["pathEntry"]["name"]["suggestions"]] == ["Picture.txt"])
-    check("name-completion-opens-up-inside-dialog", lambda s: all(
+    wait(lambda s: s["pathEntry"]["name"]["completionRows"])
+    check("name-completion-opens-up-inside-dialog", lambda s: bool(s["pathEntry"]["name"]["completionRows"]) and all(
           row["y"] >= s["layoutGeometry"]["y"] - .5
           and row["y"] + row["height"] <= s["pathEntry"]["name"]["field"]["y"] + .5
           and row["x"] >= s["layoutGeometry"]["x"] - .5
@@ -165,6 +166,7 @@ def exercise(runtime, evidence, command, ipc, state, wait, check, open_request, 
     key(1)  # Dismiss name completion, not the request.
     check("folder-name-edit-does-not-select-files", lambda s: not s["settled"] and s["pathEntry"]["name"]["text"] == "One")
     key(33, 29); command(["ydotool", "type", "One"])
+    wait(lambda s: s["ready"] and s["filterText"] == "One" and s["names"] == ["One"])
     check("folder-filter-omits-count-line", lambda s: s["omittedItemCount"] == 0)
     key(1)
     focus("Folder"); key(28)

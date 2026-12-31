@@ -57,10 +57,12 @@ def target_file_case(fixtures, overwrite, extensions):
 
 
 def enter_with_operation_mounts():
+    # Both runs may take 600 seconds each, plus the checks before them.
+    seconds = 1500
     # Mount outside the private user namespace, then inherit those real drives.
     # The outer controller owns their lifetime even when a shell check fails.
     if "FILECHOOSER_ISOLATION" in os.environ:
-        enter()
+        enter(runtime_seconds=seconds)
         return
     output = Path(sys.argv[sys.argv.index("--output") + 1])
     current_profile().verify(private=False)
@@ -68,7 +70,7 @@ def enter_with_operation_mounts():
     root = current_profile().runtime / (output.name + "-operation-files")
     prepare_operations(root)
     with operation_mounts(root.with_name(root.name + "-gates"), root):
-        enter()
+        enter(runtime_seconds=seconds)
 
 
 def main():
