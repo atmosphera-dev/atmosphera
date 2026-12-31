@@ -158,6 +158,17 @@ function placeSeparators(rows, items, order) {
   return placed;
 }
 
+// Without pinnedStatic the kept rows have places among the others. Once their items
+// were put in another order, those places get them in that one. `known` are the items
+// these rows were built from the last time.
+function followItems(rows, known, items) {
+  const common = list => list.filter(item => known.includes(item) && items.includes(item));
+  if (JSON.stringify(common(known)) === JSON.stringify(common(items)))
+    return rows;
+  const kept = rows.filter(row => row.type !== "running").sort((a, b) => items.indexOf(a.appId) - items.indexOf(b.appId));
+  return rows.map(row => row.type === "running" ? row : kept.shift());
+}
+
 // With pinnedStatic the kept items come first, in their stored order.
 function orderSections(rows, pins, pinnedStatic) {
   if (!pinnedStatic)

@@ -34,6 +34,11 @@ function keepBefore(items, name, before, resolveId) {
   return DesktopIdentity.keepAt(list, name, place < 0 ? list.length : place, identities(resolveId));
 }
 
+// Puts an app or a separator at a place, counted from 0; past the end is the end.
+function placeAt(items, name, index, resolveId) {
+  return keepBefore(items, name, remove(items, name, resolveId)[index], resolveId);
+}
+
 function remove(items, name, resolveId) {
   return DesktopIdentity.removePin(items, name, identities(resolveId));
 }

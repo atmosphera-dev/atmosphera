@@ -1879,8 +1879,9 @@ def restore(scales, config, run=run):
     return failures
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+def main(description=__doc__, script=Path(__file__), inside=inside, name='DOCK_POINTER', probe=''):
+    """Runs inside(shell, work) of that script in a session of its own. It ends by printing "<name>: PASS"."""
+    parser = argparse.ArgumentParser(description=description)
     parser.add_argument('--source', type=Path, default=Path(__file__).resolve().parents[2])
     parser.add_argument('--workspace', type=Path)
     parser.add_argument('--niri-config', type=Path, help='what niri runs with and gets back; default: $NIRI_CONFIG, then $XDG_CONFIG_HOME/niri/config.kdl')
@@ -1909,7 +1910,7 @@ def main():
     shell = work / 'shell'
     shutil.copytree(source, shell, ignore=shutil.ignore_patterns('.git', '.envrc', '__pycache__'))
     dock = shell / 'Modules/Dock/Dock.qml'
-    dock.write_text('import Quickshell.Io\n' + inject_probe(dock.read_text(), PROBE, root_id='root'))
+    dock.write_text('import Quickshell.Io\n' + inject_probe(dock.read_text(), PROBE + probe, root_id='root'))
     icon = shell / 'Modules/Dock/DockIcon.qml'
     icon.write_text(inject_probe(icon.read_text(), STAND_IN, root_id='root'))
     controller = shell / 'Modules/Dock/DockController.qml'
@@ -1925,7 +1926,7 @@ def main():
     edge_scroll.build_pointer(source, work)
     scales = {name: output['logical']['scale'] for name, output in json.loads(run(['niri', 'msg', '-j', 'outputs'])).items()}
     try:
-        execution = run_harness(['dbus-run-session', '--', sys.executable, '-B', Path(__file__).resolve(), '--inside', shell, work],
+        execution = run_harness(['dbus-run-session', '--', sys.executable, '-B', script.resolve(), '--inside', shell, work],
                                 work, env, args.budget)
     finally:
         # Said here as well, for a run that ends with an exception
@@ -1939,10 +1940,10 @@ def main():
     stand_ins = {line.split('STAND_IN ')[1] for line in text.splitlines() if 'STAND_IN ' in line}
     if stand_ins & set(APPS):
         errors['the stand-in flashed for ' + ', '.join(sorted(stand_ins & set(APPS)))] += 1
-    receipt = dict(passed='DOCK_POINTER: PASS' in text and not errors and not not_restored, qml_errors=errors, stand_ins=sorted(stand_ins),
+    receipt = dict(passed=f'{name}: PASS' in text and not errors and not not_restored, qml_errors=errors, stand_ins=sorted(stand_ins),
                    not_restored=not_restored)
     write_receipt(work, receipt, execution)
-    print('\n'.join(line for line in text.splitlines() if line.startswith(('PASS ', 'NOTE ', 'DOCK_POINTER', 'AssertionError'))))
+    print('\n'.join(line for line in text.splitlines() if line.startswith(('PASS ', 'NOTE ', name, 'AssertionError'))))
     for line, count in errors.items():
         print(f'ERROR {count}x {line}')
     if not receipt['passed']:

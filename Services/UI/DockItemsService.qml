@@ -39,8 +39,20 @@ Singleton {
     store(DockItems.keepBefore(items(), name, before, resolver()));
   }
 
+  // Moves an item to another place, counted from 0.
+  function move(name: string, index: int): void {
+    const list = items();
+    if (DockItems.find(list, name, resolver()))
+      store(DockItems.placeAt(list, name, index, resolver()));
+  }
+
   function remove(name: string): void {
     store(DockItems.remove(items(), name, resolver()));
+  }
+
+  // Adds a separator after the last item.
+  function addSeparator(): void {
+    keep(DockItems.newSeparator(items()), "");
   }
 
   // Adds a separator right after an item.

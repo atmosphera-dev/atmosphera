@@ -213,6 +213,20 @@ TestCase {
     compare(place(["separator:1", "b", "a", "separator:2"], items, ["separator:1", "b", "a"]), ["separator:1", "separator:2", "b", "a"]);
   }
 
+  // The places of the kept rows get them in their items' new order; the others stay.
+  function test_follow_items() {
+    const follow = (shown, known, items) => Dock.followItems(shown.map(name => ({
+      type: name === "x" ? "running" : "pinned",
+      appId: name
+    })), known, items).map(row => row.appId);
+    compare(follow(["b", "x", "a", "c"], ["a", "b", "c"], ["c", "a", "b"]), ["c", "x", "a", "b"]);
+    // Only a new order does that, not another app or one less
+    compare(follow(["b", "x", "a"], ["a", "b"], ["a", "b"]), ["b", "x", "a"]);
+    compare(follow(["b", "x", "a", "c"], ["a", "b"], ["a", "c", "b"]), ["b", "x", "a", "c"]);
+    compare(follow(["b", "x", "a"], ["a", "c", "b"], ["a", "b"]), ["b", "x", "a"]);
+    compare(follow(["b", "x", "a"], [], ["a", "b"]), ["b", "x", "a"]);
+  }
+
   function test_row_keys_tell_unpinned_windows_apart() {
     const rows = build([windowOf("app", "1"), windowOf("app", "2")], ["files"], false, true);
     compare(Dock.rowKey(rows[0], false), rows[0].toplevel);

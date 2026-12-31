@@ -53,6 +53,18 @@ TestCase {
     compare(Items.keepBefore(null, "separator:1", "", resolve), ["separator:1"]);
   }
 
+  function test_place_at() {
+    compare(Items.placeAt(items, "other", 0, resolve), ["other"].concat(items));
+    compare(Items.placeAt(items, "other", 2, resolve), ["files", "separator:2", "other", "zen-browser-bin", "separator:1"]);
+    // One that is there ends up at that place, whichever way it goes
+    compare(Items.placeAt(items, "files", 2, resolve), ["separator:2", "zen-browser-bin", "files", "separator:1"]);
+    compare(Items.placeAt(items, "separator:1", 1, resolve), ["files", "separator:1", "separator:2", "zen-browser-bin"]);
+    compare(Items.placeAt(items, "zen", 2, resolve), items);
+    for (const past of [3, 4, 99])
+      compare(Items.placeAt(items, "zen", past, resolve), ["files", "separator:2", "separator:1", "zen-browser-bin"]);
+    compare(Items.placeAt([], "separator:1", 5, resolve), ["separator:1"]);
+  }
+
   function test_remove() {
     compare(Items.remove(items, "separator:2", resolve), ["files", "zen-browser-bin", "separator:1"]);
     compare(Items.remove(items, "zen", resolve), ["files", "separator:2", "separator:1"]);

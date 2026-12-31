@@ -429,6 +429,7 @@ Item {
   function getItemActions(item) {
     if (!item || !item.appId)
       return [];
+    const inDock = DockItemsService.isAppKept(item.appId);
     return [
           {
             "icon": isAppPinned({
@@ -439,6 +440,13 @@ Item {
                                    }) ? I18n.tr("common.unpin") : I18n.tr("common.pin"),
             "action": function () {
               togglePin(item.appId);
+            }
+          },
+          {
+            "icon": inDock ? "layout-bottombar-inactive" : "layout-bottombar",
+            "tooltip": inDock ? I18n.tr("actions.remove-from-dock") : I18n.tr("actions.keep-in-dock"),
+            "action": function () {
+              DockItemsService.toggleApp(item.appId);
             }
           }
         ];

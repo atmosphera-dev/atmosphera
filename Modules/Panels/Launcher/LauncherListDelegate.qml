@@ -271,6 +271,7 @@ NBox {
 
       // Action buttons row - dynamically populated from provider
       RowLayout {
+        id: actions
         Layout.alignment: Qt.AlignRight | Qt.AlignVCenter
         spacing: Style.marginXS
         visible: entry.isSelected && itemActions.length > 0
@@ -286,18 +287,21 @@ NBox {
         }
 
         Repeater {
-          model: parent.itemActions
+          // By place, not by action: refreshed results bring new actions, and a press on
+          // a button that isn't laid out yet would reach the row and launch the app
+          model: actions.itemActions.length
           AtmoIconButton {
-            required property var modelData
-            icon: modelData.icon
+            required property int index
+            readonly property var action: actions.itemActions[index]
+            icon: action?.icon ?? ""
             baseSize: Style.baseWidgetSize * 0.75
             tooltipApi: entry.launcher.tooltipApi
-            tooltipText: modelData.tooltip
+            tooltipText: action?.tooltip ?? ""
             z: 1
             handleWheel: true
             onClicked: {
-              if (modelData.action) {
-                entry.launcher.invokeResultAction(entry.row, modelData.action);
+              if (action?.action) {
+                entry.launcher.invokeResultAction(entry.row, action.action);
               }
             }
           }
