@@ -1026,6 +1026,26 @@ ShellRoot {
         descriptor: FileTypes.artwork(name, false, path)
       }
     }
+    FloatingWindow {
+      id: artworkMarkWindow
+      visible: markSample.active
+      implicitWidth: 240
+      implicitHeight: 96
+    }
+    Loader {
+      id: markSample
+      parent: artworkMarkWindow.contentItem
+      active: false
+      sourceComponent: FileEntryArtwork {
+        width: 240
+        height: 96
+        name: "badge.mp4"
+        path: "/unused-badge.mp4"
+        directory: false
+        modified: 0
+        descriptor: FileTypes.artwork(name, false, path)
+      }
+    }
     Loader {
       id: emptyIconSample
       active: false
@@ -1033,6 +1053,53 @@ ShellRoot {
         width: 400
         kind: "empty"
       }
+    }
+    function artworkMarks(expected, label) {
+      var state = markSample.item.thumbnailState;
+      same("artwork.marks-" + label, [state.playLoaded, state.warningLoaded], expected);
+      report("artwork.state-" + label, state.ready === expected[0] && state.unavailable === expected[1], state);
+      if (expected[1]) {
+        same("artwork.warning-accessible-name-" + label, state.warningName, I18n.tr("widgets.file-picker.preview-unavailable"));
+        same("artwork.warning-accessible-description-" + label, state.warningDescription, state.errorReason);
+        report("artwork.warning-reason-" + label, !!state.warningDescription, state);
+      }
+    }
+    function reuseArtwork(name, path) {
+      var sample = markSample.item;
+      sample.thumbnailActive = false;
+      sample.name = name;
+      sample.path = path;
+      sample.thumbnailActive = true;
+    }
+    function buildArtworkMarkTests() {
+      step(() => Settings.isLoaded && I18n.isLoaded, function () {
+        markSample.active = true;
+        reuseArtwork("plain.txt", root.base + "/Alpha.txt");
+      });
+      step(() => !!markSample.item && markSample.item.thumbnailState.source === "", function () {
+        artworkMarks([false, false], "plain");
+        reuseArtwork("video.mp4", root.aux + "/previews/marks.mp4");
+      });
+      step(() => markSample.item.thumbnailState.ready || markSample.item.previewUnavailable, function () {
+        artworkMarks([true, false], "video");
+        reuseArtwork("failed.png", root.aux + "/previews/failed.png");
+      });
+      step(() => markSample.item.previewUnavailable, function () {
+        artworkMarks([false, true], "failed");
+        reuseArtwork("reused.txt", root.base + "/Alpha.txt");
+      });
+      step(() => !markSample.item.previewUnavailable && markSample.item.thumbnailState.source === "", function () {
+        artworkMarks([false, false], "reused-plain");
+        reuseArtwork("video-again.mp4", root.aux + "/previews/marks.mp4");
+      });
+      step(() => markSample.item.thumbnailState.ready || markSample.item.previewUnavailable, function () {
+        artworkMarks([true, false], "reused-video");
+        reuseArtwork("failed-again.png", root.aux + "/previews/failed.png");
+      });
+      step(() => markSample.item.previewUnavailable, function () {
+        artworkMarks([false, true], "reused-failed");
+        markSample.active = false;
+      });
     }
     function buildLookReviewTests() {
       step(() => Settings.isLoaded && I18n.isLoaded, function () {
@@ -3108,6 +3175,7 @@ ET.ElementTree(root).write(target, encoding='unicode')
       NavigationCases.build(root, fileBrowser, selection);
       PathCases.build(root, PortalPaths, FileChooserMemory, pathCompletion, fileBrowser);
       PathLayoutCases.build(root, breadcrumbSample, Style);
+      buildArtworkMarkTests();
       OperationCases.build(root, PortalPaths, OperationState);
       OperationFileCases.build(root, PortalPaths, I18n);
       ViewCases.build(root, PortalPaths, FileChooserMemory);

@@ -22,7 +22,7 @@ Item {
   readonly property string previewKind: directory ? "" : FileTypes.previewKind(name)
   readonly property bool previewUnavailable: thumbnail.imageState === "unavailable"
   readonly property string previewError: thumbnail.errorReason
-  readonly property string previewTooltip: thumbnailActive && errorHover.hovered && previewUnavailable ? I18n.tr("widgets.file-picker.preview-unavailable") + ": " + previewError : ""
+  readonly property string previewTooltip: thumbnailActive && warningBadge.item?.hovered && previewUnavailable ? I18n.tr("widgets.file-picker.preview-unavailable") + ": " + previewError : ""
   onPreviewTooltipChanged: {
     if (previewTooltip)
       tooltipRoute.show(root, previewTooltip);
@@ -54,6 +54,10 @@ Item {
                                            active: thumbnailActive,
                                            ready: previewKind === "video" && thumbnail.status === Image.Ready,
                                            imageReady: thumbnail.status === Image.Ready,
+                                           playLoaded: playBadge.item !== null,
+                                           warningLoaded: warningBadge.item !== null,
+                                           warningName: warningBadge.item?.Accessible.name ?? "",
+                                           warningDescription: warningBadge.item?.Accessible.description ?? "",
                                            unavailable: previewUnavailable,
                                            errorReason: previewError,
                                            state: thumbnail.imageState,
@@ -97,19 +101,22 @@ Item {
       width: thumbnail.paintedWidth
       height: thumbnail.paintedHeight
       visible: root.previewKind === "video" && thumbnail.status === Image.Ready
-      Rectangle {
+      Loader {
         id: playBadge
         anchors.right: parent.right
         anchors.bottom: parent.bottom
+        active: videoFrame.visible
         width: Math.min(root.width / 3, Style.baseWidgetSize * .55)
         height: width
-        radius: width / 2
-        color: AtmoColor.mSurface
-        AtmoIcon {
-          anchors.centerIn: parent
-          icon: Icon.mediaPlay
-          pointSize: Math.min(Style.fontSizeS, parent.width / 2)
-          color: AtmoColor.mOnSurface
+        sourceComponent: Rectangle {
+          radius: width / 2
+          color: AtmoColor.mSurface
+          AtmoIcon {
+            anchors.centerIn: parent
+            icon: Icon.mediaPlay
+            pointSize: Math.min(Style.fontSizeS, parent.width / 2)
+            color: AtmoColor.mOnSurface
+          }
         }
       }
     }
@@ -123,18 +130,22 @@ Item {
     compact: root.compact
     descriptor: root.descriptor
   }
-  AtmoIcon {
+  Loader {
     id: warningBadge
     anchors.right: artwork.right
     anchors.bottom: artwork.bottom
-    visible: root.previewUnavailable
-    icon: Icon.warning
-    pointSize: Math.min(Style.fontSizeM, root.width / 3)
-    color: AtmoColor.mError
-    Accessible.name: I18n.tr("widgets.file-picker.preview-unavailable")
-    Accessible.description: root.previewError
-  }
-  HoverHandler {
-    id: errorHover
+    active: root.previewUnavailable
+    sourceComponent: AtmoIcon {
+      readonly property bool hovered: errorHover.hovered
+      icon: Icon.warning
+      pointSize: Math.min(Style.fontSizeM, root.width / 3)
+      color: AtmoColor.mError
+      Accessible.name: I18n.tr("widgets.file-picker.preview-unavailable")
+      Accessible.description: root.previewError
+      HoverHandler {
+        id: errorHover
+        parent: root
+      }
+    }
   }
 }

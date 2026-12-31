@@ -173,6 +173,11 @@ def main():
     }.items():
         (previews / name).write_bytes(content)
     (previews / "unreadable.txt").chmod(0)
+    (previews / "failed.png").write_bytes(b"not an image")
+    subprocess.run(["timeout", "15", "ffmpeg", "-v", "error", "-f", "lavfi",
+                    "-i", "color=c=blue:s=128x96:r=1", "-t", "1",
+                    "-c:v", "mpeg4", str(previews / "marks.mp4")],
+                   check=True, timeout=20)
     # A valid literal image is the control for the raw-name library fallback.
     import struct
     import zlib
@@ -277,6 +282,10 @@ def main():
     required.update("scroll-focus." + name for name in (
         "initial", "viewport-resized", "content-resized", "target-resized",
         "unload-after-resize"))
+    required.update("artwork.marks-" + name for name in
+                    ("plain", "video", "failed", "reused-plain", "reused-video", "reused-failed"))
+    required.update("artwork.warning-" + name + "-" + state for name in
+                    ("accessible-name", "accessible-description", "reason") for state in ("failed", "reused-failed"))
     required.update(("artwork.warning-on-icon-corner", "bar.name-takes-free-width",
                      "bar.busy-keeps-action-geometry", "bar.busy-hides-and-disables-accept"))
     required.update(("place-layout.current-byte-location", "place-layout.recent-location-identity"))
