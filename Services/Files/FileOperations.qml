@@ -83,8 +83,6 @@ Scope {
                            paths: paths.slice(),
                            generation: _generation
                          }, extra || {});
-    if (kind === "inspect")
-      _job.items = rows;
     if (kind === "create")
       _operation = Fio.Files.makeFolder(browser.directory.loadedPath, extra.name, root);
     else if (kind === "rename")
@@ -232,7 +230,7 @@ Scope {
         _pendingDelete = {
           paths: job.paths,
           entries: entries,
-          items: job.items
+          items: entries.map(entry => browser.entrySnapshot(entry))
         };
       else
       errorText = _message(State.inspectionError(result));

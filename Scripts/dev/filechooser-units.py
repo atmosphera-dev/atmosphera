@@ -427,6 +427,10 @@ def main():
     required.add("operations.rename-event-order")
     required.add("operations.rename-noop")
     required.add("operations.delete-question-items")
+    required.add("operations.fs-refused-batch-message")
+    required.update("operations." + name for name in (
+        "message-refused-batch", "message-own-reasons", "message-batch-fallback",
+        "message-partial-no-batch-promise", "delete-checked-facts", "delete-checked-identity"))
     required.update("operations.missing-row-" + kind for kind in ("rename", "inspect", "trash"))
     required.update("operations.fs-" + name for name in OPERATION_FILE_CASES)
     required.update(("operations.fs-partial-result-retained", "operations.fs-partial-result-items",

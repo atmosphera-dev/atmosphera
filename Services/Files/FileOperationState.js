@@ -6,8 +6,8 @@ function validName(name) {
 }
 
 function reason(kind, code, status) {
-    // Both messages promise nothing was deleted. Only a confirmed untouched
-    // item can make that promise, including a mounted item in a partial batch.
+    // A mounted reason describes a confirmed preflight refusal, not an
+    // uncertain item. The separate batch sentence owns the no-delete promise.
     if (code === "mounted" && status !== "untouched")
         return "unavailable";
     if (["exists", "invalid", "permission", "missing", "changed", "mounted"].includes(code))
@@ -23,11 +23,16 @@ function reason(kind, code, status) {
 // policy, including uncertain results, can be checked without a live operation.
 function message(kind, result, translate) {
     if (result.status === "done") return "";
-    var items = (result.items || []).filter(item => item.status !== "done");
+    var all = result.items || [];
+    var nothingDeleted = kind === "delete" && all.length > 0 && all.every(item => item.status === "untouched");
+    // A batch refusal leaves unrelated items untouched, not failed for the
+    // first item's reason. Keep uncertain outcomes even without a reason.
+    var items = all.filter(item => item.status !== "done"
+        && (item.code || item.status !== "untouched"));
     if (!items.length)
         items = [{code: result.code, status: result.status, location: result.location, places: result.places}];
-    return items.map(function(item) {
-        var key = reason(kind, item.code || result.code, item.status);
+    var text = items.map(function(item) {
+        var key = reason(kind, item.code, item.status);
         var prefix = kind === "create" ? "create-folder-" : "operation-";
         if (kind === "create" && !["invalid", "exists", "permission", "readonly", "long"].includes(key))
             key = "unavailable";
@@ -40,6 +45,7 @@ function message(kind, result, translate) {
         }
         return text;
     }).join("\n");
+    return text + (nothingDeleted ? "\n" + translate("operation-nothing-deleted") : "");
 }
 
 function confirmation(result) {

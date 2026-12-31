@@ -331,18 +331,21 @@ Scope {
   function entryCount() {
     return _count;
   }
+  function entrySnapshot(entry) {
+    return {
+      name: entry.name,
+      path: pathString(entry.path),
+      directory: entry.isFolder,
+      size: entry.size,
+      modified: entry.modified,
+      entry: entry
+    };
+  }
   function entry(index) {
     if (index < 0 || index >= entryCount())
       return null;
     var row = directoryModel.get(listing.mapToSource(listing.index(index, 0)).row);
-    return {
-      name: row.name,
-      path: pathString(row.path),
-      directory: row.isFolder,
-      size: row.size,
-      modified: row.modified,
-      entry: row.entry
-    };
+    return entrySnapshot(row.entry);
   }
   function indexOfPath(path) {
     var row = directoryModel.indexOf(path);

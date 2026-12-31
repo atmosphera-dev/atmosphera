@@ -165,6 +165,10 @@ function build(root, Paths, I18n) {
         }
         root.step(ready, function() {
             var error = spec.kind === "create" ? ops.createFolderError : spec.kind === "rename" ? ops.renameError : ops.errorText;
+            if (spec.batch)
+                root.report("operations.fs-refused-batch-message",
+                    error.startsWith("holds a drive: ") && !error.includes("beside:")
+                    && error.endsWith(I18n.tr("widgets.file-picker.operation-nothing-deleted")), error);
             if (spec.second) {
                 // Fresh stat entries survive the watched row disappearing.
                 // The chooser's shared batch-result path must report failure

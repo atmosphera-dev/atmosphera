@@ -46,6 +46,23 @@ function stateCases(root, State) {
         {status: "untouched", code: "no-trash", location: {name: "kept"}},
         {status: "unknown", code: "changed", places: [{text: "/check"}]}
     ]}, translate), "kept: operation-trash\noperation-changed operation-look:/check");
+    root.same("operations.message-refused-batch", State.message("delete", {status: "failed", code: "mounted", items: [
+        {status: "untouched", code: "mounted", location: {name: "drive"}},
+        {status: "untouched", code: "", location: {name: "ordinary.txt"}}
+    ]}, translate), "drive: operation-mounted\noperation-nothing-deleted");
+    root.same("operations.message-own-reasons", State.message("delete", {status: "failed", code: "mounted", items: [
+        {status: "untouched", code: "permission", location: {name: "private"}},
+        {status: "untouched", code: "", location: {name: "ordinary.txt"}}
+    ]}, translate), "private: operation-permission\noperation-nothing-deleted");
+    root.same("operations.message-batch-fallback", State.message("delete", {status: "failed", code: "permission", items: [
+        {status: "untouched", code: "", location: {name: "one"}},
+        {status: "untouched", code: "", location: {name: "two"}}
+    ]}, translate), "operation-permission\noperation-nothing-deleted");
+    root.same("operations.message-partial-no-batch-promise", State.message("delete", {status: "partial", code: "mounted", items: [
+        {status: "done", location: {name: "gone"}},
+        {status: "untouched", code: "mounted", location: {name: "drive"}},
+        {status: "untouched", code: "", location: {name: "ordinary.txt"}}
+    ]}, translate), "drive: operation-mounted");
     var entry = {identity: "opaque"};
     root.same("operations.confirmation-entries", State.confirmation({status: "done", items: [{exists: true, entry: entry}]}), [entry]);
     root.same("operations.confirmation-refuses", [
@@ -90,6 +107,17 @@ function build(root, Paths, State) {
         }
         ops.renameError = "";
         ops.errorText = "";
+        var browser = root.request.browser, checked = browser.entry(browser.indexOfPath(folder + "/taken.txt")).entry;
+        var stale = {path: folder + "/taken.txt", name: "old label", directory: true, size: 999, modified: new Date(0)};
+        ops._job = {kind: "inspect", folder: browser.currentPath, generation: ops._generation,
+                    paths: [stale.path], items: [stale]};
+        ops._finish({status: "done", items: [{exists: true, entry: checked}]});
+        root.same("operations.delete-checked-facts", ops.pendingDeleteItems.map(item =>
+            [item.path, item.name, item.directory, item.size, Number(item.modified)]),
+            [[folder + "/taken.txt", checked.name, checked.isFolder, checked.size, Number(checked.modified)]]);
+        // Entries compare by value. As JSON they never end: a path has its parents.
+        root.report("operations.delete-checked-identity", ops._pendingDelete.entries[0] === checked, ops.pendingDeleteItems.map(item => item.path));
+        ops.declineDelete();
         ops.renameApplied.connect(applied);
         ops.renamed.connect(renamed);
         root.request.browser.listingChanged.connect(listing);
