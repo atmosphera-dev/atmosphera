@@ -44,9 +44,9 @@ user_dirs, bookmarks, xbel = map(pathlib.Path, sys.argv[2:])
 places = [{'name': 'Home', 'path': str(home), 'kind': 'home'}]
 xdg = {}
 seen = {str(home)}
-def add(path, name, kind):
+def add(path, name, kind, xdg_key=''):
     if path and path not in seen and os.path.isdir(path):
-        places.append({'name': name, 'path': path, 'kind': kind})
+        places.append({'name': name, 'path': path, 'kind': kind, 'xdg': xdg_key})
         seen.add(path)
 def local_uri(uri):
     u = urllib.parse.urlsplit(uri)
@@ -63,7 +63,7 @@ try:
             if value.startswith('/'):
                 if match[1] in ('DESKTOP', 'DOCUMENTS', 'DOWNLOAD', 'MUSIC', 'PICTURES', 'VIDEOS', 'TEMPLATES', 'PUBLICSHARE') and value != str(home):
                     xdg[match[1]] = os.path.normpath(value)
-                add(value, match[1].replace('DOWNLOAD', 'Downloads').title(), 'standard')
+                add(value, match[1].replace('DOWNLOAD', 'Downloads').title(), 'standard', match[1])
 except OSError:
     pass
 favorites = []
@@ -192,17 +192,23 @@ print(json.dumps({'places': places + favorites, 'favorites': favorites, 'recent'
   function moveFavorite(path, direction) {
     _edit("move", path, direction);
   }
-  function _edit(kind, path, direction) {
+  function moveFavoriteBefore(path, before) {
+    _edit("move", path, 0, before);
+  }
+  function _edit(kind, path, direction, before) {
     if (editing)
       return;
     errorText = "";
     _editing = true;
     bookmarkEdit.running = true;
-    bookmarkEdit.write(JSON.stringify({
-                                        kind: kind,
-                                        path: path,
-                                        direction: direction
-                                      }));
+    var job = {
+      kind: kind,
+      path: path,
+      direction: direction
+    };
+    if (before !== undefined)
+      job.before = before;
+    bookmarkEdit.write(JSON.stringify(job));
     bookmarkEdit.stdinEnabled = false;
   }
   Process {

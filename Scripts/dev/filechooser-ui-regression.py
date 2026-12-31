@@ -6,6 +6,7 @@ app folders, cross-app recent locations, and actual places navigation.
 """
 
 import argparse
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -14,6 +15,7 @@ import subprocess
 import sys
 import time
 from urllib.parse import unquote, urlsplit
+import xml.etree.ElementTree as ET
 
 from filechooser_regression import SCRIPTS, guest
 from filechooser_profile import current_profile, exact_source, profile_argument
@@ -49,6 +51,14 @@ def layout_fits(s):
 def suite_seconds(*partitions):
     """Size the complete walk, not its assertions or per-interaction deadlines."""
     return 840 if any(partitions) else 2400
+
+
+def append_recent_folder(xbel, folder, modified):
+    """Insert a recent folder at the time of this interaction, not a fixed old date."""
+    tree = ET.parse(xbel)
+    ET.SubElement(tree.getroot(), "bookmark", href=folder.as_uri(), modified=modified.isoformat())
+    tree.write(xbel, encoding="unicode")
+
 
 
 def main():
@@ -179,16 +189,23 @@ def main():
             return 0
         command(["grim", evidence / "header.png"])
         check("compact-toolbar-above-browser", lambda s: all(
-            c["y"] + c["height"] <= s["layoutGeometry"]["rail"]["y"] + .5
+            c["y"] + c["height"] <= s["layoutGeometry"]["listing"]["y"] + .5
+            for c in s["layoutGeometry"]["header"]))
+        check("path-row-over-content-only", lambda s: all(
+            c["x"] >= s["layoutGeometry"]["rail"]["x"] + s["layoutGeometry"]["rail"]["width"]
             for c in s["layoutGeometry"]["header"]))
         check("toolbar-icon-slots-square", lambda s: all(not c.get("iconOnly") or abs(c["width"] - c["height"]) < .5
               for c in s["layoutGeometry"]["header"]))
         wait(lambda s: len(s["recentRows"]) > 0)
-        check("one-Recent-section", lambda s: json.loads(ipc("visibleText")).count("Recent") == 1
+        check("one-Recent-section", lambda s: s["placesState"]["headings"].count("Recent") == 1
               and "Recent locations" not in json.loads(ipc("visibleText")))
         check("recent-rail-directories-only", lambda s: all(Path(row["path"]).is_dir() for row in s["recentRows"]))
         check("recent-rail-merged-deduplicated", lambda s: len({row["path"] for row in s["recentRows"]}) == len(s["recentRows"])
-              and {str(runtime / "Fieldwork"), str(runtime / "Fieldwork/References"), str(runtime / "Fieldwork/Screens")} <= {row["path"] for row in s["recentRows"]})
+              and {str(runtime / "Fieldwork"), str(runtime / "Fieldwork/References"), str(runtime / "Fieldwork/Screens")}
+              <= {row["path"] for row in s["placesState"]["rows"]})
+        check("recent-rail-omits-earlier-places", lambda s: not (
+              {row["path"] for row in s["recentRows"]} &
+              {row["path"] for row in s["placesState"]["rows"] if row["kind"] != "recent"}))
         command(["grim", evidence / "recent-folders.png"])
         ipc("focusListing"); key(102); key(109, 42)
         check("Shift-PageDown-extends-selection", lambda s: len(s["selected"]) > 1)
@@ -413,8 +430,17 @@ def main():
         focus("Pictures"); key(28)
         wait(lambda s: s["ready"] and s["path"] == str(second))
         check("pictures-place-keyboard-to-listing", lambda s: s["names"] == ["Only app B.txt"])
-        focus("References"); key(28)
-        wait(lambda s: s["ready"] and s["path"] == str(first))
+        # A standard folder is intentionally absent from Recent now. Keep the
+        # Recent navigation assertion on an actual, distinct recent folder.
+        recent_only = runtime / "Recent only"
+        recent_only.mkdir()
+        (recent_only / "Only app A.txt").write_text("recent listing consumer\n")
+        xbel = runtime / "profile/data/recently-used.xbel"
+        append_recent_folder(xbel, recent_only, datetime.now(timezone.utc))
+        ipc("refreshPlaces")
+        wait(lambda s: any(row["path"] == str(recent_only) for row in s["recentRows"]))
+        focus("Recent only"); key(28)
+        wait(lambda s: s["ready"] and s["path"] == str(recent_only))
         check("recent-location-keyboard-to-listing", lambda s: s["names"] == ["Only app A.txt"])
         check("places-and-recent-file-data", lambda s: any(p["kind"] == "home" for p in s["places"]) and any(p["path"] == str(first) for p in s["places"]) and any(p["path"] == str(base / "Field notes.md") for p in s["recentFiles"]))
         focus("Fieldwork"); key(28)

@@ -42,6 +42,124 @@ ShellRoot {
   property int selectionChanges: 0
   property bool appearingArmed: false
   property bool appearedAfterCheck: false
+  property var favoriteActions: []
+  FloatingWindow {
+    id: favoriteWindow
+    visible: favoriteSample.active
+    implicitWidth: 220
+    implicitHeight: 300
+    minimumSize: Qt.size(implicitWidth, implicitHeight)
+    maximumSize: minimumSize
+  }
+  Loader {
+    id: favoriteSample
+    parent: favoriteWindow.contentItem
+    active: false
+    sourceComponent: FileFavorites {
+      width: 190
+      rows: []
+      currentPath: root.base
+      currentGroup: true
+      canAdd: true
+      editing: false
+      loading: false
+      add: () => root.favoriteActions.push("add")
+      remove: path => root.favoriteActions.push(["remove", path])
+      move: (path, direction) => root.favoriteActions.push(["move", path, direction])
+      moveBefore: (path, before) => root.favoriteActions.push(["before", path, before])
+      navigate: path => root.favoriteActions.push(["navigate", path])
+      ensureVisible: item => {}
+      focusFallback: () => {}
+      menuPosition: (source, position, menuHeight) => position
+    }
+  }
+  function buildFavoriteTests() {
+    var rows, headingHeight, firstRowY;
+    step(() => Settings.isLoaded && I18n.isLoaded, function () {
+      favoriteSample.active = true;
+    });
+    step(() => favoriteSample.item !== null, function () {
+      var sample = favoriteSample.item;
+      same("favorites.empty-add-heading", sample.snapshot(sample).heading, "Favorites");
+      sample.addCurrent();
+      same("favorites.add-callback", root.favoriteActions, ["add"]);
+      sample.canAdd = false;
+    });
+    step(() => true, function () {
+      var sample = favoriteSample.item;
+      same("favorites.empty-no-add-hidden", [sample.visible, sample.snapshot(sample).heading], [false, ""]);
+      rows = [
+            {
+              name: "One",
+              path: root.base,
+              kind: "bookmark"
+            },
+            {
+              name: "Two",
+              path: root.aux,
+              kind: "bookmark"
+            }
+          ];
+      sample.rows = rows;
+      sample.canAdd = true;
+    });
+    step(() => favoriteSample.item.snapshot(favoriteSample.item).rows.length === 2, function () {
+      var sample = favoriteSample.item, snapshot = sample.snapshot(sample);
+      headingHeight = snapshot.headingHeight;
+      firstRowY = snapshot.rows[0].y;
+      sample.canAdd = false;
+    });
+    step(() => true, function () {
+      var sample = favoriteSample.item, snapshot = sample.snapshot(sample);
+      report("favorites.heading-stable-without-add", snapshot.headingHeight === headingHeight && snapshot.rows[0].y === firstRowY, snapshot);
+      sample.canAdd = true;
+    });
+    step(() => true, function () {
+      var sample = favoriteSample.item;
+      same("favorites.populated-heading", sample.snapshot(sample).heading, "Favorites");
+      same("favorites.current-one-row", sample.snapshot(sample).rows.map(row => row.selected), [true, false]);
+      sample.currentGroup = false;
+      same("favorites.other-group-wins", sample.currentIndex, -1);
+      sample.startDrag(root.aux);
+      sample.rows = rows.slice().reverse();
+    });
+    step(() => true, function () {
+      var sample = favoriteSample.item;
+      var snapshot = sample.snapshot(sample);
+      report("favorites.heading-stable-during-drag", snapshot.headingHeight === headingHeight && snapshot.rows[0].y === firstRowY, snapshot);
+      report("favorites.drag-retains-original-model", sample.displayRows === rows && sample.dragging, sample.snapshot(sample));
+      sample.cancelDrag();
+      same("favorites.cancel-no-edit", root.favoriteActions, ["add"]);
+    });
+    step(() => true, function () {
+      var sample = favoriteSample.item;
+      same("favorites.release-publishes-refreshed-rows", sample.snapshot(sample).rows.map(row => row.path), [root.aux, root.base]);
+      favoriteSample.active = false;
+      gc();
+    });
+  }
+  Loader {
+    id: placeStyleSample
+    active: false
+    sourceComponent: FilePlaceButton {
+      width: 190
+      text: "Place typography"
+    }
+  }
+  function buildLookReviewTests() {
+    step(() => Settings.isLoaded && I18n.isLoaded, function () {
+      placeStyleSample.active = true;
+    });
+    step(() => placeStyleSample.item !== null, function () {
+      var place = placeStyleSample.item, style = place.textStyle;
+      report("places.unselected-keeps-text-family", style.family === style.referenceFamily && style.weight === Style.fontWeightRegular, style);
+      place.selected = true;
+      style = place.textStyle;
+      report("places.selected-keeps-text-family", style.family === style.referenceFamily && style.weight === Style.fontWeightSemiBold, style);
+      placeStyleSample.active = false;
+      gc();
+    });
+  }
   Component {
     id: tooltipOwnerFactory
     Item {}
@@ -88,6 +206,7 @@ ShellRoot {
     sourceComponent: Item {
       readonly property var browser: presentationRequest.browser
       property alias window: presentationWindow
+      property alias input: presentationInput
       FileRequest {
         id: presentationRequest
         options: ({
@@ -98,6 +217,11 @@ ShellRoot {
         id: presentationWindow
         request: presentationRequest
         screen: Quickshell.screens[0]
+        Item {
+          TestEvent {
+            id: presentationInput
+          }
+        }
       }
     }
   }
@@ -135,16 +259,64 @@ ShellRoot {
     }
   }
 
+  function presentationFeedback(window) {
+    var queue = [window], seen = new Set();
+    while (queue.length) {
+      var item = queue.shift();
+      if (!item || seen.has(item))
+        continue;
+      seen.add(item);
+      if (typeof item.showTooltip === "function" && item.view === window.contentItem)
+        return item;
+      queue.push(...Array.from(item.data || []));
+      if (item.contentItem)
+        queue.push(item.contentItem);
+    }
+    return null;
+  }
   function buildPresentationTests() {
+    var sample, feedback, input;
+    function hoverTitle() {
+      var g = sample.layoutGeometry(), t = sample.placesState().titleGeometry;
+      input.mouseMove(sample.contentItem, g.x + t.x + t.width / 2, g.y + t.y + t.height / 2, 0, Qt.NoButton, Qt.NoModifier);
+    }
     step(() => Settings.isLoaded && I18n.isLoaded, function () {
       chooserPresentation.active = true;
     });
     step(() => listingReady(chooserPresentation.item?.browser), function () {
       var browser = chooserPresentation.item.browser;
       same("browser.presentation-starts", [browser.currentPath, browser.count, browser.entryCount(), browser.entry(-1), browser.indexOfPath(root.base + "/missing")], [root.base, 5, 5, null, -1]);
-      var sample = chooserPresentation.item.window;
+      sample = chooserPresentation.item.window;
+      var appearance = sample.layoutGeometry().appearance || {};
+      report("look.panel-rounded-sidebar-and-outline", appearance.sidebarRadius > 0 && appearance.sidebarRadius + appearance.inset === appearance.radius && appearance.inset >= appearance.border, appearance);
+      var headings = sample.placesState().headingStyles || [];
+      report("look.place-headings-share-style", headings.length >= 1 && headings.every(h => h.color === String(AtmoColor.mOnSurfaceVariant) && h.weight === Style.fontWeightSemiBold), headings);
       var children = sample.layoutGeometry().header.filter(c => c.kind === "children");
       report("look.path-separators-muted", children.length > 0 && children.every(c => c.color === String(AtmoColor.mOnSurfaceVariant)), children);
+      var g = sample.layoutGeometry();
+      feedback = presentationFeedback(sample);
+      input = chooserPresentation.item.input;
+      sample.request.options = Object.assign({}, sample.request.options, {
+                                               title: "Short title"
+                                             });
+      input.mouseMove(sample.contentItem, g.x + g.width / 2, g.y + g.height / 2, 0, Qt.NoButton, Qt.NoModifier);
+    });
+    step(() => !sample.placesState().titleGeometry.truncated, function () {
+      hoverTitle();
+    });
+    step(() => true, function () {
+      report("places.full-title-no-tooltip", feedback !== null && !feedback.hasTip, sample.placesState().titleGeometry);
+      sample.request.options = Object.assign({}, sample.request.options, {
+                                               title: "Long chooser title ".repeat(20)
+                                             });
+      var g = sample.layoutGeometry();
+      input.mouseMove(sample.contentItem, g.x + g.width / 2, g.y + g.height / 2, 0, Qt.NoButton, Qt.NoModifier);
+    });
+    step(() => sample.placesState().titleGeometry.truncated, function () {
+      hoverTitle();
+    });
+    step(() => true, function () {
+      report("places.elided-title-has-tooltip", feedback !== null && feedback.hasTip, sample.placesState().titleGeometry);
       chooserPresentation.active = false;
       gc();
     });
@@ -341,6 +513,7 @@ ShellRoot {
       property alias request: viewRequest
       property alias listing: viewListing
       property alias rail: viewRail
+      property alias favorites: viewFavorites
       property alias menu: viewMenu
       FileRequest {
         id: viewRequest
@@ -357,6 +530,24 @@ ShellRoot {
       FilePlacesRail {
         id: viewRail
         browser: viewRequest.browser
+        titleRowHeight: Style.baseWidgetSize * 1.25 * Style.uiScaleRatio
+      }
+      FileFavorites {
+        id: viewFavorites
+        rows: FilePlaces.favorites
+        currentPath: viewRequest.browser.currentPath
+        currentGroup: true
+        canAdd: false
+        editing: false
+        loading: false
+        add: () => {}
+        remove: path => {}
+        move: (path, direction) => {}
+        moveBefore: (path, before) => {}
+        navigate: path => {}
+        ensureVisible: item => {}
+        focusFallback: () => {}
+        menuPosition: (source, position, menuHeight) => position
       }
       ChooserMenu {
         id: viewMenu
@@ -434,12 +625,12 @@ ShellRoot {
     else if (kind === "current-item")
       view.listing.activeView.currentItemChanged();
     else if (kind === "places-refreshed")
-      FilePlaces.refreshed();
+      view.favorites.rows = view.favorites.rows.slice();
     else if (kind === "places-menu") {
-      view.rail.editFavorite(view.rail, {
-                               path: root.base
-                             }, 0);
-      view.rail.dismissMenu();
+      view.favorites.editFavorite(view.rail, {
+                                    path: root.base
+                                  }, 0);
+      view.favorites.dismissMenu();
     } else if (kind === "menu-forward") {
       view.menu.open();
       view.menu.activate(0);
@@ -1083,6 +1274,7 @@ print(count)
 
   function buildTests() {
     buildPreviewSampleTests();
+    buildLookReviewTests();
     same("listing.readiness", [listingReady(null), listingReady({
                                                                   status: "loading",
                                                                   listingSettled: false
@@ -1096,6 +1288,7 @@ print(count)
                                                                                                                      status: "error",
                                                                                                                      listingSettled: true
                                                                                                                    })], [false, false, false, true, false]);
+    buildFavoriteTests();
     PlaceCases.build(root, PortalPaths, FilePlaces);
     step(() => true, function () {
       same("playback.initial", [playback.status, playback.playing, playback.seekable], ["idle", false, false]);

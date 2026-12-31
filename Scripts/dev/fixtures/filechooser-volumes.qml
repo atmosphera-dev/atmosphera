@@ -102,7 +102,10 @@ ShellRoot {
         return;
       var geometry = chooser.placesState().rows.find(v => v.id === root.volumeId);
       if (root.phase === 0 && row && geometry && volumeRequest.browser.status === "ready") {
-        root.check("discovery-unmounted", !row.mounted && row.name === "ChooserVolume", row);
+        root.check("discovery-unmounted", !row.mounted && row.name === "ChooserVolume" && geometry.action.visible && geometry.actionIcon === "plug-connected" && !!IconRegistry.resolved["plug-connected"], {
+                     volume: row,
+                     geometry: geometry
+                   });
         externalMount.running = true;
         root.phase++;
       } else if (root.phase === 1 && row && row.mounted && !externalMount.running) {
@@ -119,7 +122,8 @@ ShellRoot {
         FileVolumes.unmount(root.volumeId);
         root.phase++;
       } else if (root.phase === 4 && row && !row.mounted && geometry) {
-        click(geometry.mount);
+        // The separate connect action must mount/open just like the row itself.
+        click(geometry.action);
         root.phase++;
       } else if (root.phase === 5 && row && row.mounted && root.path && content.loaded && volumeRequest.browser.currentPath === root.path && volumeRequest.browser.status === "ready" && volumeRequest.browser.listingSettled) {
         root.check("mount-consumer-bytes", content.text() === "real UDisks mount bytes\n" && row.path === root.path && volumeRequest.browser.indexOfPath(root.path + "/Volume.txt") >= 0 && chooser.focusArea === "listing", {

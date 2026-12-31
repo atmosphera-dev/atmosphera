@@ -3,6 +3,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "FilePlaceLayout.js" as PlaceLayout
 import qs.Commons
 import qs.Services.Files
 import qs.Widgets
@@ -11,39 +12,28 @@ Rectangle {
   id: root
   property var tooltipApi: null
   required property var browser
+  required property real titleRowHeight
+  property string title: ""
+  property real cornerRadius: 0
+  topLeftRadius: cornerRadius
   color: AtmoColor.mSurfaceVariant
   implicitWidth: 190 * Style.uiScaleRatio
-  readonly property bool menuOpen: favoriteMenu.visible
+  readonly property bool menuOpen: favorites.menuOpen
+  readonly property bool dragging: favorites.dragging
   property string pendingVolume: ""
-  property string _focusPath: ""
-  property string _focusNeighbor: ""
-  property bool _focusPending: false
   property bool _volumeAction: false
+  readonly property var standard: PlaceLayout.standardPlaces(FilePlaces.places)
+  readonly property var recent: PlaceLayout.recentPlaces(FilePlaces.recentFolders, standard.concat(favorites.displayRows, FilePlaces.removable))
+  readonly property int currentIndex: PlaceLayout.currentPlace(browser.currentPath, standard.concat(favorites.displayRows, FilePlaces.removable, recent))
   signal listingFocusRequested
-  function prepareFocus(path) {
-    _focusPath = path;
-    var index = FilePlaces.favorites.findIndex(entry => entry.path === path);
-    _focusNeighbor = (FilePlaces.favorites[index + 1] || FilePlaces.favorites[index - 1] || {}).path || "";
-    _focusPending = true;
+
+  function cancelDrag() {
+    favorites.cancelDrag();
   }
-  function restorePlaceFocus() {
-    if (!_focusPending || FilePlaces.loading || favoriteMenu.visible)
-      return;
-    var target = null;
-    for (var path of [_focusPath, _focusNeighbor]) {
-      for (var i = 0; i < favoriteRepeater.count && !target; i++) {
-        var item = favoriteRepeater.itemAt(i);
-        if (item && item.modelData.path === path)
-          target = item;
-      }
-    }
-    if (!target)
-      target = addFavorite.visible ? addFavorite : standardRepeater.itemAt(0);
-    _focusPending = false;
-    if (!target)
-      return;
-    // ScrollView's public Flickable surface keeps the returned target visible,
-    // including when reordering across the edge of a long favorites list.
+  function dismissMenu() {
+    favorites.dismissMenu();
+  }
+  function ensureVisible(target) {
     var view = placeScroll.contentItem;
     if (view && view.contentY !== undefined) {
       var p = target.mapToItem(view, 0, 0);
@@ -52,14 +42,45 @@ Rectangle {
       else if (p.y + target.height > view.height)
         view.contentY += p.y + target.height - view.height;
     }
-    target.forceActiveFocus();
   }
-  function dismissMenu() {
-    favoriteMenu.close();
+  function focusFirstPlace() {
+    var target = standardRepeater.itemAt(0);
+    if (target) {
+      ensureVisible(target);
+      target.forceActiveFocus();
+    } else
+      listingFocusRequested();
+  }
+  function favoriteMenuPosition(source, position, menuHeight) {
+    var origin = source.mapToItem(root, 0, 0);
+    return Qt.point(position.x, Math.min(position.y, root.height - origin.y - menuHeight));
+  }
+  function openVolume(entry) {
+    if (entry.mounted)
+      browser.navigate(entry.path);
+    else {
+      pendingVolume = entry.id;
+      FileVolumes.mount(entry.id);
+    }
+  }
+  function volumeAction(entry) {
+    if (!entry.mounted) {
+      openVolume(entry);
+      return;
+    }
+    _volumeAction = true;
+    if (entry.ejectable)
+      FileVolumes.eject(entry.id);
+    else
+      FileVolumes.unmount(entry.id);
+    if (!FileVolumes.busy) {
+      _volumeAction = false;
+      listingFocusRequested();
+    }
   }
   function snapshot(target) {
-    var rows = [];
-    for (var repeater of [standardRepeater, favoriteRepeater, volumeRepeater]) {
+    var result = favorites.snapshot(target), rows = [];
+    for (var repeater of [standardRepeater, volumeRepeater, recentRepeater]) {
       for (var i = 0; i < repeater.count; i++) {
         var item = repeater.itemAt(i), r = item.mapToItem(target, 0, 0, item.width, item.height);
         rows.push(Object.assign({
@@ -67,6 +88,7 @@ Rectangle {
                                   path: item.modelData.path,
                                   id: item.modelData.id || "",
                                   kind: item.modelData.kind,
+                                  selected: item.selected,
                                   x: r.x,
                                   y: r.y,
                                   width: r.width,
@@ -74,99 +96,106 @@ Rectangle {
                                 }, typeof item.geometry === "function" ? item.geometry(target) : {}));
       }
     }
-    return {
-      favorites: FilePlaces.favorites,
-      busy: FilePlaces.editing || FileVolumes.busy,
-      rows: rows,
-      menu: favoriteMenu.state(target)
-    };
-  }
-  function editFavorite(item, entry, index) {
-    prepareFocus(entry.path);
-    favoriteMenu.entries = [
-          {
-            key: "remove",
-            name: I18n.tr("widgets.file-picker.remove-favorite"),
-            path: entry.path
-          }
-        ].concat(index > 0 ? [
-                               {
-                                 key: "up",
-                                 name: I18n.tr("widgets.file-picker.move-up"),
-                                 path: entry.path
-                               }
-                             ] : []).concat(index < FilePlaces.favorites.length - 1 ? [
-                                                                                        {
-                                                                                          key: "down",
-                                                                                          name: I18n.tr("widgets.file-picker.move-down"),
-                                                                                          path: entry.path
-                                                                                        }
-                                                                                      ] : []);
-    var p = item.mapToItem(root, 0, item.height);
-    favoriteMenu.x = p.x;
-    favoriteMenu.y = Math.min(p.y, root.height - favoriteMenu.implicitHeight);
-    favoriteMenu.open();
-  }
-  ChooserMenu {
-    id: favoriteMenu
-    tooltipApi: root.tooltipApi
-    title: I18n.tr("widgets.file-picker.favorites")
-    onClosed: Qt.callLater(root.restorePlaceFocus)
-    onTriggered: entry => {
-      if (entry.key === "remove")
-        FilePlaces.removeFavorite(entry.path);
-      else
-        FilePlaces.moveFavorite(entry.path, entry.key === "up" ? -1 : 1);
-    }
-  }
-  Connections {
-    target: FilePlaces
-    function onRefreshed() {
-      Qt.callLater(root.restorePlaceFocus);
-    }
-  }
-  Connections {
-    target: FileVolumes
-    function onMounted(id, path) {
-      if (root.pendingVolume === id) {
-        root.pendingVolume = "";
-        root.browser.navigate(path);
-        root.listingFocusRequested();
-      }
-    }
-    function onBusyChanged() {
-      if (FileVolumes.busy)
-        return;
-      if (root._volumeAction || (root.pendingVolume && FileVolumes.errorText))
-        root.listingFocusRequested();
-      root._volumeAction = false;
-      if (FileVolumes.errorText)
-        root.pendingVolume = "";
-    }
-  }
-  Connections {
-    target: root.browser
-    function onNavigationRequested() {
+    // Snapshot order follows the mounted groups, just like keyboard traversal.
+    rows.splice(standardRepeater.count, 0, ...result.rows);
+    var t = titleLabel.mapToItem(target, 0, 0, titleLabel.width, titleLabel.height);
+    return Object.assign(result, {
+                           favorites: FilePlaces.favorites,
+                           busy: FilePlaces.editing || FileVolumes.busy,
+                           rows: rows,
+                           title: title,
+                           titleGeometry: {
+                             x: t.x,
+                             y: t.y,
+                             width: t.width,
+                             height: t.height,
+                             truncated: titleLabel.truncated,
+                             accessibleName: titleLabel.Accessible.name
+                           },
+                           headingStyles: result.headingStyles.concat([deviceHeading, recentHeading].filter(h => h.visible).map(h => ({
+                             color: String(h.color),
+                             weight: h.font.weight
+                           }))),
+    headings: [result.heading, deviceHeading.visible ? deviceHeading.text : "", recentHeading.visible ? recentHeading.text : ""].filter(text => text !== "")
+  });
+}
+Connections {
+  target: FileVolumes
+  function onMounted(id, path) {
+    if (root.pendingVolume === id) {
       root.pendingVolume = "";
+      root.browser.navigate(path);
+      root.listingFocusRequested();
     }
   }
-  function recentRows() {
-    var rows = [];
-    for (var i = 0; i < recentRepeater.count; i++) {
-      var item = recentRepeater.itemAt(i);
-      if (item)
-        rows.push({
-                    name: item.text,
-                    path: item.tooltipText
-                  });
-    }
-    return rows;
+  function onBusyChanged() {
+    if (FileVolumes.busy)
+      return;
+    if (root._volumeAction || (root.pendingVolume && FileVolumes.errorText))
+      root.listingFocusRequested();
+    root._volumeAction = false;
+    if (FileVolumes.errorText)
+      root.pendingVolume = "";
   }
+}
+Connections {
+  target: root.browser
+  function onNavigationRequested() {
+    root.pendingVolume = "";
+    root.cancelDrag();
+  }
+}
+function recentRows() {
+  var rows = [];
+  for (var i = 0; i < recentRepeater.count; i++) {
+    var item = recentRepeater.itemAt(i);
+    if (item)
+      rows.push({
+                  name: item.text,
+                  path: item.tooltipText
+                });
+  }
+  return rows;
+}
 
+ColumnLayout {
+  anchors.fill: parent
+  spacing: 0
+  NText {
+    id: titleLabel
+    Layout.fillWidth: true
+    Layout.margins: Style.marginM
+    Layout.leftMargin: Style.marginM * 2
+    Layout.minimumHeight: root.titleRowHeight
+    Layout.maximumHeight: root.titleRowHeight
+    Layout.preferredHeight: root.titleRowHeight
+    verticalAlignment: Text.AlignVCenter
+    text: root.title
+    elide: Text.ElideRight
+    onTruncatedChanged: if (!truncated)
+    titleTooltip.hide(titleLabel, titleLabel)
+    wrapMode: Text.NoWrap
+    font.weight: Style.fontWeightSemiBold
+    Accessible.role: Accessible.StaticText
+    Accessible.name: root.title
+    HostTooltip {
+      id: titleTooltip
+      api: root.tooltipApi
+    }
+    MouseArea {
+      anchors.fill: parent
+      hoverEnabled: true
+      acceptedButtons: Qt.NoButton
+      onEntered: if (titleLabel.truncated)
+      titleTooltip.show(titleLabel, root.title)
+      onExited: titleTooltip.hide(titleLabel, titleLabel)
+    }
+  }
   ScrollView {
     id: placeScroll
-    anchors.fill: parent
-    anchors.margins: Style.marginM
+    Layout.fillWidth: true
+    Layout.fillHeight: true
+    Layout.margins: Style.marginM
     contentWidth: availableWidth
     clip: true
     ScrollBar.vertical: ScrollBar {
@@ -180,55 +209,37 @@ Rectangle {
       spacing: Style.marginXS
       Repeater {
         id: standardRepeater
-        model: FilePlaces.places.filter(entry => entry.kind !== "bookmark")
+        model: root.standard
         FilePlaceButton {
-          tooltipApi: root.tooltipApi
-          required property var modelData
-          Layout.fillWidth: true
-          text: modelData.name
-          icon: modelData.kind === "home" ? Icon.filepickerHome : Icon.filepickerFolder
-          selected: root.browser.currentPath === modelData.path
-          onClicked: root.browser.navigate(modelData.path)
-        }
-      }
-      RowLayout {
-        Layout.fillWidth: true
-        Layout.topMargin: Style.marginS
-        NText {
-          Layout.fillWidth: true
-          text: I18n.tr("widgets.file-picker.favorites")
-          pointSize: Style.fontSizeS
-          Layout.leftMargin: Style.marginM
-          elide: Text.ElideRight
-        }
-        ChooserButton {
-          id: addFavorite
-          tooltipApi: root.tooltipApi
-          icon: Icon.add
-          tooltipText: I18n.tr("widgets.file-picker.add-favorite")
-          visible: FilePlaces.canFavorite(root.browser.currentPath) && !FilePlaces.isFavorite(root.browser.currentPath) && !FilePlaces.editing
-          onClicked: {
-            root.prepareFocus(root.browser.currentPath);
-            FilePlaces.addFavorite(root.browser.currentPath);
-          }
-        }
-      }
-      Repeater {
-        id: favoriteRepeater
-        model: FilePlaces.favorites
-        FilePlaceButton {
-          id: favorite
           tooltipApi: root.tooltipApi
           required property var modelData
           required property int index
           Layout.fillWidth: true
           text: modelData.name
+          icon: Icon[PlaceLayout.standardIconName(modelData)]
           tooltipText: modelData.path
-          selected: root.browser.currentPath === modelData.path
+          selected: root.currentIndex === index
           onClicked: root.browser.navigate(modelData.path)
-          onContextRequested: if (!FilePlaces.editing)
-                                root.editFavorite(favorite, modelData, index)
         }
+      }
+      FileFavorites {
+        id: favorites
+        Layout.fillWidth: true
+        tooltipApi: root.tooltipApi
+        rows: FilePlaces.favorites
+        currentPath: root.browser.currentPath
+        currentGroup: root.currentIndex >= root.standard.length && root.currentIndex < root.standard.length + displayRows.length
+        canAdd: FilePlaces.canFavorite(root.browser.currentPath) && !FilePlaces.isFavorite(root.browser.currentPath) && !FilePlaces.editing
+        editing: FilePlaces.editing
+        loading: FilePlaces.loading
+        add: () => FilePlaces.addFavorite(root.browser.currentPath)
+        remove: path => FilePlaces.removeFavorite(path)
+        move: (path, direction) => FilePlaces.moveFavorite(path, direction)
+        moveBefore: (path, before) => FilePlaces.moveFavoriteBefore(path, before)
+        navigate: path => root.browser.navigate(path)
+        ensureVisible: item => root.ensureVisible(item)
+        focusFallback: () => root.focusFirstPlace()
+        menuPosition: (source, position, menuHeight) => root.favoriteMenuPosition(source, position, menuHeight)
       }
       NText {
         Layout.fillWidth: true
@@ -238,40 +249,10 @@ Rectangle {
         wrapMode: Text.Wrap
         pointSize: Style.fontSizeS
       }
-      Rectangle {
-        visible: FilePlaces.recentFolders.length > 0 || FilePlaces.removable.length > 0
-        Layout.fillWidth: true
-        Layout.topMargin: Style.marginM
-        Layout.bottomMargin: Style.marginM
-        implicitHeight: Style.borderS
-        color: AtmoColor.mOutline
-      }
-      NText {
-        visible: FilePlaces.recentFolders.length > 0
-        text: I18n.tr("widgets.file-picker.recent")
-        pointSize: Style.fontSizeS
-        color: AtmoColor.mOnSurfaceVariant
-        Layout.leftMargin: Style.marginM
-      }
-      Repeater {
-        id: recentRepeater
-        model: FilePlaces.recentFolders
-        FilePlaceButton {
-          tooltipApi: root.tooltipApi
-          required property var modelData
-          Layout.fillWidth: true
-          text: modelData.name
-          icon: Icon.filepickerFolder
-          tooltipText: modelData.path
-          selected: root.browser.currentPath === modelData.path
-          onClicked: root.browser.navigate(modelData.path)
-        }
-      }
-      NText {
+      FilePlaceHeading {
+        id: deviceHeading
         visible: FilePlaces.removable.length > 0
-        text: I18n.tr("widgets.file-picker.volumes")
-        pointSize: Style.fontSizeS
-        color: AtmoColor.mOnSurfaceVariant
+        text: I18n.tr("common.devices")
         Layout.leftMargin: Style.marginM
         Layout.topMargin: Style.marginL
       }
@@ -281,6 +262,8 @@ Rectangle {
         RowLayout {
           id: volumeRow
           required property var modelData
+          required property int index
+          readonly property bool selected: root.currentIndex === root.standard.length + favorites.displayRows.length + index
           Layout.fillWidth: true
           spacing: 0
           function geometry(target) {
@@ -296,7 +279,8 @@ Rectangle {
             }
             return {
               mount: rect(volumePlace),
-              action: rect(volumeAction)
+              action: rect(volumeAction),
+              actionIcon: volumeAction.icon
             };
           }
           FilePlaceButton {
@@ -305,16 +289,10 @@ Rectangle {
             Layout.fillWidth: true
             text: volumeRow.modelData.name
             tooltipText: volumeRow.modelData.mounted ? volumeRow.modelData.path : I18n.tr("widgets.file-picker.mount")
-            selected: volumeRow.modelData.path !== "" && root.browser.currentPath === volumeRow.modelData.path
+            icon: Icon.systemStorage
+            selected: volumeRow.selected
             visible: !FileVolumes.busy
-            onClicked: {
-              if (volumeRow.modelData.mounted)
-                root.browser.navigate(volumeRow.modelData.path);
-              else {
-                root.pendingVolume = volumeRow.modelData.id;
-                FileVolumes.mount(volumeRow.modelData.id);
-              }
-            }
+            onClicked: root.openVolume(volumeRow.modelData)
           }
           NText {
             Layout.fillWidth: true
@@ -325,20 +303,10 @@ Rectangle {
           ChooserButton {
             id: volumeAction
             tooltipApi: root.tooltipApi
-            visible: !FileVolumes.busy && (volumeRow.modelData.mounted || volumeRow.modelData.ejectable)
-            icon: Icon.filepickerEject
-            tooltipText: I18n.tr(volumeRow.modelData.ejectable ? "widgets.file-picker.eject" : "widgets.file-picker.unmount") + " " + volumeRow.modelData.name
-            onClicked: {
-              root._volumeAction = true;
-              if (volumeRow.modelData.ejectable)
-                FileVolumes.eject(volumeRow.modelData.id);
-              else
-                FileVolumes.unmount(volumeRow.modelData.id);
-              if (!FileVolumes.busy) {
-                root._volumeAction = false;
-                root.listingFocusRequested();
-              }
-            }
+            visible: !FileVolumes.busy
+            icon: volumeRow.modelData.mounted ? Icon.filepickerEject : "plug-connected"
+            tooltipText: I18n.tr(!volumeRow.modelData.mounted ? "widgets.file-picker.mount" : volumeRow.modelData.ejectable ? "widgets.file-picker.eject" : "widgets.file-picker.unmount") + " " + volumeRow.modelData.name
+            onClicked: root.volumeAction(volumeRow.modelData)
           }
         }
       }
@@ -350,6 +318,29 @@ Rectangle {
         wrapMode: Text.Wrap
         pointSize: Style.fontSizeS
       }
+      FilePlaceHeading {
+        id: recentHeading
+        visible: root.recent.length > 0
+        text: I18n.tr("widgets.file-picker.recent")
+        Layout.leftMargin: Style.marginM
+        Layout.topMargin: Style.marginL
+      }
+      Repeater {
+        id: recentRepeater
+        model: root.recent
+        FilePlaceButton {
+          tooltipApi: root.tooltipApi
+          required property var modelData
+          required property int index
+          Layout.fillWidth: true
+          text: modelData.name
+          icon: Icon.clock
+          tooltipText: modelData.path
+          selected: root.currentIndex === root.standard.length + favorites.displayRows.length + FilePlaces.removable.length + index
+          onClicked: root.browser.navigate(modelData.path)
+        }
+      }
     }
   }
+}
 }

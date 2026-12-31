@@ -168,7 +168,8 @@ def main():
 
         def open_request(method, **options):
             options.setdefault("filters", [["All files", [[0, "*"]]]])
-            options.update(current_folder=list(os.fsencode(runtime / "Fieldwork") + b"\0"), title="Accessible file chooser")
+            options.setdefault("title", "Accessible file chooser")
+            options.update(current_folder=list(os.fsencode(runtime / "Fieldwork") + b"\0"))
             ipc("openRequest", method, "dev.filechooser.a11y", json.dumps(options))
             wait(lambda s: s["ready"] and s["nativeActive"] and not s["settled"]
                  and s["focus"] == ("name" if method == "save" else "listing"))
@@ -191,6 +192,8 @@ def main():
         s = state()
         interactive = {"button", "combo box", "check box", "text", "scroll bar", "menu item", "list item", "slider"}
         check("AT-SPI-visible-controls-and-items-named", all(row["name"] for row in tree() if row["showing"] and row["sensitive"] and row["role"] in interactive))
+        check("AT-SPI-sidebar-title-keeps-full-name", any(row["role"] == "label" and row["name"] == state()["placesState"]["title"]
+              and row["showing"] for row in tree()))
         check("AT-SPI-current-grid-item-focus", focused(s["name"], "list item"))
         check("AT-SPI-list-role-and-name", any(row["role"] == "list" and row["name"] == "Files" for row in tree()))
         key(107); key(105, 29)
@@ -229,7 +232,10 @@ def main():
         check("AT-SPI-sort-Escape-keeps-View", state()["views"]["optionsOpen"])
         close_view()
         # Tab order is traversed in both directions through real native input.
-        open_request("open", multiple=True)
+        long_title = "Accessible file chooser " + "with its complete title " * 10
+        open_request("open", multiple=True, title=long_title)
+        check("AT-SPI-long-sidebar-title-not-elided", state()["placesState"]["titleGeometry"]["truncated"]
+              and any(row["role"] == "label" and row["name"] == long_title and row["showing"] for row in tree()))
         key(15)
         check("focus-order-listing-to-footer", state()["focusedControl"] == "File type")
         key(15, 42)

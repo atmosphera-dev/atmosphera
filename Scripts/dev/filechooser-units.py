@@ -263,8 +263,13 @@ def main():
     required.update("create.invalid-" + str(i) for i in range(5))
     required.add("create.error-completes-at-ready")
     required.update("preview-samples." + name for name in ("initial", "while-growing", "first-after-growth", "until-ready", "finished", "pixel-frame", "pixel-frame-empty"))
+    required.update({'places.full-title-no-tooltip', 'places.elided-title-has-tooltip'})
     required.add("breadcrumbs.settings-ready")
     required.add("look.path-separators-muted")
+    required.update(("place-layout.current-byte-location", "place-layout.recent-location-identity"))
+    required.update(("places.unselected-keeps-text-family", "places.selected-keeps-text-family",
+                     "look.panel-rounded-sidebar-and-outline", "look.place-headings-share-style",
+                     "favorites.heading-stable-without-add", "favorites.heading-stable-during-drag"))
     required.update("breadcrumbs." + name for name in ("measured-widths", "measured-fonts", "current-font",
                     "overflow-fonts", "minimum-independent-of-fit", "navigation-fonts", "slots-grow",
                     "slots-preserve-focus-owners", "single-current-font"))
@@ -359,8 +364,18 @@ def main():
     required.update("places." + name for name in ("editable-owner", "favorite-add", "favorite-reorder", "favorite-remove", "history-selection", "history-cursor", "drop-owner", "drop-locates-file", "drop-does-not-accept", "drop-rejects-network", "drop-rejects-many", "drop-invalid-keeps-path"))
     required.update(("places.drop-pretty-QUrl", "places.drop-pretty-consumer"))
     required.add("places.favorite-edit-completes-at-consumer")
+    required.update("favorites." + name for name in ("empty-add-heading", "add-callback", "empty-no-add-hidden",
+                    "populated-heading", "current-one-row", "other-group-wins", "drag-retains-original-model",
+                    "cancel-no-edit", "release-publishes-refreshed-rows"))
     required.update("bookmarks." + name for name in ("add", "dedup", "reorder", "preserve-foreign-labels", "remove", "external-edits", "invalid-no-write", "permission-no-write", "symlink-preserved"))
     required.update(("bookmarks.trailing-reorder", "bookmarks.trailing-remove"))
+    required.update("bookmarks." + name for name in ("before-up", "before-down", "before-noop",
+                    "before-external-edit", "before-target-gone-no-write", "before-source-gone-no-write",
+                    "before-invalid-no-write", "before-unterminated-up", "before-unterminated-down", "before-CRLF-preserved"))
+    required.update("place-layout." + name for name in ("current-deepest", "current-exact-one", "current-components",
+                    "current-root", "current-trailing", "current-none", "current-unmounted", "recent-filter",
+                    "recent-no-mutation", "standard-order", "standard-icons", "drag-up", "drag-down", "drag-middle", "drag-same-slot",
+                    "drag-outside", "drag-outside-y", "drag-missing-source", "drag-no-mutation", "drag-threshold"))
     required.update("listing." + name for name in (
         "navigation-path", "empty-first-path", "portal-rules", "folder-reasons", "health-decisions", "history-policy",
         "path-string", "unknown-facts", "special-files", "invalid-utf8-identities", "index-roundtrip",

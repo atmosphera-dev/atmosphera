@@ -43,6 +43,7 @@ PanelWindow {
   }
   property real preferredPanelWidth: request.viewSettings.dialogWidth * Style.uiScaleRatio
   property real preferredPanelHeight: request.viewSettings.dialogHeight * Style.uiScaleRatio
+  readonly property real titleRowHeight: header.implicitHeight
   function resizePanel(dx, dy) {
     var width = Math.max(minimumPanelSize.width, Math.min(panel.width + dx, root.width - Style.margin2XL));
     var height = Math.max(minimumPanelSize.height, Math.min(panel.height + dy, root.height - Style.margin2XL));
@@ -190,6 +191,8 @@ PanelWindow {
       return {
       minimumWidth: minimumPanelSize.width,
       minimumHeight: minimumPanelSize.height,
+      x: panel.x,
+      y: panel.y,
       width: panel.width,
       height: panel.height,
       header: controls(header, header.controlGeometry()),
@@ -199,7 +202,13 @@ PanelWindow {
       footerFrame: rect(footer),
       viewControls: header.viewControls(panel),
       band: appOptions.visible ? controls(appOptions, appOptions.controlGeometry()) : [],
-      rail: rect(rail)
+      rail: rect(rail),
+      appearance: {
+      radius: panel.radius,
+      sidebarRadius: rail.topLeftRadius,
+      inset: contentLayout.anchors.margins,
+      border: panel.border.width
+    }
     };
     }
       function choiceGeometry() {
@@ -218,7 +227,9 @@ PanelWindow {
       return header.breadcrumbGeometry();
     }
       function dismissLayer() {
-      if (header.viewOptionsOpen) {
+      if (rail.dragging) {
+      rail.cancelDrag();
+    } else if (header.viewOptionsOpen) {
       header.dismissViewOptions();
     } else if (rail.menuOpen) {
       rail.dismissMenu();
@@ -355,6 +366,8 @@ PanelWindow {
       height: Math.max(root.minimumPanelSize.height, Math.min(root.preferredPanelHeight, parent.height - Style.margin2XL))
       color: AtmoColor.mSurface
       radius: Style.radiusL
+      border.width: Style.borderS
+      border.color: AtmoColor.mOutline
       clip: true
       DropArea {
       anchors.fill: parent
@@ -374,31 +387,47 @@ PanelWindow {
       ColumnLayout {
       id: contentLayout
       anchors.fill: parent
+      anchors.margins: panel.border.width
       spacing: 0
       enabled: root.request.pendingReplace === "" && !root.deleteConfirmOpen
+      RowLayout {
+      id: browserLayout
+      Layout.fillWidth: true
+      Layout.fillHeight: true
+      spacing: 0
+      FilePlacesRail {
+      id: rail
+      tooltipApi: feedback
+      title: root.request.options.title || I18n.tr("widgets.file-picker.title")
+      titleRowHeight: root.titleRowHeight
+      cornerRadius: Math.max(0, panel.radius - panel.border.width)
+      Layout.minimumWidth: implicitWidth
+      Layout.maximumWidth: implicitWidth
+      Layout.preferredWidth: implicitWidth
+      Layout.fillHeight: true
+      browser: root.request.browser
+      onListingFocusRequested: listing.focusNavigation()
+    }
+      ColumnLayout {
+      Layout.fillWidth: true
+      Layout.fillHeight: true
+      spacing: 0
       ColumnLayout {
       Layout.fillWidth: true
       Layout.margins: Style.marginM
       spacing: Style.marginS
-      RowLayout {
-      Layout.fillWidth: true
-      NText {
-      Layout.minimumWidth: rail.implicitWidth
-      Layout.maximumWidth: rail.implicitWidth
-      text: root.request.options.title || I18n.tr("widgets.file-picker.title")
-      elide: Text.ElideRight
-      pointSize: Style.fontSizeM
-    }
       FileChooserHeader {
       id: header
       tooltipApi: feedback
       Layout.fillWidth: true
+      Layout.minimumHeight: root.titleRowHeight
+      Layout.maximumHeight: root.titleRowHeight
+      Layout.preferredHeight: root.titleRowHeight
       request: root.request
       homePath: FilePlaces.home
       editFilter: query => root.request.filterText = query
       createFolder: root.request.beginCreateFolder
       onListingFocusRequested: listing.focusNavigation()
-    }
     }
       RowLayout {
       visible: root.request.method === "save" || root.request.method === "open"
@@ -444,26 +473,12 @@ PanelWindow {
       id: browserArea
       Layout.fillWidth: true
       Layout.fillHeight: true
-      Layout.minimumWidth: browserLayout.Layout.minimumWidth
-      Layout.minimumHeight: browserLayout.Layout.minimumHeight
-      RowLayout {
-      id: browserLayout
-      anchors.fill: parent
-      spacing: 0
-      FilePlacesRail {
-      id: rail
-      tooltipApi: feedback
-      Layout.minimumWidth: implicitWidth
-      Layout.maximumWidth: implicitWidth
-      Layout.preferredWidth: implicitWidth
-      Layout.fillHeight: true
-      browser: root.request.browser
-      onListingFocusRequested: listing.focusNavigation()
-    }
+      Layout.minimumWidth: listingColumn.Layout.minimumWidth + Style.marginM * 2
+      Layout.minimumHeight: listingColumn.Layout.minimumHeight + Style.marginM * 2
       ColumnLayout {
-      Layout.fillWidth: true
-      Layout.fillHeight: true
-      Layout.margins: Style.marginM
+      id: listingColumn
+      anchors.fill: parent
+      anchors.margins: Style.marginM
       spacing: Style.marginM
       NText {
       Layout.fillWidth: true
@@ -488,7 +503,6 @@ PanelWindow {
     }
     }
     }
-    }
       FileQuickLook {
       id: quickLook
       tooltipApi: feedback
@@ -497,6 +511,8 @@ PanelWindow {
       preview: filePreview
       onCloseRequested: root.dismissLayer()
       onMoveRequested: delta => root.request.selection.move(delta, false)
+    }
+    }
     }
     }
       Rectangle {

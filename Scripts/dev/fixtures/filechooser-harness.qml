@@ -232,6 +232,18 @@ ShellRoot {
     function state(): string {
       return root.snapshot();
     }
+    // Split Qt mouse delivery lets the walk inspect disk bytes, send Escape
+    // and publish an external edit while a genuine mouse grab remains held.
+    // No product drag method is called by these test steps.
+    function placePointer(kind: string, x: real, y: real): void {
+      var item = windowLoader.item.contentItem;
+      if (kind === "press")
+        nativeTouch.mousePress(item, x, y, Qt.LeftButton, Qt.NoModifier, 0);
+      else if (kind === "move")
+        nativeTouch.mouseMove(item, x, y, 0, Qt.LeftButton, Qt.NoModifier);
+      else if (kind === "release")
+        nativeTouch.mouseRelease(item, x, y, Qt.LeftButton, Qt.NoModifier, 0);
+    }
     function touchStart(x: real, y: real): void {
       root.touchSequence = nativeTouch.touchEvent(windowLoader.item.contentItem);
       root.touchSequence.press(0, windowLoader.item.contentItem, x, y).commit();
