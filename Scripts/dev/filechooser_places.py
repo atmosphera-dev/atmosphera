@@ -222,7 +222,7 @@ def favorite_drag_cases(runtime, evidence, command, ipc, state, wait, check, key
           and writes.count() == before_writes)
     command(["grim", evidence / "places-drag-line.png"])
     release(up)
-    raised = foreign + c + a + missing + b.rstrip(b"\n")
+    raised = foreign + c + a + missing + b
     check("favorite-drag-up-disk-bytes", lambda s: bookmarks.read_bytes() == raised
           and [p["path"] for p in s["placesState"]["favorites"]] == [str(third), str(base), str(runtime)]
           and s["focusedControl"] == "Drag third" and writes.count() == before_writes + 1)
@@ -232,21 +232,22 @@ def favorite_drag_cases(runtime, evidence, command, ipc, state, wait, check, key
     check("favorite-drag-down-line-and-no-early-write", lambda s: s["placesState"]["landing"]["valid"]
           and s["placesState"]["landing"]["before"] is None and bookmarks.read_bytes() == raised)
     release(down)
-    check("favorite-drag-down-disk-bytes", lambda s: bookmarks.read_bytes() == initial)
+    returned = foreign + a + missing + b + c
+    check("favorite-drag-down-disk-bytes", lambda s: bookmarks.read_bytes() == returned)
 
     up = point(row(base), .1)
     begin(up)
     key(1)
     wait(lambda s: not s["placesState"]["dragging"])
     release(up)
-    check("favorite-drag-Escape-disk-bytes-and-dialog", lambda s: bookmarks.read_bytes() == initial
+    check("favorite-drag-Escape-disk-bytes-and-dialog", lambda s: bookmarks.read_bytes() == returned
           and not s["settled"] and s["focusedControl"] == "Drag third")
 
     outside = point(state()["layoutGeometry"]["listing"])
     begin(outside)
     check("favorite-drag-outside-no-line", lambda s: not s["placesState"]["landing"]["valid"])
     release(outside)
-    check("favorite-drag-outside-disk-bytes", lambda s: bookmarks.read_bytes() == initial and not s["settled"])
+    check("favorite-drag-outside-disk-bytes", lambda s: bookmarks.read_bytes() == returned and not s["settled"])
 
     up = point(row(base), .1)
     begin(up)
@@ -262,8 +263,9 @@ def favorite_drag_cases(runtime, evidence, command, ipc, state, wait, check, key
           and [p["path"] for p in s["placesState"]["rows"] if p["kind"] == "bookmark"] == [str(base), str(runtime), str(third)])
     release(up)
     check("favorite-drag-external-edit-resolves-path-disk-bytes", lambda s:
-          bookmarks.read_bytes() == extra + foreign + b + missing + c + a + duplicate.rstrip(b"\n")
-          and [p["path"] for p in s["placesState"]["favorites"]] == [str(runtime), str(third), str(base)])
+          bookmarks.read_bytes() == extra + foreign + b + missing + c + duplicate + a
+          and [p["path"] for p in s["placesState"]["favorites"]] == [str(runtime), str(third), str(base)]
+          and next(p["name"] for p in s["placesState"]["favorites"] if p["path"] == str(third)) == "Drag third")
     # Keep the frozen destination visible while an external edit removes it.
     bookmarks.write_bytes(initial)
     ipc("refreshPlaces")

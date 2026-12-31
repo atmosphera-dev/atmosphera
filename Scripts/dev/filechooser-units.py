@@ -469,6 +469,10 @@ def main():
     required.update("bookmarks." + name for name in ("before-up", "before-down", "before-noop",
                     "before-external-edit", "before-target-gone-no-write", "before-source-gone-no-write",
                     "before-invalid-no-write", "before-unterminated-up", "before-unterminated-down", "before-CRLF-preserved"))
+    required.update("bookmarks.duplicates-" + name for name in (
+        "before-up", "before-down", "before-first-target", "before-end",
+        "arrow-up", "arrow-down", "arrow-last", "arrow-first-noop",
+        "arrow-last-noop", "before-self-noop", "unterminated-up", "unterminated-end"))
     required.update("place-layout." + name for name in ("current-deepest", "current-exact-one", "current-components",
                     "current-root", "current-trailing", "current-none", "current-unmounted", "recent-filter",
                     "recent-no-mutation", "standard-order", "standard-icons", "drag-up", "drag-down", "drag-middle", "drag-same-slot",

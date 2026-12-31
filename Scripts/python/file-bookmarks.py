@@ -42,22 +42,33 @@ def move_before(rows, path, before):
             raise ValueError("The destination favorite is no longer available")
     if before == path:
         return rows
-    # Reorder first occurrences only: duplicates, unsupported URIs and missing
-    # folders remain byte-for-byte records in their original relative order.
-    result = list(rows)
-    source = visible[path]
-    destination = len(rows) if before is None else visible[before]
-    row = result.pop(source)
-    result.insert(destination - (source < destination), row)
+    # A visible place owns all its records, including their distinct labels.
+    # Resolve the destination after removing them: insert before its first row.
+    moved, result = [], []
+    for row in rows:
+        (moved if local(row.rstrip("\r\n").partition(" ")[0]) == path else result).append(row)
+    destination = len(result) if before is None else next(
+        i for i, row in enumerate(result) if local(row.rstrip("\r\n").partition(" ")[0]) == before)
+    result[destination:destination] = moved
     # A final unterminated record must not join the next record when moved.
-    # Keep the original file's final-newline convention, too.
-    ended = not rows or rows[-1].endswith("\n")
+    # Only add a necessary separator; never strip another record's newline.
     for i in range(len(result) - 1):
         if not result[i].endswith("\n"):
             result[i] += "\n"
-    if result and not ended:
-        result[-1] = result[-1].rstrip("\r\n")
     return result
+
+
+def move_direction(rows, path, direction):
+    """Translate a visible arrow move into the same path-addressed insertion."""
+    visible = [folder for _, folder in visible_rows(rows)]
+    if path not in visible:
+        return rows
+    at = visible.index(path)
+    other = at + (-1 if direction < 0 else 1)
+    if not 0 <= other < len(visible):
+        return rows
+    destination = other if direction < 0 else other + 1
+    return move_before(rows, path, visible[destination] if destination < len(visible) else None)
 
 
 def edit(job):
@@ -90,15 +101,7 @@ def edit(job):
             if "before" in job:
                 rows = move_before(rows, path, job["before"])
             else:
-                visible = [i for i, _ in visible_rows(rows)]
-                if indices and indices[0] in visible:
-                    at = visible.index(indices[0]); other = at + (-1 if job["direction"] < 0 else 1)
-                    if 0 <= other < len(visible):
-                        a, b = indices[0], visible[other]
-                        rows[a], rows[b] = rows[b], rows[a]
-                        # A formerly final unterminated row is now an interior row.
-                        if not rows[a].endswith("\n"): rows[a] += "\n"
-                        if not rows[b].endswith("\n"): rows[b] += "\n"
+                rows = move_direction(rows, path, job["direction"])
         else:
             raise ValueError("Unknown bookmark action")
         text = "".join(rows)

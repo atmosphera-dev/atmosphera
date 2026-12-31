@@ -78,10 +78,45 @@ check("before-source-gone-no-write", not edit("move", folders[1], before=str(fol
 check("before-invalid-no-write", not edit("move", folders[2], before=0)["ok"] and stored.read_bytes() == before)
 stored.write_text(foreign + a + missing + b + c.rstrip("\n"))
 check("before-unterminated-up", edit("move", folders[2], before=str(folders[0]))["ok"]
-      and stored.read_bytes() == (foreign + c + a + missing + b.rstrip("\n")).encode())
+      and stored.read_bytes() == (foreign + c + a + missing + b).encode())
 check("before-unterminated-down", edit("move", folders[2], before=None)["ok"]
-      and stored.read_bytes() == (foreign + a + missing + b + c.rstrip("\n")).encode())
+      and stored.read_bytes() == (foreign + a + missing + b + c).encode())
 stored.write_bytes((foreign + a + b + c).replace("\n", "\r\n").encode())
 check("before-CRLF-preserved", edit("move", folders[2], before=str(folders[0]))["ok"]
       and stored.read_bytes() == (foreign + c + a + b).replace("\n", "\r\n").encode())
+# Interleaved records belong to one visible place. Match URI aliases too, and
+# never replace the first label with a duplicate after either kind of move.
+aa = folders[0].as_uri() + " Duplicate first\r\n"
+bb = folders[1].as_uri() + "/ Duplicate second\n"
+cc = folders[2].as_uri() + " Duplicate third\r\n"
+network = "sftp://server/other Foreign label\r\n"
+interleaved = foreign + a + b + aa + missing + c + bb + network + cc
+for name, source, action, expected in (
+    ("duplicates-before-up", folders[2], {"before": str(folders[0])},
+     foreign + c + cc + a + b + aa + missing + bb + network),
+    ("duplicates-before-down", folders[0], {"before": str(folders[2])},
+     foreign + b + missing + a + aa + c + bb + network + cc),
+    ("duplicates-before-first-target", folders[1], {"before": str(folders[0])},
+     foreign + b + bb + a + aa + missing + c + network + cc),
+    ("duplicates-before-end", folders[0], {"before": None},
+     foreign + b + missing + c + bb + network + cc + a + aa),
+    ("duplicates-arrow-up", folders[2], {"direction": -1},
+     foreign + a + c + cc + b + aa + missing + bb + network),
+    ("duplicates-arrow-down", folders[0], {"direction": 1},
+     foreign + b + missing + a + aa + c + bb + network + cc),
+    ("duplicates-arrow-last", folders[1], {"direction": 1},
+     foreign + a + aa + missing + c + network + cc + b + bb),
+    ("duplicates-arrow-first-noop", folders[0], {"direction": -1}, interleaved),
+    ("duplicates-arrow-last-noop", folders[2], {"direction": 1}, interleaved),
+    ("duplicates-before-self-noop", folders[0], {"before": str(folders[0])}, interleaved),
+):
+    stored.write_bytes(interleaved.encode())
+    check(name, edit("move", source, **action)["ok"] and stored.read_bytes() == expected.encode())
+unterminated = foreign + a + b + aa + missing + c + bb + network + cc.rstrip("\r\n")
+stored.write_bytes(unterminated.encode())
+check("duplicates-unterminated-up", edit("move", folders[2], direction=-1)["ok"]
+      and stored.read_bytes() == (foreign + a + c + cc.rstrip("\r\n") + "\n" + b + aa + missing + bb + network).encode())
+stored.write_bytes(unterminated.encode())
+check("duplicates-unterminated-end", edit("move", folders[0], before=None)["ok"]
+      and stored.read_bytes() == (foreign + b + missing + c + bb + network + cc.rstrip("\r\n") + "\n" + a + aa).encode())
 print(json.dumps(cases))
