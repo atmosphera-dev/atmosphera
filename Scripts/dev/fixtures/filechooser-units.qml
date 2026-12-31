@@ -15,6 +15,7 @@ import "filechooser-operation-files.js" as OperationFileCases
 import "filechooser-operations.js" as OperationCases
 import "filechooser-paths.js" as PathCases
 import "filechooser-places.js" as PlaceCases
+import "filechooser-preview-samples.js" as PreviewSamples
 import "filechooser-views.js" as ViewCases
 import qs.Commons
 import qs.Modules.FileChooser
@@ -99,7 +100,6 @@ ShellRoot {
       }
     }
   }
-
   function buildCompletionLifetimeTests() {
     step(() => true, function () {
       same("completion.inactive-query", lifetimeCompletion._query, null);
@@ -547,11 +547,11 @@ ShellRoot {
     onLocationAccepted: root.embeddedLocationAcceptances++
   }
   FileCompletion {
-    id: pathCompletion
-    basePath: root.base
+    id: lifetimeCompletion
   }
   FileCompletion {
-    id: lifetimeCompletion
+    id: pathCompletion
+    basePath: root.base
   }
   Loader {
     id: breadcrumbHeader
@@ -930,8 +930,60 @@ print(count)
       request.cancel();
     });
   }
+  function buildPreviewSampleTests() {
+    step(() => true, function () {
+      same("preview-samples.initial", PreviewSamples.needsSample([], false), true);
+      same("preview-samples.while-growing", PreviewSamples.needsSample([
+                                                                         {
+                                                                           state: "ready",
+                                                                           growing: false
+                                                                         }
+                                                                       ], true), true);
+      same("preview-samples.first-after-growth", PreviewSamples.needsSample([
+                                                                              {
+                                                                                state: "ready",
+                                                                                growing: true
+                                                                              }
+                                                                            ], false), true);
+      same("preview-samples.until-ready", PreviewSamples.needsSample([
+                                                                       {
+                                                                         state: "loading",
+                                                                         growing: false
+                                                                       }
+                                                                     ], false), true);
+      same("preview-samples.finished", PreviewSamples.needsSample([
+                                                                    {
+                                                                      state: "ready",
+                                                                      growing: false
+                                                                    }
+                                                                  ], false), false);
+      var target = {};
+      var renderer = {
+        width: 696,
+        height: 447,
+        mapToItem: function (item, x, y, width, height) {
+          return {
+            target: item === target,
+            x: x + 70,
+            y: y + 77,
+            width: width,
+            height: height
+          };
+        }
+      };
+      same("preview-samples.pixel-frame", PreviewSamples.pixelFrame(renderer, target), {
+             target: true,
+             x: 70,
+             y: 77,
+             width: 696,
+             height: 447
+           });
+      same("preview-samples.pixel-frame-empty", PreviewSamples.pixelFrame(null, target), null);
+    });
+  }
 
   function buildTests() {
+    buildPreviewSampleTests();
     same("listing.readiness", [listingReady(null), listingReady({
                                                                   status: "loading",
                                                                   listingSettled: false

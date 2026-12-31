@@ -65,6 +65,7 @@ def main():
     shutil.copytree(source, shell, symlinks=True)
     probe = shell / "filechooser-units.qml"
     probe_text = (source / "Scripts/dev/fixtures/filechooser-units.qml").read_text().replace('"../../../Helpers/', '"Helpers/').replace('"../../../Services/', '"Services/')
+    probe_text = probe_text.replace('"filechooser-preview-samples.js"', '"Scripts/dev/fixtures/filechooser-preview-samples.js"')
     for name in ("filechooser-icon-cases.js", "filechooser-listing.js", "filechooser-locations.js", "filechooser-extensions.js", "filechooser-navigation.js", "filechooser-paths.js", "filechooser-operations.js", "filechooser-operation-files.js", "filechooser-views.js", "filechooser-places.js"):
         probe_text = probe_text.replace('"' + name + '"', '"Scripts/dev/fixtures/' + name + '"')
     probe.write_text(probe_text)
@@ -261,6 +262,7 @@ def main():
     required.update("create." + name for name in ("success-model", "exists-directory", "exists-file", "permission", "readonly", "folder-selection", "save-stays-in-folder"))
     required.update("create.invalid-" + str(i) for i in range(5))
     required.add("create.error-completes-at-ready")
+    required.update("preview-samples." + name for name in ("initial", "while-growing", "first-after-growth", "until-ready", "finished", "pixel-frame", "pixel-frame-empty"))
     required.add("breadcrumbs.settings-ready")
     required.update(f"completion.unload-navigation-{i}" for i in range(60))
     required.update("completion." + name for name in ("inactive-query", "inactive-inputs-unwatched", "active-query", "inactive-query-clears"))

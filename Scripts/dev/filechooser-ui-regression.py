@@ -48,7 +48,7 @@ def layout_fits(s):
 
 def suite_seconds(*partitions):
     """Size the complete walk, not its assertions or per-interaction deadlines."""
-    return 840 if any(partitions) else 1200
+    return 840 if any(partitions) else 2400
 
 
 def main():

@@ -53,6 +53,7 @@ def main():
     (shell / ".qmlls.ini").touch()
     probe = shell / "filechooser-harness.qml"
     probe.write_text(bootstrap_fixture((source / "Scripts/dev/fixtures/filechooser-harness.qml").read_text().replace('"../../../Helpers/', '"Helpers/')))
+    shutil.copy2(source / "Scripts/dev/fixtures/filechooser-preview-samples.js", runtime / "shell/filechooser-preview-samples.js")
     fixtures = runtime / "Fieldwork"
     fixtures.mkdir()
     for folder in ["Empty", "References", "Screens"]:

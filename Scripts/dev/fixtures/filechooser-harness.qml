@@ -3,10 +3,12 @@ import QtTest
 import Quickshell
 import Quickshell.Io
 import "../../../Helpers/PortalPaths.js" as PortalPaths
+import "filechooser-preview-samples.js" as PreviewSamples
 import qs.Commons
 import qs.Modules.FileChooser
 import qs.Services.Files
 import qs.Services.UI
+import qs.Widgets
 
 ShellRoot {
   id: root
@@ -17,7 +19,7 @@ ShellRoot {
   readonly property string base: Quickshell.env("FILECHOOSER_UI_ROOT")
   property var request: null
   property var replies: []
-  property var imageDecodeSamples: []
+  property var imagePresentationSamples: []
   property var iconMountFixture: null
   property bool tracingScroll: false
   property var scrollFrames: []
@@ -40,26 +42,33 @@ ShellRoot {
         FileTypes._mounts = root.iconMountFixture;
     }
   }
-  Timer {
-    interval: 16
-    repeat: true
-    running: !!windowLoader.item && windowLoader.item.quickLookOpen && windowLoader.item.preview.kind === "image"
-    onRunningChanged: if (running)
-                        root.imageDecodeSamples = []
-    onTriggered: {
-      var window = windowLoader.item;
-      var renderer = window.previewRenderer;
-      if (renderer && renderer.decodeSize !== undefined)
-        root.imageDecodeSamples = root.imageDecodeSamples.concat([
+  function sampleImagePresentation() {
+    var window = windowLoader.item;
+    var renderer = window?.previewRenderer;
+    var image = Array.from(renderer?.children || []).find(child => child instanceof AtmoImage);
+    if (image && PreviewSamples.needsSample(imagePresentationSamples, window.previewMotion.running))
+      imagePresentationSamples = imagePresentationSamples.concat([
                                                                    {
-                                                                     width: renderer.decodeSize.width,
-                                                                     height: renderer.decodeSize.height,
+                                                                     state: image.imageState,
+                                                                     paintedWidth: image.paintedWidth,
+                                                                     paintedHeight: image.paintedHeight,
+                                                                     sourceWidth: image.decodedSize.width,
+                                                                     sourceHeight: image.decodedSize.height,
+                                                                     frameWidth: image.width,
+                                                                     frameHeight: image.height,
                                                                      sheetWidth: window.previewMotion.geometry.width,
                                                                      sheetHeight: window.previewMotion.geometry.height,
                                                                      growing: window.previewMotion.running
                                                                    }
                                                                  ]);
-    }
+  }
+  Timer {
+    interval: 16
+    repeat: true
+    running: !!windowLoader.item && windowLoader.item.quickLookOpen && windowLoader.item.preview.kind === "image"
+    onRunningChanged: if (running)
+                        root.imagePresentationSamples = []
+    onTriggered: root.sampleImagePresentation()
   }
   Component {
     id: requests
@@ -180,8 +189,8 @@ ShellRoot {
                             previewText: window ? window.preview.text.slice(0, 100) : "",
                             pdfAvailable: window ? window.preview.pdfAvailable : false,
                             rendered: window && window.previewRenderer ? window.previewRenderer.previewState : "",
-                            imageDecodeSamples: root.imageDecodeSamples,
-                            frame: window && window.previewRenderer && window.preview.kind === "animatedImage" ? window.previewRenderer.frame : -1,
+                            imagePresentationSamples: root.imagePresentationSamples,
+                            previewPixelFrame: window ? PreviewSamples.pixelFrame(window.previewRenderer, window.contentItem) : null,
                             frames: window && window.previewRenderer && window.preview.kind === "animatedImage" ? window.previewRenderer.frames : 0,
                             position: window && window.previewRenderer && ["video", "audio"].includes(window.preview.kind) ? window.previewRenderer.position : -1,
                             replies: replies

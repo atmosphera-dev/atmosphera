@@ -2,14 +2,52 @@
 """Exercise the dev harness with private Wayland keys and retain full captures."""
 
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
 import subprocess
 import time
+from PIL import Image
 
 from filechooser_isolation import checked, input_command
 from filechooser_profile import workspace, current_profile, profile_argument
+
+
+def stable_image_presentation(snapshot):
+    """Once ready, the growing picture stays ready, proportional and finally fits."""
+    samples = snapshot["imagePresentationSamples"]
+    first_ready = next((i for i, sample in enumerate(samples) if sample["state"] == "ready"), None)
+    if first_ready is None:
+        return False
+    ready = samples[first_ready:]
+    if (not all(sample["state"] == "ready" for sample in ready)
+            or not any(sample["growing"] for sample in samples)
+            or not any(not sample["growing"] for sample in ready)
+            or max(sample["sheetWidth"] for sample in samples) - min(sample["sheetWidth"] for sample in samples) <= .5):
+        return False
+    for sample in samples:
+        if sample["state"] != "ready":
+            continue
+        pw, ph = sample["paintedWidth"], sample["paintedHeight"]
+        sw, sh = sample["sourceWidth"], sample["sourceHeight"]
+        if min(pw, ph, sw, sh) <= 0 or abs(pw - ph * sw / sh) > .5:
+            return False
+    final = ready[-1]
+    scale = min(final["frameWidth"] / final["sourceWidth"], final["frameHeight"] / final["sourceHeight"])
+    return (not final["growing"]
+            and abs(final["paintedWidth"] - final["sourceWidth"] * scale) < .5
+            and abs(final["paintedHeight"] - final["sourceHeight"] * scale) < .5)
+
+
+def preview_pixel_sample(command, snapshot, path):
+    """Read the picture's presented pixels, not a decoder's private frame index."""
+    media = snapshot["previewPixelFrame"]
+    geometry = f'{round(media["x"])},{round(media["y"])} {round(media["width"])}x{round(media["height"])}'
+    command(["grim", "-g", geometry, path])
+    with Image.open(path) as image:
+        return hashlib.sha256(image.convert("RGBA").tobytes()).hexdigest()
+
 
 
 def main():
@@ -143,22 +181,16 @@ def main():
             key("space", settle=0)
             snapshot = wait(lambda s: s["preview"] and s["kind"] == kind and not s["motion"]["running"]
                             and (s["rendered"] == "ready" or kind == "pdf" and not s["pdfAvailable"] and s["rendered"] == "info")
-                            and (kind != "image" or any(not sample["growing"] for sample in s["imageDecodeSamples"])))
+                            and (kind != "image" or any(not sample["growing"] for sample in s["imagePresentationSamples"])))
             check(scene, lambda s: s["rendered"] == "ready" or kind == "pdf" and not s["pdfAvailable"] and s["rendered"] == "info", snapshot)
             if kind == "image":
-                def stable_decode(s):
-                    samples = s["imageDecodeSamples"]
-                    sizes = {(sample["width"], sample["height"]) for sample in samples}
-                    return (len(sizes) == 1 and all(w > 0 and h > 0 for w, h in sizes)
-                            and any(sample["growing"] for sample in samples) and any(not sample["growing"] for sample in samples)
-                            and max(sample["sheetWidth"] for sample in samples) - min(sample["sheetWidth"] for sample in samples) > .5)
-                check("quick-look-image-stable-decode-during-growth", stable_decode, snapshot)
+                check("quick-look-image-stable-presentation-during-growth", stable_image_presentation, snapshot)
             if kind == "animatedImage":
                 frames = set()
-                for _ in range(6):
-                    frames.add(state()["frame"])
+                for index in range(6):
+                    frames.add(preview_pixel_sample(run, state(), output / f"webp-pixels-{index}.png"))
                     time.sleep(0.2)
-                cases.append({"case": "webp-frames-advance", "pass": len(frames) > 1, "frames": sorted(frames)})
+                cases.append({"case": "webp-picture-changes", "pass": len(frames) > 1, "pixelHashes": sorted(frames)})
                 assert len(frames) > 1
             if kind in ("video", "audio"):
                 before = state()["position"]
