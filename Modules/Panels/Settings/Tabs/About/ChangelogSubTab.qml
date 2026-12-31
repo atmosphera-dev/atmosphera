@@ -8,15 +8,21 @@ import qs.Services
 import qs.Widgets
 
 ColumnLayout {
+  id: root
+  // The scroll view of the page that this is in.
+  property NScrollView viewport: null
+
   Layout.fillWidth: true
   Layout.fillHeight: true
   spacing: 0
 
-  Component.onCompleted: Version.loadChangelog()
-
   ChangelogContent {
+    version: Version.currentVersion
+    notes: Version.changelogHistory
+    notesUrl: Version.changelogUrl
+    scrollsNotes: false
+    viewport: root.viewport
     Layout.fillWidth: true
-    Layout.fillHeight: true
     Layout.margins: Style.marginL
   }
 }

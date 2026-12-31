@@ -51,7 +51,7 @@ Item {
       id: artwork
       tooltipApi: root.tooltipApi
       Layout.alignment: Qt.AlignHCenter | Qt.AlignTop
-      Layout.preferredWidth: root.iconSize
+      Layout.fillWidth: true
       Layout.preferredHeight: root.iconSize
       name: root.name
       path: root.path

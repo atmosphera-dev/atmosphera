@@ -68,6 +68,11 @@ def bundled_notes(markdown, target):
     return "\n\n".join(sections)
 
 
+def installed_notes(markdown, target):
+    """A new install gets the notes of its own release only."""
+    return re.split(r"\n\n(?=## \[)", bundled_notes(markdown, target))[0]
+
+
 def init_git(shell):
     checked(["git", "-C", shell, "init", "-q"])
     checked(["git", "-C", shell, "add", "."])
@@ -82,7 +87,7 @@ def commit(shell, message):
 
 def observe(case, shell, env):
     shutil.copyfile(FIXTURE, shell / "version-regression-probe.qml")
-    result = command(["dbus-run-session", "--", "qs", "-p", shell / "version-regression-probe.qml"], env, 25)
+    result = command(["dbus-run-session", "--", "qs", "-p", shell / "version-regression-probe.qml"], env, 50)
     log = result.stdout + result.stderr
     (case / f"probe-{len(list(case.glob('probe-*.log'))) + 1}.log").write_text(log)
     payloads = [json.loads(line.split("VERSION_PROBE|", 1)[1]) for line in log.splitlines() if "VERSION_PROBE|" in line]
@@ -126,6 +131,7 @@ def main():
              ("old-release", "0.7.2", "0.7.2", True, "0.7.2"),
              ("legacy-unknown", "", None, False, None),
              ("upgrade", "0.9.3", "0.9.3", True, "0.9.3"),
+             ("about-first", "0.9.3", "0.9.3", True, "0.9.3"),
              ("missing-notes", "0.9.3", "0.9.3", True, "0.9.3"),
              ("empty-notes", "0.9.3", "0.9.3", True, "0.9.3"),
              ("empty-section", "0.9.3", "0.9.3", True, "0.9.3"),
@@ -190,8 +196,8 @@ def main():
         settings["general"]["showChangelogOnStartup"] = name != "disabled"
         settings["general"]["animationDisabled"] = True
         (case / "config/settings.json").write_text(json.dumps(settings))
-        if name in ("upgrade", "downgrade"):
-            (case / "cache/shell-state.json").write_text(json.dumps({"changelogState": {"lastSeenVersion": "v0.9.2" if name == "upgrade" else "v0.9.3"}}))
+        if name in ("upgrade", "about-first", "downgrade"):
+            (case / "cache/shell-state.json").write_text(json.dumps({"changelogState": {"lastSeenVersion": "v0.9.3" if name == "downgrade" else "v0.9.2"}}))
         if name == "missing-notes":
             (shell / "CHANGELOG.md").unlink()
         elif name == "empty-notes":
@@ -202,6 +208,7 @@ def main():
             (shell / "CHANGELOG.md").write_text("# Changelog\n\n## [0.9.4] - future\n\nNot this release.\n")
         env = guest_env(case)
         requirements = source_requirements if version is None else ["0.8.0", "0.8.1"]
+        env["ATMOSPHERA_VERSION_PROBE_ABOUT_FIRST"] = str(int(name == "about-first"))
         env["ATMOSPHERA_VERSION_PROBE_REQUIREMENTS"] = json.dumps(requirements)
         if name in ("checkout", "next-commit", "worktree", "git-failure", "package-checkout"):
             init_git(shell)
@@ -249,6 +256,8 @@ def main():
                     check(data["aboutNotes"] == bundled_notes(notes, base), "About shows exactly bundled history up to the current release")
                     if not data["prompt"]:
                         check(data["manualNotes"] == bundled_notes(notes, base), "manual dialog shows bundled history independent of provenance/setting")
+                    elif name not in ("upgrade", "about-first"):
+                        check(data["automaticNotes"] == installed_notes(notes, base), "a new install is shown the installed release only")
                     restart, _, _ = observe(case, shell, env)
                     check(not restart["prompt"], "cold restart reopened acknowledged release")
                     check(restart["initialSeen"] == expected_seen, "cold restart loaded disk acknowledgment")
@@ -264,7 +273,16 @@ def main():
                 should_prompt = packaged and has_notes and name not in ("disabled", "downgrade")
                 check(data["prompt"] == should_prompt, f"automatic eligibility expected {should_prompt}")
                 check("Fetching upgrade log:" not in log, "remote upgrade-log path remains")
-                if name == "upgrade":
+                if has_notes:
+                    # Neither host changes what the other one shows, whichever opened first.
+                    orders, history = data["orders"], {"notes": bundled_notes(notes, base), "from": ""}
+                    check(orders["aboutFirst"] == (name == "about-first"), "About opened in the intended order")
+                    check(orders["dialogBesideAbout"] == orders["dialog"], "opening About changed the dialog")
+                    check(orders["aboutBesideDialog"] == history, "the dialog changed About")
+                    if name in ("upgrade", "about-first"):
+                        check(orders["dialog"]["from"] == "v0.9.2", "the dialog names the version updated from")
+                        check(orders["dialog"]["notes"] == data["automaticNotes"], "the dialog shows the notes of the update")
+                if name in ("upgrade", "about-first"):
                     expected_notes = notes[notes.index("## [0.9.3]"):notes.index("## [0.9.2]")].strip()
                     check(data["automaticNotes"] == expected_notes, "upgrade must show exactly the 0.9.3 section")
                 if name == "next-commit":

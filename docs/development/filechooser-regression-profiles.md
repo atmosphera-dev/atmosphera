@@ -22,9 +22,9 @@ guest, from `/home/tester/Projects/filechooser-usability/source`:
 ```sh
 export TMPDIR=/home/tester/Projects/filechooser-usability/tmp
 profile=$PWD/Scripts/dev/fixtures/guest-profiles/atmosphera-mov-filter.json
-timeout 900 python3 -B Scripts/dev/filechooser-units.py --guest-profile "$profile" --source "$PWD" --output "$PWD/../evidence/units-run-1"
+timeout 1620 python3 -B Scripts/dev/filechooser-units.py --guest-profile "$profile" --source "$PWD" --output "$PWD/../evidence/units-run-1"
 timeout 900 python3 -B Scripts/dev/filechooser-portal-regression.py --guest-profile "$profile" --source "$PWD" --label portal-run-1
-timeout 1320 python3 -B Scripts/dev/filechooser-ui-regression.py --guest-profile "$profile" --source "$PWD" --label ui-run-1
+timeout 4320 python3 -B Scripts/dev/filechooser-ui-regression.py --guest-profile "$profile" --source "$PWD" --label ui-run-1
 ```
 
 Each label must be fresh and use only lowercase letters, digits, dots and hyphens;
@@ -34,8 +34,8 @@ not a CLI. These commands preserve complete extracted working trees and evidence
 they create no workspace capsules. The profile must be explicitly updated when
 the authorized guest changes. Do not spoof a MAC or weaken a failing check.
 
-The complete UI walk has a 1,200-second workload envelope; short partitions keep
-840 seconds. Harness and isolated-service watchdogs retain their existing +20
+The complete UI walk has a 4,200-second workload envelope, the units 1,500
+seconds; short partitions keep 840 seconds. Harness and isolated-service watchdogs retain their existing +20
 and +40 second margins. The outer command above allows controller teardown.
 The inner `qs` watchdog inherits that session budget rather than a fixed 840 seconds.
 Assertions, per-interaction deadlines and memory/CPU/task/swap limits are unchanged.
@@ -125,10 +125,14 @@ captures only the initial tree for diagnosis and is not a full verification.
 
 ## File operations
 
-The guest needs `wl-clipboard` and GLib's `gio` command, matching the runtime
-package dependencies. The unit runner also exercises the JSON mutation worker
-against real files, Trash metadata/collisions, permission errors, no-clobber
-rename, identity-checked permanent deletion and symlink-safe recursive deletion.
+The guest needs `wl-clipboard` and `qt6-fioqml` 0.1.0 or later. The unit runner
+calls the chooser's real `FileOperations` against files and independently checks
+bytes, Trash metadata/collisions, permission errors, no-clobber rename,
+identity-checked deletion, symlink-safe recursion and whole-batch mount refusal.
+Units, reliability and command-children also need `c++`, `pkg-config`, fuse3
+headers, `fusermount3` and usable `/dev/fuse` inside the assigned guest/private
+namespace. Their task-owned FUSE mounts hold real reads or nested unlinks, not
+application results. Files, mounts and build outputs stay in disk-backed TMPDIR.
 The UI runner includes native keyboard/mouse file operations. For iteration only,
 `--operations-only` runs that partition with the same isolation/runtime gates;
 omit it for the full pre-commit proof. Native AT-SPI coverage includes action

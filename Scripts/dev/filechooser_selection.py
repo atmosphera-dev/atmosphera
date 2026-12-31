@@ -14,12 +14,21 @@ def exercise(runtime, evidence, command, ipc, state, wait, check, open_request, 
     for i in range(4):
         (folders / f"Folder {i}").mkdir()
 
-    def click(index, modifiers=0):
-        s = state(); g = s["layoutGeometry"]; listing = g["listing"]
-        tile = next(t for t in g["entries"]["tiles"] if t["index"] == index)
-        x = int((1280 - g["width"]) / 2 + listing["x"] + tile["x"] + tile["width"] / 2)
-        y = int((800 - g["height"]) / 2 + listing["y"] + tile["y"] + tile["height"] / 2)
-        command(["ydotool", "click", x, y, 272, modifiers])
+    def tile_center(s, index):
+        g = s["layoutGeometry"]; listing = g["listing"]
+        tile = next((t for t in g["entries"]["tiles"] if t["index"] == index), None)
+        return tile and (int(g["x"] + listing["x"] + tile["x"] + tile["width"] / 2),
+                         int(g["y"] + listing["y"] + tile["y"] + tile["height"] / 2))
+
+    def click(index, modifiers=0, double=False):
+        # After a change of view a row can be asked for before it has its place.
+        seen = []
+        def settled(s):
+            seen.append(tile_center(s, index))
+            return seen[-1] and len(seen) > 1 and seen[-1] == seen[-2]
+        wait(settled)
+        x, y = seen[-1]
+        command(["ydotool", "double-click" if double else "click", x, y, 272, modifiers])
 
     def open_view(view, multiple=True, directory=False):
         folder = folders if directory else files
@@ -55,6 +64,11 @@ def exercise(runtime, evidence, command, ipc, state, wait, check, open_request, 
         check(view + "-Shift-PageUp-keeps-anchor", lambda s: selected(s, 0, 0))
         key(30, 29)
         check(view + "-Ctrl-A-selects-all", lambda s: selected(s, 0, 39))
+        check(view + "-summary-inside-name-field", lambda s:
+              s["pathEntry"]["name"]["summary"].startswith("40 files")
+              and s["pathEntry"]["name"]["field"]["textRight"] < s["pathEntry"]["name"]["field"]["trailingLeft"]
+              and s["pathEntry"]["name"]["field"]["trailingRight"] <
+              s["pathEntry"]["name"]["field"]["x"] + s["pathEntry"]["name"]["field"]["width"])
 
         # A fresh view makes this walk mouse-only, including anchor creation.
         s = open_view(view)
@@ -67,6 +81,7 @@ def exercise(runtime, evidence, command, ipc, state, wait, check, open_request, 
         click(3, 2); wait(lambda s: len(s["selected"]) == 6)
         check(view + "-mouse-Ctrl-click-removes", lambda s: set(s["selected"]) == expected(0, 6) - expected(3, 3))
         click(3, 2); wait(lambda s: len(s["selected"]) == 7)
+        click(3, 2, double=True)
         check(view + "-modified-double-click-does-not-accept", lambda s: selected(s, 0, 6) and s["path"] == str(files))
 
         open_view(view, multiple=False)
@@ -87,7 +102,7 @@ def exercise(runtime, evidence, command, ipc, state, wait, check, open_request, 
         check(view + "-folder-toggle-does-not-navigate", lambda s: s["path"] == str(folders) and not s["settled"])
         if view == "grid":
             first = open_view(view)["names"][0]
-            click(0); click(0)
+            click(0, double=True)
             wait(lambda s: s["settled"])
             check("unmodified-double-click-still-accepts", lambda s: s["replies"][0]["response"] == 0
                   and s["replies"][0]["results"]["uris"] == [(files / first).as_uri()])

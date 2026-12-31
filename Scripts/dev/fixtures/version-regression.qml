@@ -21,6 +21,16 @@ ShellRoot {
       property bool observed: false
       property var identity: ({})
       property var panel: null
+      readonly property bool aboutFirst: Quickshell.env("ATMOSPHERA_VERSION_PROBE_ABOUT_FIRST") === "1"
+      // What each host shows, noted before and after the other one opened.
+      property var orders: ({})
+      function selection(host) {
+        const contents = findAll(host, item => item instanceof ChangelogContent, [])[0];
+        return contents ? {
+                            notes: contents.notes ?? contents.releaseContent,
+                            from: contents.previousVersion
+                          } : null;
+      }
       property int stage: 0
       // Supply the same screen context as AllScreens, without starting unrelated
       // session services or changing the guest's compositor configuration.
@@ -37,7 +47,14 @@ ShellRoot {
           id: about
           anchors.fill: parent
           active: false
-          sourceComponent: ChangelogSubTab {}
+          // Scrolled by its host, like in Settings.
+          sourceComponent: NScrollView {
+            id: page
+            ChangelogSubTab {
+              width: page.availableWidth
+              viewport: page
+            }
+          }
         }
       }
 
@@ -76,18 +93,33 @@ ShellRoot {
         plainNotes.text = notes;
         return words(plainNotes.getText(0, plainNotes.length));
       }
+      // Notes are laid out in pieces where the view is, so go through all of it.
+      property int laidOutBefore: -1
+      function scrollThrough(host) {
+        const notes = findAll(host, item => item instanceof ReleaseNotes, [])[0];
+        const view = notes?.viewport?.contentItem;
+        const before = laidOutBefore;
+        laidOutBefore = notes?.laidOutCount ?? -1;
+        if (!view || laidOutBefore === notes.pieceCount || laidOutBefore !== before)
+          return;
+        const end = Math.max(0, view.contentHeight - view.height);
+        view.contentY = view.contentY >= end ? 0 : Math.min(end, view.contentY + 2 * view.height);
+      }
       // The notes a host shows, read from the text laid out on screen.
       function shownNotes(host) {
+        scrollThrough(host);
         const contents = findAll(host, item => item instanceof ChangelogContent, []);
-        const texts = contents.length === 1 ? findAll(contents[0], item => item instanceof NImageText && item.visible, []) : [];
-        const text = texts.length === 1 ? texts[0] : null;
+        const notes = contents.length === 1 ? findAll(contents[0], item => item instanceof ReleaseNotes && item.visible, []) : [];
+        const texts = notes.length === 1 ? findAll(notes[0], item => item instanceof NImageText && item.visible, []) : [];
         return {
           contents: contents.length,
           texts: texts.length,
-          source: contents[0]?.releaseContent ?? "",
-          width: text?.width ?? 0,
-          height: text?.contentHeight ?? 0,
-          words: text ? words(text.plainText()) : ""
+          pieces: notes[0]?.pieceCount ?? 0,
+          source: contents[0]?.notes ?? contents[0]?.releaseContent ?? "",
+          from: contents[0]?.previousVersion ?? "",
+          width: texts.reduce((least, text) => Math.min(least, text.width), texts[0]?.width ?? 0),
+          height: texts.reduce((least, text) => Math.min(least, text.contentHeight), texts[0]?.contentHeight ?? 0),
+          words: texts.length === notes[0]?.pieceCount ? words(texts.map(text => text.plainText()).join("\n")) : ""
         };
       }
       function measured(shown) {
@@ -98,11 +130,13 @@ ShellRoot {
       }
       // Shown means laid out, visible and word for word the notes that are due.
       function notesShown(shown) {
-        return shown.contents === 1 && shown.texts === 1 && shown.width > 0 && shown.height > 0 && shown.words !== "" && shown.words === expectedWords(shown.source);
+        return shown.contents === 1 && shown.texts > 0 && shown.texts === shown.pieces && shown.width > 0 && shown.height > 0 && shown.words !== "" && shown.words === expectedWords(shown.source);
       }
 
       Component.onCompleted: {
         Version.init();
+        // About can be open before the startup dialog has chosen its notes.
+        about.active = probe.aboutFirst;
         // Exercise a startup request before asynchronous version/state/content load.
         Version.checkChangelogPrompt();
       }
@@ -204,6 +238,20 @@ ShellRoot {
               // The text is laid out a turn after its notes arrive.
               if (!probe.identity.dialogRendered)
                 return;
+              if (!probe.orders.dialog) {
+                probe.orders = {
+                  aboutFirst: probe.aboutFirst,
+                  dialog: probe.selection(probe.panel)
+                };
+                about.active = true;
+                return;
+              }
+              if (!probe.selection(about.item))
+                return;
+              probe.orders.dialogBesideAbout = probe.selection(probe.panel);
+              probe.orders.aboutBesideDialog = probe.selection(about.item);
+              probe.identity.orders = probe.orders;
+              about.active = false;
               button.clicked();
               probe.identity.okClicked = true;
             }
@@ -227,7 +275,7 @@ ShellRoot {
       }
 
       Timer {
-        interval: 15000
+        interval: 40000
         running: true
         onTriggered: {
           console.log("VERSION_TIMEOUT|" + JSON.stringify({

@@ -15,15 +15,28 @@ def exercise(runtime, evidence, command, ipc, state, wait, check, open_request, 
 
     def click(control):
         g = state()["layoutGeometry"]
-        x = (1280 - g["width"]) / 2 + control["x"] + control["width"] / 2
-        y = (800 - g["height"]) / 2 + control["y"] + control["height"] / 2
+        x = g["x"] + control["x"] + control["width"] / 2
+        y = g["y"] + control["y"] + control["height"] / 2
         command(["ydotool", "click", int(x), int(y), 272, 0])
         command(["ydotool", "move", 5, 5])
 
     open_request("open", "dev.filechooser.paths", str(base))
+    home = str(Path.home())
+    click(next(c for c in state()["layoutGeometry"]["header"] if c.get("name") == "Home folder"))
+    wait(lambda s: s["ready"] and s["path"] == home)
+    check("chooser-Home-opens-home-without-accepting", lambda s: not s["settled"] and not s["pathEditing"])
+    key(38, 29); command(["ydotool", "type", str(base)]); key(28)
+    wait(lambda s: s["ready"] and s["path"] == str(base) and not s["pathEditing"])
     edit("File name", "Pic")
     wait(lambda s: s.get("pathEntry", {}).get("name", {}).get("completionOpen", False))
     check("open-name-prefix-completion", lambda s: [e["name"] for e in s["pathEntry"]["name"]["suggestions"]] == ["Picture.txt"])
+    wait(lambda s: s["pathEntry"]["name"]["completionRows"])
+    check("name-completion-opens-up-inside-dialog", lambda s: bool(s["pathEntry"]["name"]["completionRows"]) and all(
+          row["y"] >= s["layoutGeometry"]["y"] - .5
+          and row["y"] + row["height"] <= s["pathEntry"]["name"]["field"]["y"] + .5
+          and row["x"] >= s["layoutGeometry"]["x"] - .5
+          and row["x"] + row["width"] <= s["layoutGeometry"]["x"] + s["layoutGeometry"]["width"] + .5
+          for row in s["pathEntry"]["name"]["completionRows"]))
     key(108); key(28)
     check("completion-Enter-selects-without-accepting", lambda s: s["pathEntry"]["name"]["text"] == "Picture.txt" and not s["settled"])
     key(28); wait(lambda s: s["settled"])
@@ -112,20 +125,53 @@ def exercise(runtime, evidence, command, ipc, state, wait, check, open_request, 
     key(28)
     wait(lambda s: s["ready"] and s["path"] == str(base / "One/Child"))
     check("breadcrumb-keyboard-child-menu-navigates", lambda s: not s["settled"])
-    # The overflow exposes every ancestor even when only the leaf fits.
+    # Force a collapsed prefix regardless of remembered size/font preferences.
+    deep = base / ("Leading " + "x" * 90) / ("Trailing " + "y" * 90) / "Leaf"
+    deep.mkdir(parents=True)
+    key(38, 29); command(["ydotool", "type", str(deep)]); key(28)
+    wait(lambda s: s["ready"] and s["path"] == str(deep))
+    ipc("panelWidth", "0")
+    wait(lambda s: any(c.get("name") == "Ancestor folders" for c in s["layoutGeometry"]["header"]))
     ancestor = next(c for c in state()["layoutGeometry"]["header"] if c.get("name") == "Ancestor folders")
     click(ancestor); wait(lambda s: s["pathEntry"]["location"]["menuOpen"])
+    visible_paths = {c["path"] for c in state()["layoutGeometry"]["header"] if c.get("kind") == "segment" and c.get("path")}
+    check("ancestor-menu-only-collapsed-prefix", lambda s: bool(s["pathEntry"]["location"]["menuEntries"])
+          and all(e["path"] not in visible_paths for e in s["pathEntry"]["location"]["menuEntries"]))
     key(1)
     check("breadcrumb-menu-Escape-does-not-cancel", lambda s: not s["settled"] and not s["pathEntry"]["location"]["menuOpen"])
     click(ancestor); wait(lambda s: s["pathEntry"]["location"]["menuOpen"])
-    key(107); key(103); key(28)
-    wait(lambda s: s["ready"] and s["path"] == str(base / "One"))
-    check("ancestor-menu-selects-exact-ancestor", lambda s: s["names"] == ["Child"] and not s["pathEditing"])
+    target_index = next(i for i, e in enumerate(state()["pathEntry"]["location"]["menuEntries"]) if e["path"] == str(base))
+    key(102)
+    for _ in range(target_index):
+        key(108)
+    key(28)
+    wait(lambda s: s["ready"] and s["path"] == str(base))
+    check("ancestor-menu-selects-exact-ancestor", lambda s: "One" in s["names"] and "Other" in s["names"] and not s["pathEditing"])
+    ipc("panelWidth", "1100")
 
     open_request("open", "dev.filechooser.paths", str(base), multiple=True)
     edit("File name", '"Picture.txt" "Second.txt"'); key(28)
     wait(lambda s: s["settled"])
     check("open-quoted-multiple-names", lambda s: s["replies"][0]["results"]["uris"] == [(base / n).as_uri() for n in ("Picture.txt", "Second.txt")])
+
+    # Folder mode excludes regular files, broken links and special entries.
+    (base / "Broken").symlink_to(base / "Missing")
+    open_request("open", "dev.filechooser.paths.folder", str(base), directory=True)
+    check("folder-only-listing-and-current-name", lambda s:
+          set(s["names"]) == {"One", "Other", "URI names", "Links", deep.relative_to(base).parts[0]}
+          and s["pathEntry"]["name"]["text"] == base.name
+          and s["omittedItemCount"] == 3)
+    edit("Folder", "One")
+    wait(lambda s: s["pathEntry"]["name"]["completionOpen"])
+    key(1)  # Dismiss name completion, not the request.
+    check("folder-name-edit-does-not-select-files", lambda s: not s["settled"] and s["pathEntry"]["name"]["text"] == "One")
+    key(33, 29); command(["ydotool", "type", "One"])
+    wait(lambda s: s["ready"] and s["filterText"] == "One" and s["names"] == ["One"])
+    check("folder-filter-omits-count-line", lambda s: s["omittedItemCount"] == 0)
+    key(1)
+    focus("Folder"); key(28)
+    wait(lambda s: s["settled"])
+    check("folder-typed-reply", lambda s: s["replies"][0]["results"]["uris"] == [(base / "One").as_uri()])
 
     open_request("save", "dev.filechooser.paths", str(base), current_name="keep.txt", filters=[["Text", [[0, "*.txt"]]]])
     key(38, 29); command(["ydotool", "type", str(base / "Other")]); key(28)

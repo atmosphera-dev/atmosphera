@@ -25,7 +25,8 @@ def main():
     with Run.session(a.source, a.label) as r:
         r.start()
         r.ipc("settingsOpen")
-        r.wait(lambda s: len(s["requests"]) == 1 and s["requests"][0]["status"] == "ready")
+        r.wait(lambda s: len(s["requests"]) == 1 and s["requests"][0]["status"] == "ready"
+               and s["requests"][0]["listingSettled"])
         r.check("icon-unchanged-before-accept", shows_icon(r.state(), "/original.svg", "icons", []), r.state())
         r.key_until(102, lambda s: s["requests"][0]["selected"] == [str(r.fixtures / "Icon.png")])
         r.key(28)

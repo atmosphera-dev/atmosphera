@@ -5,6 +5,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import time
@@ -166,7 +167,7 @@ case "$2 $3" in
       ln -s "$MOCK_SHELL_FILE" "$MOCK_WANTS_LINK"
     fi
     if [ -n "$MOCK_ADOPTER" ]; then MOCK_RACED_FILE= MOCK_ADOPTER= sh -c "$MOCK_ADOPTER"; fi
-    if [ -n "$MOCK_RACED_FILE" ]; then echo '// Edited during setup' >> "$MOCK_RACED_FILE"; fi ;;
+    if [ -n "$MOCK_RACED_FILE" ]; then echo "$MOCK_RACED_LINE" >> "$MOCK_RACED_FILE"; fi ;;
   "daemon-reload ") ;;
   "disable atmosphera.service")
     if flock -n "$XDG_RUNTIME_DIR/atmosphera-niri-enrollment.lock" true; then echo 'disabled without the lock' >> "$MOCK_CALLS"; fi
@@ -205,6 +206,7 @@ fi
                         MOCK_ADD_WANTS='no', MOCK_BASELINE=str(self.baseline),
                         MOCK_SHELL_FILE=str(shell), MOCK_UNIT_PATH=str(unit_path),
                         MOCK_FAILURES=str(self.failures), MOCK_CALLS=str(self.calls), MOCK_RACED_FILE='',
+                        MOCK_RACED_LINE='edited-into-something-invalid',
                         MOCK_ADOPTER='', MOCK_NIRI_STARTED=str(self.home / 'niri-started'))
 
     def mock_real_enrollment(self):
@@ -370,11 +372,203 @@ fi
             with self.subTest(enrolled=enrolled):
                 if enrolled:
                     self.wants_link.symlink_to(self.env['MOCK_SHELL_FILE'])
+                self.base.write_text('prefer-no-csd\n')
                 result = self.setup()
                 self.assertNotEqual(result.returncode, 0, result.stdout)
-                self.assertIn('changed during validation', result.stderr)
+                self.assertIn('Niri validation failed', result.stderr)
                 self.assertEqual(self.wants_link.is_symlink(), enrolled)
                 self.assertTrue(other.is_symlink())
+                self.assertEqual((self.baseline.read_bytes(), self.wrapper.read_bytes()), previous)
+
+    def test_setup_enrolls_with_a_config_edited_meanwhile(self):
+        self.mock_systemd()
+        self.mock_real_enrollment()
+        self.base.write_text('prefer-no-csd\n')
+        self.baseline_source.write_bytes(
+            b'spawn-at-startup "qs" "-n" "-c" "atmosphera"\nspawn-at-startup "atmosphera"\n')
+        self.assert_ok(self.generate('--systemd-route=no'))
+        added = self.niri / 'added.kdl'
+        added.write_text('hotkey-overlay { skip-at-startup; }\n')
+        self.env.update(MOCK_RACED_FILE=str(self.base), MOCK_RACED_LINE='include "added.kdl"')
+        log = self.record_validations()
+        self.assert_ok(self.setup())
+        self.assertTrue(self.wants_link.is_symlink())
+        self.assertNotIn(b'spawn-at-startup', self.baseline.read_bytes())
+        self.assertIn('skip-at-startup', log.read_text().split('VALIDATE')[-1])
+        self.assert_valid()
+
+    # Stands in for niri: whoever writes a config file does it while niri reads.
+    # Each write is a shell command for one validation; "=" at the end repeats the
+    # first one for good. The log has what was validated.
+    def record_validations(self, *writes):
+        tools = self.home / 'niri-bin'
+        tools.mkdir(exist_ok=True)
+        log, commands = self.home / 'validations', self.home / 'writes'
+        log.write_text('')
+        commands.write_text(''.join(line + '\n' for line in writes))
+        niri = tools / 'niri'
+        niri.write_text(f'''#!/bin/bash
+[ "$1" = validate ] || exec "{REAL_NIRI}" "$@"
+echo VALIDATE >> "{log}"
+cat "{self.niri}"/*.kdl >> "{log}"
+"{REAL_NIRI}" "$@"; code=$?
+count=$(grep -c VALIDATE "{log}")
+line=$(sed -n "${{count}}p" "{commands}")
+if [ "$(tail -n 1 "{commands}")" = "=" ]; then line=$(head -n 1 "{commands}"); fi
+case "$line" in "") ;; *) COUNT=$count WORKER=$PPID sh -c "$line" ;; esac
+exit $code
+''')
+        niri.chmod(0o700)
+        self.env['PATH'] = str(tools) + os.pathsep + self.env['PATH']
+        return log
+
+    def replace_input(self, content):
+        """The way the shell publishes its input layer."""
+        layer = self.niri / 'atmosphera-input.kdl'
+        return f"printf '%s\\n' '{content}' > '{layer}.tmp' && mv -fT '{layer}.tmp' '{layer}'"
+
+    def test_input_layer_written_during_validation_is_validated_too(self):
+        self.base.write_text('prefer-no-csd\n')
+        written = 'binds { Mod+F12 { spawn "true"; }; }'
+        log = self.record_validations(self.replace_input(written))
+        self.assert_ok(self.generate())
+        validated = log.read_text().split('VALIDATE')[1:]
+        self.assertEqual(len(validated), 2, 'one more validation, of the new content')
+        self.assertNotIn(written, validated[0])
+        self.assertIn(written, validated[1])
+        self.assertEqual((self.niri / 'atmosphera-input.kdl').read_text(), written + '\n')
+        self.assert_valid()
+
+    def test_include_that_never_settles_is_reported(self):
+        self.base.write_text('prefer-no-csd\n')
+        self.assert_ok(self.generate())
+        previous = self.baseline.read_bytes(), self.wrapper.read_bytes()
+        self.baseline_source.write_text('hotkey-overlay { skip-at-startup; }\n')
+        log = self.record_validations(f"echo // $COUNT > '{self.niri}/atmosphera-input.kdl'", '=')
+        result = self.generate()
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn('Niri include changed during validation', result.stderr)
+        attempts = log.read_text().count('VALIDATE')
+        self.assertEqual(attempts, self.load_module().INPUT_ATTEMPTS)
+        self.assertEqual((self.baseline.read_bytes(), self.wrapper.read_bytes()), previous)
+        self.assertEqual((self.niri / 'atmosphera-input.kdl').read_text(), f'// {attempts}\n')
+
+    def test_invalid_edit_during_validation_is_refused_and_kept(self):
+        self.base.write_text('prefer-no-csd\n')
+        self.assert_ok(self.generate())
+        previous = self.wrapper.read_bytes()
+        edited = 'prefer-no-csd\nno-such-option\n'
+        self.record_validations(f"echo no-such-option >> '{self.base}'")
+        result = self.generate()
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn('Niri validation failed', result.stderr)
+        self.assertEqual((self.base.read_text(), self.wrapper.read_bytes()), (edited, previous))
+
+    def test_file_read_halfway_through_a_write_is_read_again(self):
+        whole = 'binds {\n    Mod+F12 { spawn "true"; }\n}\n'
+        self.base.write_text('prefer-no-csd\n')
+        snippet = self.snippets / 'mine.kdl'
+        # Without the second flag nothing else would read the files once more.
+        for file, flags in ((self.base, []), (snippet, ['--skip-invalid-snippets'])):
+            with self.subTest(file=file.name):
+                self.base.write_text('prefer-no-csd\n')
+                snippet.write_text('// Mine\n')
+                file.write_text('no-such-option\n')
+                whole_file = self.home / 'whole.kdl'
+                whole_file.write_text(whole)
+                self.record_validations(f"cat '{whole_file}' > '{file}'")
+                result = self.generate('--enabled-snippet=mine.kdl', *flags)
+                self.assert_ok(result)
+                self.assertNotIn('Skipped', result.stderr)
+                self.assertIn('mine.kdl', self.wrapper.read_text())
+                self.assert_valid()
+
+    def test_result_of_an_earlier_validation_is_checked_again(self):
+        # With an invalid snippet the last validation fails and an earlier one is
+        # the result. The base changes between the two, first to something valid.
+        driver = """
+import importlib.util, os, sys
+helper, base = sys.argv[1:3]
+sys.path.insert(0, os.path.dirname(helper))
+spec = importlib.util.spec_from_file_location('session_config', helper)
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+validated, edits = module.validated_wrapper, ['// Edited', 'no-such-option']
+def validate_then_edit(*args):
+    result = validated(*args)
+    if not args[-1] and edits:
+        with open(base, 'a') as stream:
+            stream.write(edits.pop(0) + '\\n')
+    return result
+module.validated_wrapper = validate_then_edit
+import argparse
+from pathlib import Path
+try:
+    module.generate(argparse.Namespace(
+        directory=Path(sys.argv[3]), baseline=Path(sys.argv[4]), peer_pid=-1, environment='none', exclude_i18n=False,
+        enabled_snippet=['broken.kdl'], saved_snippet=[], required_snippet=None, skip_invalid_snippets=True,
+        recover=None, handoff=False, setup=False, systemd_route='no'))
+except module.ConfigError as error:
+    sys.exit(str(error))
+"""
+        self.base.write_text('prefer-no-csd\n')
+        self.assert_ok(self.generate())
+        previous = self.wrapper.read_bytes()
+        (self.snippets / 'broken.kdl').write_text('no-such-option\n')
+        self.baseline_source.write_text('// Newer\nprefer-no-csd\n')
+        result = self.command('python3', '-B', '-c', driver, str(SOURCE / 'Scripts/python/src/niri/session-config.py'),
+                              str(self.base), str(self.niri), str(self.baseline_source))
+        self.assertIn('no-such-option', self.base.read_text(), 'the second edit never happened')
+        self.assertNotEqual(result.returncode, 0, 'published with a config that niri refuses')
+        self.assertIn('Niri validation failed', result.stderr)
+        self.assertEqual((self.wrapper.read_bytes(), self.baseline.read_text()), (previous, 'prefer-no-csd\n'))
+
+    def test_cancellation_during_validation_publishes_nothing(self):
+        layer = self.niri / 'atmosphera-input.kdl'
+        change = self.replace_input('// Changed')
+        # The writer finishes first; niri then goes on until the worker ends it.
+        stop = 'kill -TERM $WORKER; sleep 20'
+        for changed in (False, True):
+            for flags in ([], ['--enabled-snippet=mine.kdl', '--skip-invalid-snippets'], ['--handoff']):
+                for fresh in (True, False):
+                    with self.subTest(changed=changed, flags=flags, fresh=fresh):
+                        for file in self.niri.iterdir():
+                            file.unlink()
+                        self.base.write_text('prefer-no-csd\n')
+                        (self.snippets / 'mine.kdl').write_text('hotkey-overlay { skip-at-startup; }\n')
+                        if not fresh:
+                            self.baseline_source.write_text('prefer-no-csd\n')
+                            self.assert_ok(self.generate())
+                        self.baseline_source.write_text('// Newer\nprefer-no-csd\n')
+                        generated = [file.read_bytes() if file.exists() else None for file in (self.baseline, self.wrapper)]
+                        log = self.record_validations(f'{change}; {stop}' if changed else stop)
+                        result = self.generate(*flags)
+                        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                        self.assertIn('was stopped', result.stderr)
+                        self.assertEqual(log.read_text().count('VALIDATE'), 1, 'validated again after the cancellation')
+                        self.assertEqual([file.read_bytes() if file.exists() else None
+                                          for file in (self.baseline, self.wrapper)], generated)
+                        self.assertEqual(layer.read_text(), '// Changed\n' if changed else '')
+                        self.assertNotIn('published', result.stdout)
+
+    def test_cancelled_setup_withdraws_what_it_enrolled(self):
+        # The signal waits during a setup, also while it validates once more.
+        self.mock_systemd()
+        self.mock_real_enrollment()
+        self.base.write_text('prefer-no-csd\n')
+        self.baseline_source.write_bytes(
+            b'spawn-at-startup "qs" "-n" "-c" "atmosphera"\nspawn-at-startup "atmosphera"\n')
+        self.assert_ok(self.generate('--systemd-route=no'))
+        previous = self.baseline.read_bytes(), self.wrapper.read_bytes()
+        self.env.update(MOCK_RACED_FILE=str(self.base), MOCK_RACED_LINE='// Edited')
+        for change in ('', f"echo '// Edited again' >> '{self.base}'; "):
+            with self.subTest(change=change):
+                log = self.record_validations('', f'{change}kill -TERM $WORKER')
+                result = self.setup()
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn('was stopped', result.stderr)
+                self.assertEqual(log.read_text().count('VALIDATE'), 2)
+                self.assertFalse(self.wants_link.is_symlink())
                 self.assertEqual((self.baseline.read_bytes(), self.wrapper.read_bytes()), previous)
 
     def test_no_other_profile_relies_on_an_enrollment_that_can_be_withdrawn(self):
@@ -396,6 +590,7 @@ fi
                 (config / 'niri').mkdir(parents=True)
                 (config / 'niri/config.kdl').write_text('prefer-no-csd\n')
                 output = self.home / f'{name}.log'
+                self.base.write_text('prefer-no-csd\n')
                 self.env['MOCK_ADOPTER'] = f"XDG_CONFIG_HOME='{config}' {command} > '{output}' 2>&1"
                 self.assertNotEqual(self.setup().returncode, 0)
                 self.assertFalse(self.wants_link.is_symlink())
@@ -962,12 +1157,12 @@ sys.path.insert(0, os.path.dirname(helper))
 spec = importlib.util.spec_from_file_location('session_config', helper)
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
-validate = module.validate_publication_inputs
-def validate_then_retarget(*args):
-    validate(*args)
+publish = module.Publication.publish
+def retarget_then_publish(self):
     os.unlink(link)
     os.symlink(other, link)
-module.validate_publication_inputs = validate_then_retarget
+    publish(self)
+module.Publication.publish = retarget_then_publish
 module.generate(argparse.Namespace(
     directory=Path(directory), baseline=Path(baseline), peer_pid=-1, environment='none', exclude_i18n=False,
     enabled_snippet=['candidate.kdl'], saved_snippet=[], required_snippet=None, skip_invalid_snippets=False,
@@ -1255,4 +1450,5 @@ if __name__ == '__main__':
     sys.path.insert(0, str(SOURCE / 'Scripts/python/src/niri'))
     WORK = args.work.resolve()
     WORK.mkdir(mode=0o700)
+    REAL_NIRI = shutil.which('niri')
     unittest.main(argv=[__file__], verbosity=2)

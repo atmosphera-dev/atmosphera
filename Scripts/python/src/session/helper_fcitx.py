@@ -181,10 +181,15 @@ def remove_owned_start(path, content, directory):
     if path.read_text() == content:
         atomic_text(path, stripped)
         return stripped
-    raise AdmissionError(f'Niri input layer changed during migration: {path}')
+    raise niri_config.InputChanged(f'Niri input layer changed during migration: {path}')
 
 
 def startup_conflicts(base, directory):
+    # The shell writes its input layer while it starts, maybe right now.
+    return niri_config.with_settled_inputs(lambda: scan_startup_conflicts(base, directory))
+
+
+def scan_startup_conflicts(base, directory):
     seen = {}
     niri_config.scan_includes(base, directory / '.atmosphera-input-conflict-scan', seen)
     conflicts = []

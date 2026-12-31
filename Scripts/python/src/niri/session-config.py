@@ -37,11 +37,34 @@ SHELL_SPAWNS = {
 SHELL_COMMANDS = [shlex.split(line.decode())[1:] for line in SHELL_SPAWNS]
 HANDOFF_SECONDS = 60
 ENROLLMENT_LOCK_SECONDS = 10
+INPUT_ATTEMPTS = 5
 CANCEL_SIGNALS = {signal.SIGHUP, signal.SIGINT, signal.SIGTERM}
 
 
 class ConfigError(Exception):
     pass
+
+
+class Cancelled(BaseException):
+    """Somebody asked this process to stop. Like KeyboardInterrupt, no handler of ordinary errors may catch it."""
+
+    def __str__(self):
+        return 'The niri configuration worker was stopped'
+
+
+class InputChanged(ConfigError):
+    """A file that was read is not the one on disk any more. Reading again is all it takes."""
+
+
+def with_settled_inputs(attempt):
+    """Run an attempt again when somebody wrote one of its files meanwhile, such as the shell while it starts."""
+    for remaining in reversed(range(INPUT_ATTEMPTS)):
+        try:
+            return attempt()
+        except InputChanged:
+            if not remaining:
+                raise
+            stop_if_cancelled()
 
 
 def socket_peer():
@@ -522,7 +545,7 @@ def cancellation_pending():
 def stop_if_cancelled():
     """Act on a deferred stop request where the work can still be undone."""
     if cancellation_pending():
-        raise ConfigError('The niri configuration worker was stopped')
+        raise Cancelled
 
 
 def content_digest(observed):
@@ -690,6 +713,18 @@ def seed(path, value):
 
 
 def validated_wrapper(args, destination, target, base, have_base, baseline, candidate_baseline, snippets):
+    """Render the wrapper, have niri check it, and return it with the content of every file that it read."""
+    seen = {}
+    try:
+        rendered = compose_wrapper(args, destination, target, base, have_base, baseline, candidate_baseline, snippets, seen)
+    except (ConfigError, OSError):
+        # A file caught halfway through a write is no reason to refuse the config.
+        validate_publication_inputs(seen, target, candidate_baseline[0])
+        raise
+    return rendered, seen
+
+
+def compose_wrapper(args, destination, target, base, have_base, baseline, candidate_baseline, snippets, seen):
     directory = destination.parent
     input_layer = directory / 'atmosphera-input.kdl'
     i18n = directory / 'atmosphera-i18n.kdl'
@@ -702,7 +737,6 @@ def validated_wrapper(args, destination, target, base, have_base, baseline, cand
         layers.append(macos)
 
     includes = [base] if have_base else []
-    seen = {}
     for path in includes:
         _scan_include_graph(path, destination, seen, candidate_baseline)
     for layer in layers:
@@ -733,7 +767,7 @@ def validated_wrapper(args, destination, target, base, have_base, baseline, cand
         validation.write_text('\n'.join([*header, *(include_line(path, None) for path in check_layers), '']),
                               encoding='utf-8')
         validate_config(validation, base)
-    return rendered, seen
+    return rendered
 
 
 def select_wrapper(active, required, skip_invalid, validate):
@@ -742,6 +776,8 @@ def select_wrapper(active, required, skip_invalid, validate):
         raise ConfigError(f'Niri snippet is unavailable: {required}')
     try:
         return validate(list(snippets.values())), {}
+    except InputChanged:
+        raise
     except (ConfigError, OSError):
         if not skip_invalid or not snippets:
             raise
@@ -751,6 +787,8 @@ def select_wrapper(active, required, skip_invalid, validate):
     for snippet_id, path in snippets.items():
         try:
             result = validate([*chosen, path])
+        except InputChanged:
+            raise
         except (ConfigError, OSError) as error:
             if snippet_id == required:
                 raise ConfigError(f'Niri snippet {snippet_id}: {error}') from error
@@ -793,14 +831,14 @@ def enrollment_lock(operation, seconds=0):
 def validate_publication_inputs(seen, target, baseline_target):
     for path, (value, _, managed) in seen.items():
         if managed != includes_managed_baseline(path, baseline_target):
-            raise ConfigError(f'Niri include changed during validation: {path}')
+            raise InputChanged(f'Niri include changed during validation: {path}')
         if not managed:
             try:
                 after = path.read_bytes()
             except FileNotFoundError:
                 after = None
             if after != value or same_path(path, target):
-                raise ConfigError(f'Niri include changed during validation: {path}')
+                raise InputChanged(f'Niri include changed during validation: {path}')
 
 
 def send_handoff(event, **fields):
@@ -895,9 +933,15 @@ def generate_locked(args, destination, target):
     previous = observed_file(target)
     configured = boot_config(args.peer_pid, directory / 'config.kdl')
     base = user_base(destination, configured, previous)
-    have_base = base.exists()
-    if not have_base and (base != directory / 'config.kdl' or configured == base):
-        raise ConfigError(f'Niri base config does not exist: {base}')
+
+    def base_exists():
+        if base.exists():
+            return True
+        if base != directory / 'config.kdl' or configured == base:
+            raise ConfigError(f'Niri base config does not exist: {base}')
+        return False
+
+    base_exists()
 
     earlier = args.recover or {}
     if is_foreign(earlier.get('wrapper'), target, previous):
@@ -926,21 +970,35 @@ def generate_locked(args, destination, target):
     seed(directory / 'atmosphera-input.kdl', b'')
 
     def validate(snippets):
-        return validated_wrapper(args, destination, target, base, have_base, baseline,
+        return validated_wrapper(args, destination, target, base, base_exists(), baseline,
                                  (baseline_target, rendered_baseline), snippets)
 
-    (rendered, seen), skipped = select_wrapper(active, args.required_snippet, args.skip_invalid_snippets, validate)
+    def compose():
+        return select_wrapper(active, args.required_snippet, args.skip_invalid_snippets, validate)
+
+    def accept(composed=None):
+        """A composition whose files are still the ones on disk after all of it was validated."""
+        def attempt():
+            nonlocal composed
+            accepted, composed = composed or compose(), None
+            validate_publication_inputs(accepted[0][1], target, baseline_target)
+            return accepted
+
+        return with_settled_inputs(attempt)
+
+    composed = accept()
+    (rendered, _), _ = composed
     publication = Publication(
         ManagedFile(baseline_target, lambda: managed_baseline(baseline, args.baseline), previous_baseline,
                     rendered_baseline, 0o644, kept=keep_baseline),
         ManagedFile(target, lambda: wrapper_target(destination), previous, rendered, 0o600))
     with startup_route(route, args.setup, publication, lambda: config_starts_shell(configured)):
+        (publication.wrapper.content, _), skipped = accept(composed)
         if wrapper_target(destination) != target or observed_file(target) != previous:
             raise ConfigError(f'The previous config changed during validation: {destination}')
         if (managed_baseline(baseline, args.baseline) != baseline_target
                 or observed_file(baseline_target, link_ok=baseline_target == baseline) != previous_baseline):
             raise ConfigError(f'The managed baseline changed during validation: {baseline}')
-        validate_publication_inputs(seen, target, baseline_target)
         try:
             publication.publish()
             for snippet_id, reason in skipped.items():
@@ -972,7 +1030,7 @@ def generate(args):
 def cancel_generation(signum, frame):
     for cancel in CANCEL_SIGNALS:
         signal.signal(cancel, signal.SIG_IGN)  # Undoing the work must not be interrupted too.
-    raise ConfigError('The niri configuration worker was stopped')
+    raise Cancelled
 
 
 if __name__ == '__main__':
@@ -1005,7 +1063,7 @@ if __name__ == '__main__':
             signal.signal(cancel, cancel_generation)
     try:
         generate(args)
-    except (ConfigError, OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as error:
+    except (Cancelled, ConfigError, OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as error:
         message = f'Atmosphera niri config: {error}.'
         if args.handoff:
             send_handoff('error', message=message)

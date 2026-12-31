@@ -2,11 +2,14 @@ import QtQuick
 import QtTest
 import Quickshell
 import Quickshell.Io
+import Quickshell.Wayland
 import "../../../Helpers/PortalPaths.js" as PortalPaths
+import "filechooser-preview-samples.js" as PreviewSamples
 import qs.Commons
 import qs.Modules.FileChooser
 import qs.Services.Files
 import qs.Services.UI
+import qs.Widgets
 
 ShellRoot {
   id: root
@@ -17,7 +20,111 @@ ShellRoot {
   readonly property string base: Quickshell.env("FILECHOOSER_UI_ROOT")
   property var request: null
   property var replies: []
-  property var imageDecodeSamples: []
+  property var imagePresentationSamples: []
+  property bool outsideEnabled: false
+  property bool barPanelOpen: false
+  property int outsideClicks: 0
+  Loader {
+    active: root.outsideEnabled
+    sourceComponent: PanelWindow {
+      anchors {
+        top: true
+        left: true
+        right: true
+      }
+      implicitHeight: root.barPanelOpen ? 120 : 40
+      color: "transparent"
+      WlrLayershell.namespace: "atmosphera-filechooser-test-bar"
+      WlrLayershell.layer: WlrLayer.Top
+      WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
+      WlrLayershell.exclusionMode: ExclusionMode.Ignore
+      Rectangle {
+        width: parent.width
+        height: 40
+        color: "#303030"
+      }
+      ChooserButton {
+        width: 100
+        height: 40
+        text: "Test bar"
+        onClicked: root.barPanelOpen = !root.barPanelOpen
+      }
+      Rectangle {
+        x: 0
+        y: 40
+        width: 240
+        height: 80
+        visible: root.barPanelOpen
+        color: "#505050"
+      }
+    }
+  }
+  Loader {
+    id: outsideWindow
+    active: root.outsideEnabled
+    sourceComponent: FloatingWindow {
+      visible: true
+      implicitWidth: 1000
+      implicitHeight: 700
+      title: "File chooser click-through target"
+      Rectangle {
+        anchors.fill: parent
+        color: "#404040"
+        MouseArea {
+          anchors.fill: parent
+          onClicked: root.outsideClicks++
+        }
+      }
+    }
+  }
+  function outsideState() {
+    var item = outsideWindow.item?.contentItem;
+    var p = item ? item.mapToGlobal(0, 0) : Qt.point(0, 0);
+    var screen = windowLoader.item?.screen;
+    return {
+      barOpen: barPanelOpen,
+      clicks: outsideClicks,
+      window: {
+        x: p.x - (screen?.x ?? 0),
+        y: p.y - (screen?.y ?? 0),
+        width: item?.width ?? 0,
+        height: item?.height ?? 0
+      }
+    };
+  }
+  function popupFrames() {
+    var result = [], seen = new Set(), window = windowLoader.item;
+    function visit(node) {
+      if (!node || seen.has(node))
+        return;
+      seen.add(node);
+      if (node instanceof ChooserPopup && node.visible) {
+        var r = node.contentItem.mapToItem(window.contentItem, -node.leftPadding, -node.topPadding, node.width, node.height);
+        var anchor = node.opensAtPoint ? null : node.parent.mapToItem(window.contentItem, 0, 0, node.parent.width, node.parent.height);
+        result.push({
+                      x: r.x,
+                      y: r.y,
+                      width: r.width,
+                      height: r.height,
+                      control: anchor ? {
+                                          x: anchor.x,
+                                          y: anchor.y,
+                                          width: anchor.width,
+                                          height: anchor.height
+                                        } : null
+                    });
+      }
+      for (var child of Array.from(node.data || []).concat(Array.from(node.children || [])))
+        visit(child);
+      if (node.popup)
+        visit(node.popup);
+      if (node.contentItem)
+        visit(node.contentItem);
+    }
+    if (window)
+      visit(window.contentItem);
+    return result;
+  }
   property var iconMountFixture: null
   property bool tracingScroll: false
   property var scrollFrames: []
@@ -40,26 +147,33 @@ ShellRoot {
         FileTypes._mounts = root.iconMountFixture;
     }
   }
-  Timer {
-    interval: 16
-    repeat: true
-    running: !!windowLoader.item && windowLoader.item.quickLookOpen && windowLoader.item.preview.kind === "image"
-    onRunningChanged: if (running)
-                        root.imageDecodeSamples = []
-    onTriggered: {
-      var window = windowLoader.item;
-      var renderer = window.previewRenderer;
-      if (renderer && renderer.decodeSize !== undefined)
-        root.imageDecodeSamples = root.imageDecodeSamples.concat([
+  function sampleImagePresentation() {
+    var window = windowLoader.item;
+    var renderer = window?.previewRenderer;
+    var image = Array.from(renderer?.children || []).find(child => child instanceof AtmoImage);
+    if (image && PreviewSamples.needsSample(imagePresentationSamples, window.previewMotion.running))
+      imagePresentationSamples = imagePresentationSamples.concat([
                                                                    {
-                                                                     width: renderer.decodeSize.width,
-                                                                     height: renderer.decodeSize.height,
+                                                                     state: image.imageState,
+                                                                     paintedWidth: image.paintedWidth,
+                                                                     paintedHeight: image.paintedHeight,
+                                                                     sourceWidth: image.decodedSize.width,
+                                                                     sourceHeight: image.decodedSize.height,
+                                                                     frameWidth: image.width,
+                                                                     frameHeight: image.height,
                                                                      sheetWidth: window.previewMotion.geometry.width,
                                                                      sheetHeight: window.previewMotion.geometry.height,
                                                                      growing: window.previewMotion.running
                                                                    }
                                                                  ]);
-    }
+  }
+  Timer {
+    interval: 16
+    repeat: true
+    running: !!windowLoader.item && windowLoader.item.quickLookOpen && windowLoader.item.preview.kind === "image"
+    onRunningChanged: if (running)
+                        root.imagePresentationSamples = []
+    onTriggered: root.sampleImagePresentation()
   }
   Component {
     id: requests
@@ -106,7 +220,7 @@ ShellRoot {
     var selected = request ? request.selection : null;
     var entry = request ? request.browser.entry(selected.cursor) : null;
     return JSON.stringify({
-                            ready: !!request && request.browser.status === "ready",
+                            ready: !!request && request.browser.status === "ready" && request.browser.listingSettled,
                             status: request ? request.browser.status : "",
                             path: request ? request.browser.currentPath : "",
                             error: request ? request.errorText || request.browser.errorText : "",
@@ -142,6 +256,8 @@ ShellRoot {
                             operations: window && window.operationState ? window.operationState() : {},
                             choices: request ? request.choiceValues : {},
                             layoutGeometry: window ? window.layoutGeometry() : {},
+                            popupFrames: root.popupFrames(),
+                            outside: root.outsideState(),
                             appName: request ? request.appName : "",
                             appIcon: request ? request.appIcon : "",
                             appOptionsLabel: request ? request.appOptionsLabel : "",
@@ -158,6 +274,8 @@ ShellRoot {
                             hidden: request ? request.browser.showHidden : false,
                             saveName: request ? request.saveName : "",
                             replace: request ? request.pendingReplace : "",
+                            question: window ? window.questionState() : null,
+                            emptyState: window ? window.emptyState() : null,
                             settled: request ? request.settled : false,
                             focus: window ? window.focusArea : "",
                             focusedControl: window ? window.focusedControl : "",
@@ -170,8 +288,12 @@ ShellRoot {
                             breadcrumbText: window ? window.breadcrumbText : [],
                             pathEntry: window && window.pathEntryState ? window.pathEntryState() : {},
                             selectionCountVisible: window ? window.selectionCountVisible : false,
+                            omittedItemCount: window ? window.omittedItemCount : 0,
                             localeName: Qt.locale().name,
+                            interfaceScale: Style.uiScaleRatio,
+                            memorySavePending: FileChooserMemory.savePending,
                             preview: window ? window.quickLookOpen : false,
+                            previewFrame: window && window.quickLookOpen ? window.previewState() : null,
                             playback: window ? window.playbackState : {},
                             transportGeometry: window ? window.transportGeometry() : [],
                             pathEditing: window ? window.pathEditing : false,
@@ -180,8 +302,8 @@ ShellRoot {
                             previewText: window ? window.preview.text.slice(0, 100) : "",
                             pdfAvailable: window ? window.preview.pdfAvailable : false,
                             rendered: window && window.previewRenderer ? window.previewRenderer.previewState : "",
-                            imageDecodeSamples: root.imageDecodeSamples,
-                            frame: window && window.previewRenderer && window.preview.kind === "animatedImage" ? window.previewRenderer.frame : -1,
+                            imagePresentationSamples: root.imagePresentationSamples,
+                            previewPixelFrame: window ? PreviewSamples.pixelFrame(window.previewRenderer, window.contentItem) : null,
                             frames: window && window.previewRenderer && window.preview.kind === "animatedImage" ? window.previewRenderer.frames : 0,
                             position: window && window.previewRenderer && ["video", "audio"].includes(window.preview.kind) ? window.previewRenderer.position : -1,
                             replies: replies
@@ -222,6 +344,23 @@ ShellRoot {
     }
     function state(): string {
       return root.snapshot();
+    }
+    function outsideTargets(value: bool): void {
+      root.outsideEnabled = value;
+      root.barPanelOpen = false;
+      root.outsideClicks = 0;
+    }
+    // Split Qt mouse delivery lets the walk inspect disk bytes, send Escape
+    // and publish an external edit while a genuine mouse grab remains held.
+    // No product drag method is called by these test steps.
+    function placePointer(kind: string, x: real, y: real): void {
+      var item = windowLoader.item.contentItem;
+      if (kind === "press")
+        nativeTouch.mousePress(item, x, y, Qt.LeftButton, Qt.NoModifier, 0);
+      else if (kind === "move")
+        nativeTouch.mouseMove(item, x, y, 0, Qt.LeftButton, Qt.NoModifier);
+      else if (kind === "release")
+        nativeTouch.mouseRelease(item, x, y, Qt.LeftButton, Qt.NoModifier, 0);
     }
     function touchStart(x: real, y: real): void {
       root.touchSequence = nativeTouch.touchEvent(windowLoader.item.contentItem);
@@ -284,6 +423,15 @@ ShellRoot {
     }
     function panelHeight(height: real): void {
       windowLoader.item.preferredPanelHeight = height;
+    }
+    function interfaceScale(value: real): void {
+      Settings.data.general.scaleRatio = value;
+    }
+    function preferredSize(width: real, height: real): void {
+      root.request.viewSettings.setDialogSize(width, height);
+    }
+    function accept(): void {
+      root.request.accept();
     }
     function failFolder(): void {
       root.request.browser.navigate(root.base + "/Missing");

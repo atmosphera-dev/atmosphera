@@ -28,6 +28,9 @@ only nonempty sections newer than the acknowledged release and no newer than
 `VERSION`, subject to `general.showChangelogOnStartup`. Source checkouts never
 open the dialog automatically. OK/close acknowledges the release through Version;
 About and manual viewing share the same content component and bundled history.
+A new install has not acknowledged any release and is shown only its own.
+The notes are laid out in pieces near the visible part, so their length does not
+matter. `Scripts/dev/release-notes-regression.py` opens the whole changelog.
 
 The guest-only regression exercises the actual dialog OK path, disk readback,
 cold restart, release upgrades, build identities, missing notes and About:

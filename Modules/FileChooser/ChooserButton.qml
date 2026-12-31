@@ -13,6 +13,8 @@ NButton {
   readonly property bool iconOnly: text === ""
   // An icon-only action has one square slot, centred by NButton's content row.
   Layout.preferredWidth: text === "" ? implicitHeight : -1
+  Layout.minimumWidth: text === "" ? implicitHeight : implicitWidth
+  Layout.maximumWidth: text === "" ? implicitHeight : Infinity
   width: text === "" ? implicitHeight : implicitWidth
   keyboardAccessible: true
   focusBorderColor: primary ? AtmoColor.mOnPrimary : AtmoColor.mPrimary

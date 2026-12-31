@@ -7,6 +7,7 @@ the product's own wallpaper processor, when explicitly supplied that image.
 import argparse
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import shutil
@@ -16,6 +17,12 @@ import time
 
 from filechooser_isolation import enter
 from filechooser_profile import current_profile, profile_argument
+
+
+def grid_artwork_width(snapshot):
+    """The item's ColumnLayout snaps its allocated lane to whole pixels."""
+    return math.floor(snapshot["views"]["tileGeometry"]["artworkWidth"] + .5)
+
 
 
 def exercise(source, runtime, evidence, command, ipc, state, wait, check, open_request):
@@ -64,13 +71,21 @@ def exercise(source, runtime, evidence, command, ipc, state, wait, check, open_r
                 wait(lambda s: s["view"] == view and len(s["icons"]) == 40 and all(i["artwork"] for i in s["icons"]))
                 tag = "icons-" + name.lower() + "-" + mode + "-" + view
                 size = 96 if view == "grid" else 20
-                check(tag + "-geometry", lambda s: all(abs(i["artwork"]["width"] - size) < .01 and abs(i["artwork"]["height"] - size) < .01 for i in s["icons"]))
+                check(tag + "-geometry", lambda s: all(
+                      abs(i["artwork"]["height"] - size) < .01
+                      and (abs(i["artwork"]["width"] - grid_artwork_width(s)) < .01
+                           if view == "grid" else abs(i["artwork"]["width"] - size) < .01)
+                      for i in s["icons"]))
                 check(tag + "-hidden-opacity", lambda s: all(i["artwork"]["opacity"] == (.5 if i["name"].startswith(".") else 1) for i in s["icons"]))
                 check(tag + "-folders", lambda s: {i["descriptor"]["folder"] for i in s["icons"] if i["descriptor"]["type"] == "folder"} == {"ordinary", "network", *[k.lower() for k in xdg]})
                 check(tag + "-complete-type-set", lambda s: {i["descriptor"]["type"] for i in s["icons"]} == {"folder", "image", "video", "audio", "text", "markdown", "pdf", "document", "spreadsheet", "presentation", "ebook", "web", "code", "data", "executable", "disk", "font", "unknown", "zip", "tar", "gzip", "xz", "bzip", "zstd", "sevenzip", "rar", "archive"})
                 if view == "grid":
-                    check(tag + "-thumbnail-tile", lambda s: all(i["thumbnailWidth"] == 96 and i["thumbnailHeight"] == 96 for i in s["icons"]))
-                    check(tag + "-four-columns", lambda s: len({round(t["x"], 1) for t in s["layoutGeometry"]["entries"]["tiles"]}) == 4)
+                    check(tag + "-thumbnail-tile", lambda s: all(
+                          abs(i["thumbnailWidth"] - grid_artwork_width(s)) < .01
+                          and i["thumbnailHeight"] == 96 for i in s["icons"]))
+                    check(tag + "-filled-wide-columns", lambda s:
+                          len({round(t["x"], 1) for t in s["layoutGeometry"]["entries"]["tiles"]}) == s["views"]["tileGeometry"]["columns"]
+                          and s["views"]["tileGeometry"]["artworkWidth"] >= 1.5 * 96)
                     faces = {i["name"]: i["artwork"]["face"] for i in state()["icons"]}
                     if previous_faces:
                         check(tag + "-recolours-existing-consumer", lambda s: any(i["artwork"]["face"] != previous_faces[i["name"]] for i in s["icons"]))

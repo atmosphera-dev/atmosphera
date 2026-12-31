@@ -12,7 +12,7 @@
     wl-clipboard
     wlr-randr
     wget
-    glib # gio trash implements the freedesktop Trash specification
+    glib # gsettings, for the light and dark preference of GTK apps
     # The real logind delay-inhibitor fd needs both bindings, independently of
     # optional calendar integration.
     (python3.withPackages (pp: [ pp.dbus-python pp.pygobject3 ]))
@@ -31,6 +31,7 @@
   mangowcqml,
   mpvqml,
   imvqml,
+  fioqml,
   # runtime deps
   brightnessctl,
   cliphist,
@@ -123,6 +124,7 @@ stdenvNoCC.mkDerivation {
     mangowcqml
     mpvqml
     imvqml
+    fioqml
     qt6.qtbase
     qt6.qtmultimedia
   ]

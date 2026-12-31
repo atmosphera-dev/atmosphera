@@ -2,6 +2,7 @@
   quickshell,
   configqml,
   mpvqml,
+  fioqml,
   lib,
   nixfmt,
   statix,
@@ -19,6 +20,7 @@ mkShellNoCC {
     quickshell
     configqml
     mpvqml
+    fioqml
 
     # nix
     nixfmt # formatter
@@ -36,5 +38,5 @@ mkShellNoCC {
     lefthook # githooks
     kdePackages.qtdeclarative # qmlfmt, qmllint, qmlls and etc; Qt6
   ];
-  QML_IMPORT_PATH = lib.makeSearchPath kdePackages.qtbase.qtQmlPrefix [ configqml mpvqml ];
+  QML_IMPORT_PATH = lib.makeSearchPath kdePackages.qtbase.qtQmlPrefix [ configqml mpvqml fioqml ];
 }

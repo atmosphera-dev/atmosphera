@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell
 import "../../Helpers/PortalPaths.js" as PortalPaths
 import "FilePaths.js" as Paths
+import "FileReplaceState.js" as ReplaceState
 import "FileSaveNames.js" as SaveNames
 import qs.Commons
 
@@ -29,6 +30,8 @@ Scope {
   property string openName: ""
   property bool _openNameEdited: false
   readonly property string openDisplayName: _openNameEdited ? openName : Paths.quote(selection.selectedPaths.map(Paths.leaf))
+  readonly property bool folderMode: method === "saveFiles" || options.directory === true
+  readonly property string folderDisplayName: method === "open" && _openNameEdited ? openName : Paths.folderDisplayName(selection.selectedPaths, browser.currentPath)
   // The newest thing asked for by name, path, drop, selection or navigation.
   // Replacing this object ends every unfinished step of the older ones. A step
   // that waits for a folder records its navigation here, with a file to select
@@ -53,6 +56,8 @@ Scope {
   property var choiceValues: ({})
   property var currentFilter: null
   readonly property string pendingReplace: _pendingReplace
+  readonly property int pendingReplaceCount: _replacements.length
+  readonly property var pendingReplaceItem: ReplaceState.itemForPath(_replacementItems, _pendingReplace)
   readonly property string errorText: _errorText
   readonly property bool settled: _settled
   readonly property bool busy: _checking || _nameChecking || typedPaths.busy || droppedPath.busy || browser.status === "loading" || browser.operations.busy || browser.operations.renaming || browser.operations.pendingDelete.length > 0
@@ -70,15 +75,21 @@ Scope {
   property string _errorText: ""
   property var _saveFilesNames: []
   property var _replacements: []
+  property var _replacementItems: []
   property var _approved: []
   property var _snapshot: null
 
   signal finished(int response, var results)
 
+  FileCallQueue {
+    id: calls
+  }
+
   FileBrowser {
     id: requestBrowser
     filterText: root.filterText
     nameFilter: root.currentFilter
+    foldersOnly: root.folderMode
     saveFilterText: root.method === "save" && root.saveFilterEnabled && root._saveNameEdited ? root.saveFilterStem : ""
     onNavigationRequested: (path, context) => {
       root._waitingMemory = false;
@@ -116,7 +127,7 @@ Scope {
       return;
     if (intent.saveAs) {
       saveName = intent.saveAs;
-      Qt.callLater(root._acceptFor, _beginIntent());
+      calls.enqueueWith(root._acceptFor, _beginIntent());
     } else if (intent.file) {
       var index = requestBrowser.indexOfPath(intent.file);
       if (index >= 0)
@@ -153,7 +164,7 @@ Scope {
         root.pathNavigation();
       } else if (result.action === "save") {
         var path = result.paths[0], folder = Paths.parent(path), name = Paths.leaf(path);
-        if (!root._validName(name)) {
+        if (!Paths.nameIsText(path) || !root._validName(name)) {
           root._errorText = I18n.tr("widgets.file-picker.invalid-name");
         } else if (folder === requestBrowser.currentPath) {
           root.saveName = name;
@@ -234,7 +245,7 @@ Scope {
     function onRenameApplied(previous, path) {
       // Keep the renamed file visible even when it no longer matches the query.
       root.clearFilters();
-      if (root.method === "save" && root.saveName === Paths.leaf(previous))
+      if (root.method === "save" && Paths.nameIsText(previous) && Paths.nameIsText(path) && root.saveName === Paths.leaf(previous))
         root.saveName = Paths.leaf(path);
       if (root.method === "open")
         root._openNameEdited = false;
@@ -273,7 +284,7 @@ Scope {
       var file = options.current_file !== undefined ? _decode(options.current_file, true) : "";
       if (file)
         folder = browser.parentPath(file);
-      saveName = options.current_name !== undefined ? String(options.current_name) : (file ? file.slice(file.lastIndexOf("/") + 1) : "");
+      saveName = options.current_name !== undefined ? String(options.current_name) : (file ? Paths.leaf(file) : "");
       _nameBeforeEdit = saveName;
       currentFilter = options.current_filter || (options.filters && options.filters.length ? options.filters[0] : null);
       var values = {};
@@ -296,11 +307,11 @@ Scope {
     }
   }
 
-  Component.onCompleted: Qt.callLater(_initialize)
+  Component.onCompleted: calls.enqueue(_initialize)
   Connections {
     target: FileChooserMemory
     function onReadyChanged() {
-      Qt.callLater(root._initialize);
+      calls.enqueue(root._initialize);
     }
     function onRefreshed() {
       if (root._waitingMemory && !root.settled) {
@@ -315,6 +326,8 @@ Scope {
     selectionCheck.stop();
     _checking = false;
     _pendingReplace = "";
+    _replacements = [];
+    _replacementItems = [];
     _errorText = "";
     _approved = [];
     _snapshot = null;
@@ -401,9 +414,9 @@ Scope {
         root._openNameEdited = false;
     }
     function onChosen(path) {
-      if (root.method === "save" && requestSelection.selectedPaths.length === 1 && requestSelection.selectedPaths[0] === path) {
+      if (root.method === "save" && Paths.nameIsText(path) && requestSelection.selectedPaths.length === 1 && requestSelection.selectedPaths[0] === path) {
         root._saveNameEdited = false;
-        root.saveName = path.slice(path.lastIndexOf("/") + 1);
+        root.saveName = Paths.leaf(path);
       }
     }
   }
@@ -483,12 +496,13 @@ Scope {
   FileWorker {
     id: nameCheck
   }
-  readonly property string _nameCode: `
+  readonly property string _nameCode: Paths.readerCode(Quickshell.shellDir, `
 import json, os, sys
 path, original, proposed, accepting = json.loads(sys.argv[1])
+path = path_bytes(path)
 preserve = os.path.lexists(path) if accepting else os.path.isdir(path)
 print(json.dumps({'name': original if preserve else proposed}))
-`
+`)
 
   function _acceptResolved(resolvedPaths, typedFolder) {
     if (_settled || busy || _pendingReplace)
@@ -510,7 +524,7 @@ print(json.dumps({'name': original if preserve else proposed}))
         _errorText = I18n.tr("widgets.file-picker.invalid-name");
         return;
       }
-      paths = names.map(name => (folder === "/" ? "" : folder) + "/" + name);
+      paths = names.map(name => Paths.join(folder, name));
     }
     var selectedChoices = [];
     for (var choice of choices) {
@@ -526,7 +540,7 @@ print(json.dumps({'name': original if preserve else proposed}))
     }
     var uris = [];
     for (var path of paths) {
-      var converted = PortalPaths.pathToUri(path);
+      var converted = Paths.uri(path);
       if (!converted.ok) {
         _errorText = converted.error;
         _finish(2, {});
@@ -551,17 +565,20 @@ print(json.dumps({'name': original if preserve else proposed}))
   // Read-only validation; saves return destinations without creating files.
   // A check is stopped when its input changes, so it cannot accept a changed name,
   // folder or selection, or revive a cancelled request.
-  readonly property string _validateCode: `
+  readonly property string _validateCode: Paths.readerCode(Quickshell.shellDir, `
 import json, os, sys
 mode, directory, folder, paths = json.loads(sys.argv[1])
 try:
+    folder = path_bytes(folder)
     if not os.path.isdir(folder):
         raise ValueError('folder-missing')
     if not os.access(folder, os.R_OK | os.X_OK):
         raise ValueError('folder-unreadable')
     replacements = []
+    replacement_items = []
     writable = True
-    for path in paths:
+    for value in paths:
+        path = path_bytes(value)
         if mode == 'open':
             if not (os.path.isdir(path) if directory else os.path.isfile(path)):
                 raise ValueError('wrong-kind')
@@ -573,12 +590,24 @@ try:
                 raise ValueError('folder-unwritable')
             if os.path.lexists(path):
                 if not os.path.isfile(path) or not os.access(path, os.W_OK):
+                    if not os.path.lexists(path):
+                        continue
                     raise ValueError('cannot-replace')
-                replacements.append(path)
-    print(json.dumps({'ok': True, 'replacements': replacements, 'writable': writable}))
+                try:
+                    facts = os.stat(path)
+                except FileNotFoundError:
+                    if not os.path.lexists(path):
+                        continue
+                    raise ValueError('cannot-replace')
+                except OSError:
+                    raise ValueError('cannot-replace')
+                replacements.append(value)
+                replacement_items.append({'path': value, 'name': os.path.basename(path).decode('utf-8', 'replace'), 'size': facts.st_size,
+                                          'modified': facts.st_mtime * 1000, 'directory': False})
+    print(json.dumps({'ok': True, 'replacements': replacements, 'replacementItems': replacement_items, 'writable': writable}))
 except (ValueError, OSError) as e:
     print(json.dumps({'ok': False, 'error': str(e)}))
-`
+`)
 
   FileWorker {
     id: selectionCheck
@@ -611,10 +640,8 @@ except (ValueError, OSError) as e:
       _errorText = I18n.tr("widgets.file-picker." + result.error);
       return;
     }
-    var approved = Object.create(null);
-    for (var path of _approved)
-      approved[path] = true;
-    _replacements = result.replacements.filter(path => !approved[path]);
+    _replacementItems = result.replacementItems;
+    _replacements = ReplaceState.remaining(result.replacements, _approved);
     if (_replacements.length) {
       _pendingReplace = _replacements[0];
       return;
@@ -646,10 +673,10 @@ except (ValueError, OSError) as e:
     FileChooserMemory.remember(appId, folder, prefs);
   }
 
-  function confirmReplace() {
+  function confirmReplace(applyAll) {
     if (_settled || !_pendingReplace || busy)
       return;
-    _approved = _approved.concat([_pendingReplace]);
+    _approved = ReplaceState.approve(_approved, _replacements, method === "saveFiles" && applyAll === true);
     _pendingReplace = "";
     _validate();
   }
@@ -663,6 +690,7 @@ except (ValueError, OSError) as e:
     if (_settled)
       return;
     _settled = true;
+    requestBrowser.operations.retire();
     _checking = false;
     _nameChecking = false;
     nameCheck.stop();

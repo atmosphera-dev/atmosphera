@@ -1,5 +1,813 @@
 # Changelog
 
+## [0.15.9] - 2026-12-31
+
+The dock is new: icons grow under the pointer, starting apps bounce, and apps
+are kept, moved and removed by dragging. It also has new defaults, so it looks
+different after updating, except for dock settings stored in your profile. A
+dock that doesn't hide now keeps its row free of windows.
+
+The rest is mostly fixes, in nearly every part of the shell. Changes that can
+affect an existing setup or a script are listed under "Upgrade notes" at
+2026-12-30, 2026-12-29 and 2026-12-25. No required dependency has changed.
+
+### 2026-12-31
+
+**Fixes**
+
+Settings > About no longer freezes the shell, and release notes open at once
+however long they are. "All Done!" in the setup no longer stops on some first
+starts, where it saved nothing until "Retry" was used.
+Stopping the shell while niri checks the config leaves the config as it was. A
+tooltip no longer takes clicks: they reach what is below it, such as the next
+row of a list.
+
+- Keep a wheel scroll within changing content (`624a32992`)
+- Give back scroll bar room after a size change (`05812beb7`)
+- Keep the update dialog and About apart (`93561abb1`)
+- Never publish after a cancellation or a late change (`98a676d17`)
+- Open release notes of any length without freezing (`2276c4a52`)
+- Start over when a niri include changes during validation (`699a0ebc1`)
+- Let clicks through a tooltip to what is below (`78ab5e30f`)
+
+**Tests**
+
+The release notes test shows that the shell keeps answering while the whole
+changelog is laid out. Nothing here changes the installed shell.
+
+- Prove that calls are answered during the layout (`0e389b54b`)
+
+### 2026-12-30
+
+**Upgrade notes**
+
+`atmosphera ipc` ends with exit code 1 when the reply is one line that starts
+with `error: `. The new `dock` commands refuse a call that way. The
+`inputmethod` commands already replied like that but ended with 0, so check
+scripts that use them. Other commands, such as those of `plugin`, still end
+with 0 when they refuse.
+
+- Let `atmosphera ipc` fail on a refusal, and manage dock items with it (`6abe9277c`)
+
+**Fixes**
+
+An always visible dock also stays clear of a bar on the same edge that hides or
+reserves no space. Items that are added, moved or removed end up where the dock
+shows them, also when kept apps are mixed with other running ones.
+
+- Refuse IPC calls in one line (`f74e46655`)
+- Add, move and remove dock items as they are shown (`36537862e`)
+- Stay clear of a bar that reserves no space (`2835d3db5`)
+
+**Features**
+
+Apps no longer have to run to get into the dock: keep them from the launcher,
+or in the new Apps page of the dock settings, which also moves and removes
+them. Separators can be added from an app's menu in the dock and dragged like
+an app. Scripts can do the same with `atmosphera ipc dock`: `list`, `add`,
+`addAt`, `addSeparator`, `addSeparatorAt`, `move` and `remove`.
+
+- Keep apps from the launcher and the settings (`b3cdeca0f`)
+- Add separators among the kept apps (`fff28a976`)
+
+**Packaging**
+
+The Nix flake moves to a newer nixpkgs revision.
+
+- Update flake inputs (`02ea6cf79`)
+
+**Tests**
+
+The dock tests tell the dock's windows apart by name. Nothing here changes the
+installed shell.
+
+- Expect a hidden dock to stay loaded (`0c0a598c1`)
+
+### 2026-12-29
+
+**Upgrade notes**
+
+The dock looks and works differently after updating. Dock settings stored in
+your profile stay as they are; everything else follows the new defaults. Hiding
+the dock until the pointer reaches the edge is still the default.
+
+- A dock that doesn't hide keeps its row free of windows. "Exclusive" is gone from the list and counts as always visible, and a dock can no longer lie over windows all the time (`f2088b4cf`)
+- The launcher button shows the Atmosphera logo unless you chose an icon for it. It no longer follows the bar's launcher icon (`75189c469`)
+- The dock's background is as translucent as the bar's. An opacity you have saved for the dock stays; "Use separate dock opacity" in the dock settings switches between the two (`14fb179be`)
+- New defaults: a launcher button at the start, kept apps first with a divider before other running apps, one icon per app, a single dot under every running app, and no fading of apps that don't run (`608c1d794`)
+
+**Fixes**
+
+Deleting a folder in the file chooser no longer erases a drive or network share
+that is mounted inside it. Such a folder is left alone, and the chooser says
+why. A dock with many apps shrinks to fit a short screen, and the icons of a
+hidden dock are ready when it comes out.
+
+- Wait for the stand-in icon as well (`d2383e6fd`)
+- Keep mounted drives when deleting a folder (`eb3cee80c`)
+- Settle on missing launcher icons and scale them once (`0ae2167a6`)
+- Keep icons ready while the dock is hidden (`6aadeb196`)
+- Keep every dock icon within reach on short screens (`0b10d5294`)
+
+**Features**
+
+The dock works like the classic macOS dock. In the floating dock, icons grow
+under the pointer; the size can be set or turned off in the dock settings. An
+app that is starting bounces until its window opens. Drag a running app among
+the kept ones to keep it, and drag a kept app out of the dock to remove it. The
+menu of an app says "Keep in Dock" and "Remove from Dock", and a right-click
+beside the icons opens a menu for the dock itself. A click on an app shows the
+window you used last.
+
+- Bounce starting apps and drag to keep or remove (`2d4cb09ad`)
+- Magnify icons under the pointer (`4dc475e8b`)
+- Give dock apps stable identities and a fixed order (`952c7886d`)
+
+**Packaging**
+
+The Nix flake moves to a newer nixpkgs revision.
+
+- Update flake inputs (`b3aace0e6`)
+
+**Tests**
+
+The dock tests put the test machine's own settings back, also after a failure.
+Nothing here changes the installed shell.
+
+- Attempt every restoration (`ed9e8aa11`)
+- Restore the guest's own Niri config (`a95213b45`)
+
+### 2026-12-28
+
+**Fixes**
+
+App actions in the taskbar and workspace menus, such as "New window", start
+with the same launch prefix, terminal and folder as the app itself. File checks
+that hang on a slow folder end when a newer one replaces them. hyprtoolkit
+colors go to the config folder that hyprtoolkit reads. On Mango, the commands
+for switching workspaces and for turning screens off without losing the layout
+are corrected, but they only work with a `qt6-mangowcqml` newer than 0.1.0, the
+current release, which sends no commands. The migration of plugin data from
+very old profiles survives a crash and a failed save.
+
+- Pick the screen for the plugin instance a toggle acts on (`19a58652f`)
+- Offer a kept screen only the launcher's own requests (`74975a95b`)
+- Write the plugin key map one at a time (`23df6c35c`)
+- Stop the plugin migration when the new keys can't be saved (`716f738ef`)
+- Go on with the lock after a requested suspend (`1bc8ca5c1`)
+- Let no other process stop the end of a command (`8b3cc9132`)
+- Save the new plugin keys right after the files move (`4095dcf55`)
+- Drop a pending data restore when its plugin is uninstalled (`1a33f88ee`)
+- End jobs whose parent left the session (`8e6964ce3`)
+- End a replaced file check with everything it started (`4593086ad`)
+- Start app actions like the app itself (`d398e91d7`)
+- Turn Mango screens off by power and keep the layout (`f18f30e59`)
+- Switch Mango workspaces with a command it has (`991d356c4`)
+- Give a command without input the end of its input (`74dde1ca1`)
+- Tie app hook results to the content of their output (`4a0c3240e`)
+- Write hyprtoolkit colors to the config folder (`21c1c53ba`)
+- Let a plugin close what it opened on a kept screen (`5da8550e5`)
+- Find GPUs in thermal zones again after a rescan (`8bf60ff28`)
+- Send unasked dialog replies only to a pipe (`e10a4620e`)
+
+**Features**
+
+The Idle page says when hooks are turned off. The saved commands for screen
+off, lock and suspend don't run then, and the note leads to the switch.
+
+- Say on the Idle page that hooks are off (`e05581858`)
+
+**Refactor**
+
+Color generation and custom commands now end their processes with the same
+program. Hooks of app themes can no longer be left running.
+
+- Let one program end command groups (`cabbc7ef5`)
+
+**Development**
+
+The project's checks reuse a cached tooling image, so they no longer spend most
+of their time building it. Nothing here changes the installed shell.
+
+- Cache the tooling image's layers for a week (`6bbc7cf90`)
+- Compile ConfigQml and NiriQml faster in the image (`b22d3ff6b`)
+
+**Tests**
+
+More outdated tests follow today's shell, and tests that failed at random now
+wait for the event they need. Nothing here changes the installed shell.
+
+- Count today's thumbnails in the leak runs (`33cf0ada4`)
+- Follow the file chooser's requests instead of guessing at them (`500dd7653`)
+- Empty the recent folders before their heading goes (`54dd4513e`)
+- Give a starting file chooser time and say what it answered (`b59af2a8c`)
+- Move the thumbnail run to today's decoder (`db01dc99c`)
+- Judge the locker's unit adapter by what systemd recorded (`cc6d2e245`)
+- Count what the image decoder is asked for (`7fcd1883a`)
+- Wait for a shell that is still loading (`164b372bc`)
+- Check the locker unit wrapper's look at its session (`e800bbc18`)
+- Watch the lock state in the owner proofs (`995c92a7a`)
+- Run the shortcut deployment cases as a real session does (`e79b25d2f`)
+- Follow today's plugin layout and save in popup-close (`9799711f1`)
+- Keep the machine's `nvidia-smi` out of the GPU scans (`935269c39`)
+- Let a test step act only once (`1e124a14a`)
+- Wait for a settings save that still runs (`1b9041054`)
+- Let a foreign preview refuse the held read (`00e89fc1c`)
+- Run the settings session on installed plugins (`c28f329d1`)
+- Follow the settings page contracts of today (`54c320760`)
+- Stop a follower only while it waits for it (`443c3fde7`)
+- Open the settings of a widget that is in the bar (`6d311abc5`)
+
+### 2026-12-26
+
+**Fixes**
+
+Apply, Close and leaving a page no longer stop working in Settings until the
+shell is restarted, which happened now and then. An open panel with unsaved
+edits stays open when its screen may no longer show panels. The Zed keymap is
+edited only where a save at the same moment can't get lost. A save of the
+plugin list that failed is tried again, and the migration of plugins from very
+old profiles keeps their data, also when an older shell runs in between.
+
+- Hold the helper objects of open windows and pages (`be0e95f4b`)
+- Retry a failed restore of plugin data (`5dae46c8e`)
+- Write the plugin list again after a failed save (`15ea01e42`)
+- Bring back plugin data an older shell left behind (`a0b626a2a`)
+- Keep the plugin key map until the plugin list has the new keys (`aa2f5ed24`)
+- Keep a dialog reply nobody gave away from files (`ffb0e3e31`)
+- Move a built-in plugin's own data with its key (`408264aa2`)
+- Follow a plugin key that another shell moved again (`ec44da4de`)
+- Keep the plugin key map where an older shell can't drop it (`12ff1823c`)
+- Let every panel finish before its screen goes (`e798a4f08`)
+- Forget an app hook's success before it runs again (`e50ee54ff`)
+- Keep a dragged row's place apart from its own (`2aa4b4121`)
+- Edit a Zed keymap only where no save can get lost (`9dffe2346`)
+- Keep an open panel when its screen may no longer show one (`bb2d73089`)
+- Never overwrite a save of the Zed keymap (`bff95dce1`)
+- Let a sortable list keep its own changes for plugins (`45e7d7c5d`)
+
+**Packaging**
+
+The Nix flake moves to a newer nixpkgs revision.
+
+- Update flake inputs (`a741c911e`)
+
+**Tests**
+
+The test runners check left-over processes more strictly. Nothing here changes
+the installed shell.
+
+- End Quickshell itself in the import crash cases (`69c9dda3f`)
+- Close gaps a second review found in the runners (`d0ea36973`)
+
+### 2026-12-25
+
+**Upgrade notes**
+
+These changes can affect a setup or a script that worked before. Settings you
+have saved stay as they are.
+
+- Screen-off, lock and suspend commands saved on the Idle page of an older version run again while hooks are on, unless the action has a new handler (`cae67af80`)
+- On Labwc and similar compositors, install the optional `wlopm` to let the shell turn screens off (`15c32ce3b`)
+- `atmosphera ipc dialog cancel` needs the reply path of the dialog to close, and closes no other one (`b1b9de98f`)
+- In the macOS shortcut style on Niri, Ctrl with the arrow keys moves between columns and workspaces, and Option with the arrow keys is left to the application. An update doesn't replace your shortcut files: choose the style again or run `atmosphera bindings apply` (`b6aca01dd`)
+- A display whose brightness can't be controlled has its slider disabled. It used to change the laptop panel (`1a53714ef`)
+- Icons in the active window, taskbar and tray widgets keep their own colors unless "Colorize icons" is on. They were gray if that was never saved. In the same way, the media panel shows its visualizer only if the bar's media widget has it on (`7cc373d89`)
+- The lock screen's Preview button opens a preview. It no longer locks the session or asks for a password (`f2b447e78`)
+- `atmosphera ipc bar hideBar`, `showBar` and `toggle` act on every bar, also when only some of them hide by themselves (`1202d256e`)
+- In `atmosphera ipc state all`, `lockScreenActive` now means a real lock. A preview has the new field `lockScreenPreviewActive` (`20b41b7cc`)
+- An exclusive hook handler really replaces the built-in action. The action still ran after a handler that succeeded or took too long, so check exclusive handlers for shutdown, reboot and suspend (`978ed4935`)
+- `atmosphera lock` ends with an error code when the shell refuses to lock (`6371c8913`)
+
+**Fixes: themes, colors and wallpapers**
+
+GTK apps get the shell's colors again: the templates wrote one file and
+`gtk.css` imported another. Choosing a color scheme is no longer undone by a
+wallpaper color run that finishes late. Editors installed while the shell runs
+are themed without a restart. A template or app hook that fails is reported,
+the other apps are still themed, and the failed one is tried again next time.
+Hyprland and nano colors go to the folder that is really in use. Mango loads
+the theme also when its config has other includes from the home folder. Rain,
+graphs and waves are no longer drawn too dark. Wallpaper lists follow a
+monitor's folder when it is changed outside the shell, a refresh no longer
+leaves the list stuck, and changing the wallpaper on a second monitor no longer
+overwrites a favorite's saved theme.
+
+- Report when KDE applications could not be notified (`f07f9e333`)
+- Remember by template which app hooks succeeded (`1ae7add50`)
+- Report a failed shell palette as no colors (`2f6ae5064`)
+- Tie the wallpaper hook to the colors of its own change (`0c4ad5418`)
+- End a replaced color generation and report failed app themes (`44f9776ff`)
+- Write Hyprland and nano colors where they are read (`c7b939554`)
+- Keep an icon set's file names inside its folder (`8197f3eb4`)
+- Don't show a wallpaper in the overview that the desktop no longer has (`a83513e8f`)
+- Keep the selected carousel tile whole on small screens (`9191ad141`)
+- Ask the color scheme server again after a broken reply (`d8c955f7c`)
+- Keep surfaces with 0% opacity transparent (`b943cd354`)
+- Add the Mango theme include next to other includes (`5adb17285`)
+- Follow outside changes of wallpaper folders and keep favorite themes (`d482eecad`)
+- Keep color alpha, palette pixel counts and valid JSON in templates (`25d77cfb6`)
+- Fade translucent shader colors once and follow item opacity (`c17a7ac2b`)
+- Show the current wallpaper in a newly opened overview (`2dfe4f8af`)
+- Let a wallpaper refresh replace a running folder scan (`6f72f3162`)
+- Keep known editors when looking for them fails (`e40b636c9`)
+- Keep `gtk.css` when it can't be replaced (`424377443`)
+- Save the shell colors before app hooks run (`f17a40366`)
+- Theme editors that were installed after startup (`366fffe5a`)
+- Import the GTK colors that the templates write (`6eb91722c`)
+- End wallpaper color work when another scheme is chosen (`9dde71cdb`)
+
+**Fixes: bar, dock and panels**
+
+A bar can be turned off on one monitor, or on all of them, and Settings still
+opens without any bar. An auto-hidden bar no longer leaves its background on
+the screen, and it stays out while one of its menus is open. Tooltips and pills
+open again when the pointer returns while they are fading. Escape and Tab no
+longer stop working in the Settings window until a restart. Taskbar, workspace
+and battery widget options apply at once. The tray drawer respects hidden
+items, and tray items react to the wheel and to a click when they only have a
+menu. In the dock, an app that is pinned but runs on another monitor keeps its
+launcher, and pinned apps are recognized when their window has another name.
+The Control Center changes the brightness of the screen it is on, and its
+weather card is no longer cut off. Custom buttons can be reached with
+`atmosphera custom` and also after a rename, and their commands end together
+with everything they started.
+
+- Keep Escape and Tab working in windows such as Settings (`9ab2e77cf`)
+- Forget a panel when it is torn down (`2dd582d15`)
+- Don't read what Qt has cleared from an input guard (`773120ea4`)
+- Drop a queued workspace refresh when its widget is gone (`0a2db07d5`)
+- Keep Settings reachable without any bar (`490079832`)
+- End commands together with what they started (`a50f21484`)
+- Turn the bar off on one monitor or on all (`cd37be4c3`)
+- Make `atmosphera custom` reach custom buttons (`6058c58ca`)
+- Watch folders that a path leaves with ".." (`54c6ae98d`)
+- Start a file watcher again when it could not be started (`f31bb27e2`)
+- Allow an output called "global" (`c395d42a5`)
+- Bring back a bar whose display mode changed after a toggle (`2d79c5038`)
+- Keep the focus turn of input guards working (`05cdc1d6f`)
+- Reveal a bar on workspace switch by its own display mode (`fc65d9c8f`)
+- Reach custom buttons over IPC after a rename (`0a65bbb30`)
+- Size the weather card and the Control Center by their content (`144cfdfcf`)
+- Control the brightness of the Control Center's own output (`0f943d56a`)
+- Apply taskbar, workspace and battery options at once (`c6bf3d121`)
+- Show the same tray items in the bar and in the drawer (`cf78541fc`)
+- Keep pinned launchers and match dock apps by one identity (`25f1b20f9`)
+- Keep the dock when its monitor's bar window is replaced (`b1c23634a`)
+- Find the first and last grid rows under a fixed highlight (`32fd9e27b`)
+- Drop the output of custom button checks (`c30ee50da`)
+- Accept an answer to the discard question only once it is open (`cf4af0c85`)
+- Let pills and tooltips open again while they are hiding (`c0a72507f`)
+- Keep auto-hidden bars out while a menu is open (`793c4b98b`)
+- Stop painting hidden bars and let clicks pass beside overlay panels (`1c13ab8db`)
+- Give every bar its own auto-hide state from the start (`d3c118976`)
+- Match button check icons and media visibility to the current choice (`269e6d3db`)
+- Keep scrolling titles, grid fades and the color picker exact (`24756c16c`)
+- Apply font and icon scale once (`c115e2feb`)
+- Operate checkboxes and the discard question by keyboard (`18fe4a0eb`)
+
+**Fixes: launcher, clipboard and dialogs**
+
+The launcher shows the preview of the selected result, keeps the selection on
+its row when results refresh, and fits on small screens. The calculator follows
+the usual order of operations, so `2^3^2` and `(2+3)^2` are right. Emoji text
+is never run as shell code. A clipboard entry that was deleted doesn't come
+back, and an automatic paste is not typed into a window that took the focus in
+the meantime. Apps start with their exact arguments, launch prefix and terminal
+from the launcher, dock, taskbar and desktop alike. Dialogs opened by scripts
+always answer: the caller gets an empty reply when no dialog can open or when
+another one replaces it. Tab reaches the buttons of a dialog, and a survey
+keeps two fields with the same label apart.
+
+- Answer the caller when its dialog panel goes away (`134fcfa89`)
+- Start every app with its exact words, prefix and terminal (`a9753cc85`)
+- Fit the launcher and its preview on small screens (`86d007c9b`)
+- Reach the dialog buttons with Tab (`3f0a2790f`)
+- Watch the clipboard database set in cliphist's config (`c78f4edd4`)
+- Never end a dialog reply that has a reader (`1d78306f4`)
+- Keep one plugin's launcher error away from the other providers (`fb23bf7f7`)
+- Close a plugin's launcher provider before unloading it (`20650b429`)
+- Limit only the wait for a dialog reader (`a169cdb96`)
+- Keep the launcher selection on its own setting (`9d4018f39`)
+- Stop waiting for a dialog caller that no longer reads (`a800ec82d`)
+- Give plugin providers to the launcher that opened last (`852a1491a`)
+- Tell launcher rows of different providers apart (`e60a6af44`)
+- Accept survey fields without a default (`9ef6ad6f0`)
+- Parse calculator expressions instead of rewriting them (`3ea5128b4`)
+- Keep survey fields with the same label apart (`843c38d85`)
+- Pass survey fields through unchanged (`c84cef98f`)
+- Send the empty reply when no dialog can open (`6f18a6b58`)
+- Preview the selected launcher result, not its position (`cd3197f49`)
+- Check the paste target again before typing (`a710bb35a`)
+- Drop results of deleted or disabled clipboard history (`12921b01a`)
+- Preview the selected clipboard entry (`b440fb8f3`)
+- Treat emoji text and history paths as data (`b3913746d`)
+- Ignore malformed custom emoji rows (`aeb2f0d93`)
+
+**Fixes: notifications**
+
+A notification button either reaches the app that sent it or says that it
+failed. A monitor that is connected later shows the notifications that are
+already open. Swiping an entry out of the history removes it for good, and
+"today" and "yesterday" follow the calendar. Popups, toasts and the on-screen
+display fit on small outputs, and toasts break long words.
+
+- Keep closed popups closed and run replaced ones (`594da2055`)
+- Break words that are wider than a toast (`511b718d4`)
+- Show what replaces an expired popup (`6bf8a05a4`)
+- Focus no window for an action that is gone (`b3ce05d38`)
+- Notice a change in Markdown alone (`b8e10df44`)
+- Fit cards and the on-screen display to small outputs (`4c323be0f`)
+- Pass durations of warnings to the toast (`594fb8b2e`)
+- Show current notifications on a new output (`24c75d4ae`)
+- Keep swipes, day ranges and unread state exact (`d6ff252b3`)
+- Deliver notification actions through the live sender (`3badd3e88`)
+
+**Fixes: sound and media**
+
+The last volume or mute change always arrives, also while an earlier one is
+still being written. Two streams of the same app keep their own volume. A
+picked player stays picked while it is paused, and dragging the position never
+seeks another player or the next track. Closing one media view no longer stops
+the visualizer of another. A short sound can no longer take over a running
+timer alarm.
+
+- Retry an unanswered mute once and only on its own device (`e8be2e5eb`)
+- Write mute and volume independently (`c4be27d3b`)
+- Send a mute first and repeat only unconfirmed steps (`e6f938c55`)
+- Keep a stream's volume when its app name changes (`1fa8559da`)
+- Deliver an accepted volume change to its own device (`729d83ebb`)
+- Tell equal streams of one app apart (`56581015a`)
+- Deliver the newest volume change and settle every `wpctl` call (`322914ed3`)
+- Keep the picked player and tie a seek to its track (`dd8830c4d`)
+- Give each view its own spectrum demand (`75f8153d0`)
+- Keep each sound's player separate (`d33ee8550`)
+
+**Fixes: network and Bluetooth**
+
+Bluetooth can be turned on again when rfkill had blocked the adapter; until now
+the switch did nothing. Airplane mode is read from the radios, so it is right
+after Wi-Fi changes too, and Bluetooth stays off while it is on, also when
+asked over IPC. The wired details show the interface that was clicked.
+
+- Count airplane mode from when it is asked for (`300de5c1d`)
+- Let the newest Bluetooth power request win (`1290843e2`)
+- Refuse to turn on Bluetooth in airplane mode (`07c776037`)
+- Run rfkill commands in the order asked (`96e8e4d5a`)
+- Keep airplane mode while NetworkManager is away (`1147b08da`)
+- Show the details of the clicked wired interface (`e20d818a9`)
+- Derive airplane mode from the radios (`6c2d976d1`)
+- Turn on a Bluetooth adapter that rfkill blocks (`9425b1124`)
+
+**Fixes: displays, power and sensors**
+
+Brightness follows the last slider position, the slider starts at the real
+value, and a display that doesn't answer no longer blocks it. Night Light
+leaves a `wlsunset` started by the user alone, and its action is offered only
+when `wlsunset` is installed. Machines without a performance profile have
+working power profile controls. Keep Awake works on compositors without the
+Wayland idle protocol. Heat warnings also count a temperature that stays at the
+same high value, tell two equal drives apart, and wait for the unlock instead
+of showing behind the lock. CPU use no longer counts virtual machines twice,
+and disks with spaces in their path show their usage. A low battery warning
+appears once battery notices are turned on again.
+
+- Drop answers of a replaced GPU scan (`0edfe217d`)
+- Use `systemd-inhibit` when no Wayland inhibitor can work (`838fb9aa6`)
+- Name the check that answers for a program (`d7ce70024`)
+- Offer the Night Light action only with `wlsunset` (`415e89487`)
+- Give a backlight only to the screen that uses it (`f4ef9b52e`)
+- Repeat a heat warning given while the lock state was unknown (`a2c521319`)
+- Find the panel's backlight on the other GPU (`f804db003`)
+- Show a heat warning after the unlock, not behind the lock (`3ae9bd207`)
+- Pause statistics and the visualizer behind a lock (`d88b538e6`)
+- Stop the temperature logger without losing a line (`faa64b056`)
+- Let heat warnings and history read sensors for themselves (`ee9cd5c1f`)
+- Offer the power profiles that the system reports (`45d2445f7`)
+- Keep a held-back low battery warning due (`4753b0ad0`)
+- Keep program checks of different runs apart (`92239c53c`)
+- Show disks whose path contains spaces (`4b8fe468a`)
+- Correct CPU use with virtual machines and compact speeds (`3ee331faa`)
+- Tell sensors of equal devices apart (`658ef0762`)
+- Resume after a sensor or log worker ends (`f7b80b042`)
+- Count steady hot readings toward the warning (`2d9b803ff`)
+- End the manual Night Light schedule when leaving it (`ef4cd0c3f`)
+- Manage only the shell's own `wlsunset` (`090c72943`)
+- Show the first brightness reading and zero in the slider (`82a575deb`)
+- Drop brightness replies meant for another display (`2378fe202`)
+- Send the newest brightness request to the display (`4c6842908`)
+
+**Fixes: lock screen, session and hooks**
+
+Icon packs from plugins work on the lock screen, music bars move while they are
+shown, and a missing forecast no longer shows "NaN". Buttons in the lock screen
+preview do nothing, so it can't suspend or shut down the computer. Closing the
+session menu cancels its countdown at once. Hooks no longer get in each other's
+way: a power action waits for its own hook, only the last power choice is
+carried out, and a repeated one doesn't run the hook twice. As before, a
+session hook may take as long as it needs. The bundled lock screen demo follows
+its own settings. Switching to another shell with `atmosphera-session` checks
+it first, so a mistyped name no longer leaves the desktop without a shell.
+
+- Give the lock screen demo a defined password character (`e687f725e`)
+- Don't report a secure lock after the lock ended (`911eee742`)
+- Don't take a restarted logind for an unlock (`38b74a9ba`)
+- Close the lock screen preview at once and start the shell that was checked (`6689a81db`)
+- Keep the preview's session buttons from acting (`28a8e8418`)
+- Find the next shell before stopping the running one (`dccd1a9bd`)
+- Follow the demo's own settings in the real locker (`b7c8ea844`)
+- Read sound exactly while the lock screen's bars are shown (`880d89e2c`)
+- Carry out only the newest power request, in its own way (`e3c37498a`)
+- Make custom commands and exclusive handlers take their turn (`6e3ba9209`)
+- Keep our own lock when its hint is still from before (`a18e02dce`)
+- Keep power requests in the order they were asked for (`5cc93a4ec`)
+- Run a hook once when its power action is repeated (`4d83358e4`)
+- Trust the lock hint of the discovered session (`58f45c070`)
+- Run one session hook at a time (`7dc441ac7`)
+- Hold what a lock closes until an unlock is seen (`96fcf3532`)
+- Copy the lock request map once per notification (`9ab7f58ed`)
+- Let a session hook take as long as it needs (`ef2d6ab02`)
+- Treat every lock request ID as data (`646a54fd1`)
+- Limit session hooks to 60 seconds (taken back later that day) (`8ff1e0a82`)
+- Give every hook run its own process, timer and callback (`a1a1f1b44`)
+- Keep damaged and removed icon packs to themselves (`3f8013243`)
+- Read an icon pack's file list as data on the lock screen (`baa7397b9`)
+- Find icon packs in their version folder on the lock screen (`e59050cd3`)
+- Stop a dismissed session menu from acting (`cfd44d4c1`)
+- Show only the forecast days there are (`6d2132692`)
+
+**Fixes: weather, calendar and dark mode**
+
+A new place no longer gets the weather of the previous one. A dark mode
+schedule by sunrise and sunset works with weather turned off and makes no
+weather request then. The calendar notices a provider that is installed or
+turned on later. It shows events on days of the neighboring months, opens the
+day that was clicked, and moves "today" at midnight. All-day events have their
+right length. The weather widget on the desktop shows temperatures at zero and
+below.
+
+- Forget a cleared place for good (`6dabbf54f`)
+- Treat calendar data saved without all-day marks as absent (`48e47e44e`)
+- Take all-day events from the calendar data (`ee452ccf8`)
+- Show highs and lows at zero and below (`3aa6dae87`)
+- Compute calendar days in local dates (`383f55b84`)
+- Delete the saved place when it is cleared (`edab9d1c1`)
+- Keep the only sunrise or sunset of a day (`155222a17`)
+- Calculate sunrise and sunset without a forecast (`86371ee60`)
+- End the query of a calendar provider that is turned off (`9f545d9ab`)
+- Check again for a calendar provider (`09bb26332`)
+- Follow only the current dark mode schedule (`2267bd922`)
+- Get sunrise and sunset for dark mode while weather is hidden (`f2bc9d52c`)
+- Use only the answer to the current location request (`c58c9b8c8`)
+
+**Fixes: settings and setup**
+
+Changes made while another one is being saved are kept instead of dropped.
+Leaving a page asks about unsaved hook, idle and widget edits. Opening a
+session menu entry no longer replaces its shortcut, and the Control Center,
+calendar and session menu pages change only the row that was edited. Search
+finds every setting that shares its name with another and opens the right page.
+The setup wizard applies the wallpaper it offers, but never replaces one that
+is already chosen. `atmosphera setup` for Hyprland and Mango no longer deletes
+config lines after a damaged Atmosphera block; it stops and names the line.
+Romanian can be selected, and texts that showed raw placeholders or keys are
+repaired.
+
+- Let a second quick click undo the first (`ae050452d`)
+- Let one owner hold the open tab (`951810d32`)
+- Keep numbers following their setting after an edit (`6bb719343`)
+- Keep a chosen color following its setting (`ed1237cb0`)
+- Keep unsaved hook, idle and widget edits when leaving (`e8d72e5fe`)
+- Change only the edited card or session action (`1991ee445`)
+- Offer the Compositor tab in the "Open settings tab" action (`1ea556df8`)
+- End a hung migration helper and keep its new folder (`502d489b0`)
+- Don't report migrated settings as unknown (`995c01d2b`)
+- Check only the lists an edit uses (`bee527600`)
+- Keep failed state writes and leave unread files alone (`dce2c52e8`)
+- Queue changes that arrive during a save (`32cb9a396`)
+- Find every setting that shares its name with another (`6b9656372`)
+- Show the page and subtab that were asked for (`4cd1d146b`)
+- Suggest a wallpaper only where none is chosen (`c9986e54d`)
+- Keep the system region and insert values literally in translations (`58cf00034`)
+- Repair translation placeholders, missing keys and Romanian (`6b824a5e7`)
+- Survive unknown names and missing screens in IPC calls (`040f0405e`)
+- Apply the offered wallpaper and forget the old folder on reset (`3e7ba5772`)
+- Tolerate bad terminal records and follow installed terminals (`795d035ee`)
+- Try again when the fonts can't be listed (`6e872a030`)
+- Keep the distribution logo that was found (`306114e77`)
+- Never delete user config after a damaged block (`20413adcf`)
+- Don't edit a session entry by opening it (`f7d252ecf`)
+- Keep settings pages on the output of their window (`6ca2da2d5`)
+- Open search results by tab, not position (`cfbcdcb9a`)
+
+**Fixes: file chooser and portals**
+
+The file chooser recovers from a damaged memory file, follows a folder that
+goes away or comes back, and keeps the selection when other files change. If
+its monitor is disconnected, the request continues on another one, so the app
+is not left waiting. File filters know types from every data folder. When an
+app that kept the screen awake crashes, the screen can turn off again, and no
+app can close another one's request.
+
+- Repeat a failed read of places and Niri snippets (`eeff234be`)
+- Keep monitor requests from blocking keep-awake requests (`7eca88690`)
+- Answer portal settings only for the requested groups (`28d5b8710`)
+- End keep-awake requests together with their app (`9045a631b`)
+- Read file type data from every data folder (`0abe4c927`)
+- Show file information when a PDF page can't be drawn (`b91ed48fb`)
+- Move a request off a disconnected output (`ad432c9d7`)
+- Let newer input end an older drop (`ea483db26`)
+- Keep the folder, its rows and its errors in step (`adcd84c5e`)
+- Keep remembered folders through a damaged cache (`59dc96a18`)
+
+**Fixes: compositors**
+
+On Niri, output changes are followed while the shell runs, and the config setup
+is safer: a failed or interrupted setup keeps one way to start the shell, keeps
+newer edits of the config, and respects a custom profile folder. New and linked
+snippets are noticed without a refresh. On Sway, windows stay with their named
+workspace. On Mango, windows are shown on the monitor and tag they are on now.
+On Labwc and similar compositors, clicking a grouped taskbar icon works.
+
+- Judge a failed setup by the config that Niri boots from (`3019dde31`)
+- Report a config that still includes the retired input file (`73098d49c`)
+- Keep one way to start the shell when setup fails (`c4e31f2f5`)
+- Follow Niri output changes while running (`5f7b6a06a`)
+- Show Mango windows on their present monitor and tag (`6bc4a88dd`)
+- Keep Sway windows with their unnumbered workspace (`5c65dd7f0`)
+- Act on the live window behind a grouped icon (`010daafd7`)
+- Don't claim that a stopped setup changed nothing (`d14d7e3f7`)
+- Keep an edited Niri config together with its counterpart (`0c64d2ea4`)
+- Write only the config file that was inspected (`0c044db04`)
+- Settle an interrupted removal of the old input file (`a044ef597`)
+- Keep newer config edits when a setup is undone (`fec31864c`)
+- Don't withdraw a startup link another setup relies on (`0581a12d0`)
+- Keep watching when a snippet link can't be followed (`6a7129cad`)
+- Watch dangling and newly created snippets (`8875f7839`)
+- Report a snippet choice by what was really saved (`492bb1bd9`)
+- Keep the systemd startup link when a setup check fails (`d7fa36e7e`)
+- Read setup and keyd settings from the shell's paths (`7c71478f8`)
+
+**Fixes: keyboard shortcuts and input methods**
+
+Shortcut changes work on machines where the keyd file can't be written, unless
+the macOS style is chosen. The macOS style has Cmd+R and the browser shortcuts
+for tabs and windows, and its recording shortcut starts Atmosphera. Your own
+Zed keymap is kept: only the blocks that Atmosphera ships are added, replaced
+or removed. A key name the compositor doesn't know is no longer written,
+because one such name makes Niri refuse its whole config. Holding the shipped
+Alt+Space or Ctrl+Space shortcuts no longer switches back and forth. Global
+shortcuts come back when a shortcut recorder is closed.
+
+- Keep a switch that was renamed during its import (`e616e4ea2`)
+- Keep a Zed keymap that is saved during the edit (`0f01e148e`)
+- Save imported shortcuts before their old file goes (`aeee16b1c`)
+- Only write shortcuts the compositor can read (`cde7a476a`)
+- Keep the user's own Zed keymap (`a4272ec35`)
+- Don't repeat the shipped input method keys (`dd2c06fea`)
+- Add reload and browser shortcuts to the macOS style (`3e371e161`)
+- Need the keyd file only for the macOS style (`47b8a9123`)
+- Finish a due reload before comparing live shortcuts again (`11ab88ab9`)
+- Retry input method shortcuts until written and loaded (`f3a12430b`)
+- Start recording in Atmosphera from the macOS shortcut (`a9272cd2c`)
+- Close windows even when the log can't be written (`757eb8fec`)
+- Release shortcuts when a recorder goes away (`5b8118445`)
+- Follow Niri includes from the link's directory (`e2257baa9`)
+
+**Fixes: plugins**
+
+An uninstalled plugin no longer comes back at the next start, and startup no
+longer hangs when one of its programs can't run. Plugin settings open while
+another value is being saved. For plugin authors: the path of an entry point is
+read the same way by the shell, the store and the lint, appointments carry
+`allDay`, and a lock screen can tell a preview by `lockContext.preview`.
+
+- Finish the profile migration only once its references are saved (`9eefb29cf`)
+- Stage a previewed settings patch as one edit (`024796011`)
+- Open plugin settings while a value is being saved (`3c6272f36`)
+- Read entry points the same way everywhere (`abc605fb0`)
+- Finish startup when one of its programs can't start (`9e27f4821`)
+- Keep an uninstalled plugin uninstalled (`fa5851c8a`)
+- Reload the copy whose debug button was pressed (`709fa274b`)
+
+**Refactor**
+
+`NImage` is now called `AtmoImage`. The old name still works, so plugins don't
+have to change. Two internal cleanups change nothing that users see.
+
+- Rename `NImage` to `AtmoImage` (`b409c1edb`)
+- Share the D-Bus record outside the network code (`bac8e6f26`)
+- Show the tray's drawer button only by the drawer's items (`98d3a2bf4`)
+
+**Docs**
+
+The README explains the layers of the macOS shortcut style and what joining the
+`input` group allows. `wtype` is listed as an optional package for automatic
+paste. The developer docs describe how images are decoded today.
+
+- Cancel the previous thumbnail request first (`6a4994335`)
+- Describe today's image decoding and install (`8f21b9ef5`)
+- Describe ImvQml decoding (`a4ff01fd0`)
+- Explain the macOS shortcut layers and the input group (`88a22a8a2`)
+- Name `wtype` as an optional dependency (`d6f9f48b6`)
+- Credit GNU coreutils for the disk usage rules (`68b45eedd`)
+- Say what the spectrum's visibility check covers (`423eca0ce`)
+
+**Packaging**
+
+On Nix, the Home Manager and NixOS services now run the same startup step as
+the packaged one. The package includes the license files. The flake moves to a
+newer nixpkgs revision.
+
+- Update flake inputs (`e28727ff4`)
+- Package `sed` for the list of installed plugins (`dc813db8b`)
+- Install the license, credits and notices (`f02b63763`)
+- Publish the session profile from the generated units (`66021b7f7`)
+
+**Development**
+
+The developer scripts for formatting, linting, shaders and patches report
+failures they used to hide and leave local work alone. None of this changes the
+installed shell.
+
+- Keep the upstream branch safe up to the update (`82544cec6`)
+- Compile hidden shaders by default again (`2ac499bc0`)
+- Refuse linked and unreadable files before formatting (`7833b7451`)
+- Accept import aliases in any script (`b6f1d5f2b`)
+- Count what a linked Dockerfile says (`289383df8`)
+- Check each settings path once per state (`b412f08f4`)
+- Refuse a plugin lint root without plugins (`940105ad2`)
+- Export patches completely and only fast-forward (`a597a157b`)
+- Keep local work when a patch fails (`3381cf9be`)
+- Report a file when its settings check starts (`1d16bfcd5`)
+- Replace shader outputs only when every shader compiled (`6ea904e1a`)
+- Format and lint every given path (`4084230bf`)
+- Read imports the same way in every check (`9a931a966`)
+- Rebuild the development image when any input changes (`341e40c2f`)
+
+**Tests**
+
+The test runners fail when a shell crashed, a check never ran or the cleanup
+failed, and they never use the settings of the person who starts them. Outdated
+fixtures check today's shell again. Nothing here changes the installed shell.
+
+- Check the row helpers of the selected source (`73f8ae7d9`)
+- Keep called-off theme hooks waiting and quote profile paths (`c0b7a1a89`)
+- Choose the compositor and programs independently of the caller (`1931c4beb`)
+- Stop the shell for input method case 9b alone (`085cb28bc`)
+- Tell a lock request that just joined before its unlock (`e2ea37ea9`)
+- Wait until removed panels are freed (`f954a054e`)
+- Follow the Nix package's `sed` and the registry module (`20a8a3323`)
+- Run what the process helpers promise (`7a2e2e01d`)
+- Require the image cases that are reported today (`3e0571540`)
+- Keep the reviewed image inventory whole (`53b3c3caf`)
+- Lock with a real fcitx5, before and after it starts (`a88ee68a6`)
+- Click the VPN menu where the shared popup is (`6d1a2df1b`)
+- Judge what a run did, not how long it took (`207a5d605`)
+- Judge plugin controls where their scope can differ (`f5e067e08`)
+- End the private Sway with its session (`1701c6302`)
+- Name the run of every Niri lifetime endpoint (`777708016`)
+- Tell an ended battery helper from one that ran out of time (`80c73cdae`)
+- Cover every user of the process helper (`0a76639df`)
+- Run the Nix recipe and the idle helper as installed (`26f398519`)
+- End secure facts with the reference locker's child (`a37df45e8`)
+- Let only the tested shortcuts answer (`0f6c9f465`)
+- End all of a probe and notice a follower that fails last (`a9536ad20`)
+- Check every start of a shell for the caller's settings (`01ed347c9`)
+- Click a history row once it has its place (`5ac20ac1f`)
+- Give the stand-in plugin a version (`147fffc95`)
+- Compare the settings files by name (`492ad5440`)
+- Start no shell with the caller's settings files (`d6f7c4c01`)
+- Check why a bad schema is refused (`5ffd15d3b`)
+- Fail a locker proof when its observer did (`7a23011b1`)
+- Judge how a probe ended, not only its log (`a6fcc4320`)
+- Give a verdict only after child processes and cleanup (`cd79d1abb`)
+- Keep runners out of the caller's profile (`1bcdcb139`)
+- Give the second input canary its work root (`32b1d0c9b`)
+- Run the stand-ins with the interpreter of the test (`b9ea98b0f`)
+- Give openvpn3 the notifier it takes today (`9a9f6b071`)
+- Check the image acknowledgment decision directly (`cc9c6304f`)
+- Look at the widgets the shell shows today (`bcbc3a067`)
+- Read versions, edits and IDs as the shell reports them (`921c4e697`)
+- Find the changed settings code by structure (`27ad52ea9`)
+- Wait for the settings event under test (`67a6cc482`)
+- Take the plugin work root from the run (`a02a3ce28`)
+- Give plugin fixtures what the plugin API asks for (`ae25cbf9d`)
+- Accept a process group leader that has already ended (`e826ff17f`)
+- Compare the demo's settings files after every step (`2758cab84`)
+- Check Bluetooth enum names against the real module (`486c9f89d`)
+- Give the sourced plugin copy the file URL the shell stores (`3baec8f64`)
+- End the temperature logger before switching the history off (`0b35e902f`)
+- Rename a taskbar helper that hid a TestCase property (`8e82b159f`)
+- Check that the dock shows when the bar position is none (`b28310ff1`)
+- Show why a staged shell or a check failed (`f49c4861d`)
+- Count clipboard decodes after the last answer (`615205124`)
+- Keep the caller's profile out of the shell test trees (`a02f3efff`)
+- Check outputs of different sizes and a half-finished fade (`82020dbfd`)
+- Say that the time budget is for each case (`d5da2da46`)
+- Follow the launcher the shell starts with (`95162cce0`)
+- Review the wallpaper sampler's new position (`25f0f43f5`)
+
 ## [0.15.8] - 2026-12-22
 
 ### 2026-12-22

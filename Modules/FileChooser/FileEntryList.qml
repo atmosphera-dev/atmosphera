@@ -11,7 +11,7 @@ FileListColumns {
   required property string name
   required property string path
   required property bool directory
-  required property double bytes
+  required property var bytes
   required property var modified
   required property var descriptor
   property real iconSize: 20 * Style.uiScaleRatio

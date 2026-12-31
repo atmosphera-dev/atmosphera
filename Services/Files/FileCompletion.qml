@@ -1,6 +1,5 @@
 import QtQuick
 import Quickshell
-import "../../Helpers/PortalPaths.js" as PortalPaths
 import "FilePaths.js" as Paths
 
 Scope {
@@ -15,18 +14,11 @@ Scope {
   readonly property bool busy: _busy
   property var _suggestions: []
   property bool _busy: false
-  onTextChanged: schedule()
-  onBasePathChanged: schedule()
-  onShowHiddenChanged: schedule()
-  onNameFilterChanged: schedule()
-  onDirectoriesOnlyChanged: schedule()
-  onActiveChanged: schedule()
-  Connections {
-    target: FileTypes
-    function onFiltersChanged() {
-      root.schedule();
-    }
-  }
+  // Inactive fields do not observe changing inputs, including a navigation
+  // published while their Loader context is being invalidated. MIME loading
+  // ends after FileTypes publishes its new filters.
+  readonly property var _query: active ? [text, basePath, directoriesOnly, showHidden, nameFilter, FileTypes.mimeLoading] : null
+  on_QueryChanged: schedule()
 
   function schedule() {
     worker.stop();
@@ -58,25 +50,11 @@ Scope {
         value = text.slice(start + 1).replace(/\\(["\\])/g, "$1");
       }
     }
-    var uri = /^[a-z][a-z0-9+.-]*:\/\//i.test(value);
-    if (uri) {
-      var decoded = PortalPaths.uriToPath(value);
-      if (!decoded.ok)
-        return;
-      value = decoded.path;
-    }
-    var slash = value.lastIndexOf("/");
-    var head = slash >= 0 ? value.slice(0, slash + 1) : "";
-    var stem = value.slice(slash + 1);
-    if (value === "~") {
-      head = "~/";
-      stem = "";
-    }
-    var folder = Paths.local(head || ".", basePath, FilePlaces.home);
-    if (!folder.ok)
+    var query = Paths.completionQuery(value, basePath, FilePlaces.home);
+    if (!query.ok)
       return;
     _busy = true;
-    worker.run(["-c", _listCode, JSON.stringify([folder.path, stem, showHidden, directoriesOnly])], function (result) {
+    worker.run(["-c", _listCode, JSON.stringify([query.folder, query.stem, showHidden, directoriesOnly])], function (result) {
       root._busy = false;
       var entries = [];
       try {
@@ -87,7 +65,7 @@ Scope {
         name: entry.name,
         path: entry.path,
         directory: entry.directory,
-        text: prefix + (uri ? PortalPaths.pathToUri(entry.path).uri : head + (quoted ? entry.name.replace(/\\/g, "\\\\").replace(/"/g, '\\"') : entry.name)) + (entry.directory ? "/" : quoted ? '"' : "")
+        text: prefix + (query.uri || !Paths.isText(entry.path) ? Paths.uri(entry.path).uri : query.head + (quoted ? entry.name.replace(/\\/g, "\\\\").replace(/"/g, '\\"') : entry.name)) + (entry.directory ? "/" : quoted ? '"' : "")
       }));
     });
   }
@@ -99,16 +77,17 @@ Scope {
   FileWorker {
     id: worker
   }
-  readonly property string _listCode: `
+  readonly property string _listCode: Paths.readerCode(Quickshell.shellDir, `
 import json, os, sys
 folder, stem, hidden, directories = json.loads(sys.argv[1])
 try:
+    folder = path_bytes(folder)
     with os.scandir(folder) as items:
-        rows = [{'name': e.name, 'path': e.path, 'directory': e.is_dir()} for e in items
-                if e.name.casefold().startswith(stem.casefold()) and (hidden or stem.startswith('.') or not e.name.startswith('.'))
+        rows = [{'name': e.name.decode('utf-8', 'replace'), 'path': path_value(e.path), 'directory': e.is_dir()} for e in items
+                if e.name.decode('utf-8', 'replace').casefold().startswith(stem.casefold()) and (hidden or stem.startswith('.') or not e.name.startswith(b'.'))
                 and (not directories or e.is_dir())]
     print(json.dumps(sorted(rows, key=lambda e: (not e['directory'], e['name'].casefold()))))
 except OSError:
     print('[]')
-`
+`)
 }

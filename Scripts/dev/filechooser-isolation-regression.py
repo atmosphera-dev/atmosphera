@@ -270,7 +270,7 @@ def main():
   IpcHandler {
     target: "f8Picker"
     function state(): string { return JSON.stringify({
-      ready: request.browser.status === "ready", count: request.browser.count,
+      ready: request.browser.status === "ready" && request.browser.listingSettled, count: request.browser.count,
       name: request.browser.entry(request.selection.cursor)?.name || "",
       preview: root.quickLookOpen, kind: root.preview.kind,
        rendered: root.previewRenderer ? root.previewRenderer.previewState : "",
