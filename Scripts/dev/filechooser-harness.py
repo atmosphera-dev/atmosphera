@@ -16,6 +16,7 @@ import sys
 from filechooser_regression import desktop_fixture
 from filechooser_isolation import enter, guest, profile_env
 from filechooser_profile import current_profile, workspace, exact_source, profile_argument
+from filechooser_fixture import shell_settings
 from qml_probe import bootstrap_fixture
 
 
@@ -52,7 +53,8 @@ def main():
         (evidence / "native-baseline-FileListing.qml").write_text(text)
     (shell / ".qmlls.ini").touch()
     probe = shell / "filechooser-harness.qml"
-    probe.write_text(bootstrap_fixture((source / "Scripts/dev/fixtures/filechooser-harness.qml").read_text().replace('"../../../Helpers/', '"Helpers/')))
+    text = (source / "Scripts/dev/fixtures/filechooser-harness.qml").read_text().replace('"../../../Helpers/', '"Helpers/')
+    probe.write_text(shell_settings((source / "shell.qml").read_text(), bootstrap_fixture(text)))
     shutil.copy2(source / "Scripts/dev/fixtures/filechooser-preview-samples.js", runtime / "shell/filechooser-preview-samples.js")
     fixtures = runtime / "Fieldwork"
     fixtures.mkdir()

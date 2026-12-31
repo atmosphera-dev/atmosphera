@@ -15,7 +15,7 @@ from filechooser_regression import desktop_fixture
 from filechooser_isolation import enter, guest, profile_env
 from filechooser_profile import current_profile, workspace, exact_source, profile_argument
 from filechooser_operation_files import prepare as prepare_operations, operation_mounts, CASES as OPERATION_FILE_CASES
-from filechooser_fixture import listing_socket
+from filechooser_fixture import listing_socket, shell_settings
 from filechooser_location_files import prepare as prepare_locations, decoder_cases, disk_cases
 from filechooser_known_main import known_main_errors
 PREFIX = "FILECHOOSER_UNITS|"
@@ -86,7 +86,7 @@ def main():
     probe_text = probe_text.replace('"filechooser-preview-samples.js"', '"Scripts/dev/fixtures/filechooser-preview-samples.js"')
     for name in ("filechooser-icon-cases.js", "filechooser-listing.js", "filechooser-locations.js", "filechooser-extensions.js", "filechooser-navigation.js", "filechooser-paths.js", "filechooser-path-layout.js", "filechooser-bar-layout.js", "filechooser-questions.js", "filechooser-preview-layout.js", "filechooser-empty-menu.js", "filechooser-overlay.js", "filechooser-operations.js", "filechooser-operation-files.js", "filechooser-views.js", "filechooser-places.js"):
         probe_text = probe_text.replace('"' + name + '"', '"Scripts/dev/fixtures/' + name + '"')
-    probe.write_text(probe_text)
+    probe.write_text(shell_settings((source / "shell.qml").read_text(), probe_text))
     fixtures = runtime / "fixtures"
     fixtures.mkdir()
     (fixtures / "folder").mkdir()
@@ -459,7 +459,7 @@ def main():
         "held", "still-running", "released", "error", "ui", "state", "listing-published", "snapshot", "outcome", "no-rename",
         "preview-before", "preview-gone"))
     required.update("listing.outcome-" + name for name in ("pending", "settled", "retained"))
-    required.update(("fixtures.reply-whole", "fixtures.socket-long-label", "fixtures.socket-restores-cwd"))
+    required.update(("fixtures.reply-whole", "fixtures.socket-long-label", "fixtures.socket-restores-cwd", "fixtures.shell-settings"))
     required.update("fixtures.runner-files-" + name for name in (
         "early-stop", "report", "unchanged", "changed", "missing"))
     required.update("operations." + name for name in (

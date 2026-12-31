@@ -11,3 +11,9 @@ def listing_socket(folder):
             endpoint.bind("socket")
     finally:
         os.chdir(previous)
+
+
+def shell_settings(entry, probe):
+    """The probe with the Env pragmas of the shell's own entry file, so Qt runs in tests as it does there."""
+    lines = [line for line in entry.splitlines() if line.startswith("//@ pragma Env ")]
+    return "".join(line + "\n" for line in lines) + probe

@@ -6,7 +6,7 @@ from pathlib import Path
 import sys
 from unittest.mock import patch
 
-from filechooser_fixture import listing_socket
+from filechooser_fixture import listing_socket, shell_settings
 from filechooser_operation_files import publish_reply
 
 
@@ -80,6 +80,9 @@ def checks(root):
     else:
         passed = False
     results.append({"case": "fixtures.socket-restores-cwd", "pass": passed})
+    entry = "// text\n//@ pragma ShellId app\n//@ pragma Env ONE=1\n//@ pragma Env TWO=2\nimport Quickshell\n"
+    results.append({"case": "fixtures.shell-settings", "pass": shell_settings(entry, "import QtQuick\n")
+                    == "//@ pragma Env ONE=1\n//@ pragma Env TWO=2\nimport QtQuick\n" and shell_settings("", "x") == "x"})
     results.extend(runner_file_checks(root))
     return results
 

@@ -17,6 +17,7 @@ from filechooser_isolation import enter, guest, input_command, profile_env
 from filechooser_profile import current_profile, workspace, exact_source, profile_argument
 from fixture_receipts import receipt_scope, stage_receipt
 from fixture_resources import FixtureResources, OwnedChild, stop_service
+from filechooser_fixture import shell_settings
 from qml_probe import bootstrap_fixture
 
 SCRIPTS = Path(__file__).resolve().parent
@@ -153,7 +154,8 @@ class Run:
 
     def start(self, frontend=True, qml=None):
         # Like the shell itself, it starts once the settings are read.
-        self.probe.write_text(bootstrap_fixture(qml if qml is not None else (SCRIPTS / "fixtures/filechooser-portal.qml").read_text()))
+        text = qml if qml is not None else (SCRIPTS / "fixtures/filechooser-portal.qml").read_text()
+        self.probe.write_text(shell_settings((self.source / "shell.qml").read_text(), bootstrap_fixture(text)))
         # The shared runner owns the private bus, with no activation directories.
         # Every frontend/backend below is an explicit child in that session.
         self.qs = self.launch(["timeout", "720", "qs", "-p", self.probe], "shell.log")
