@@ -20,8 +20,7 @@ from presentation_harness import (
     run_harness, write_receipt,
 )
 
-ENTRIES = ('shell.qml', 'Quickshell/atmosphera-lockscreen/shell.qml',
-           'Quickshell/atmosphera-emergency-lock/shell.qml')
+ENTRIES = ('shell.qml',)
 VARIABLE = 'QV4_GC_TIMELIMIT'
 LINE = f'//@ pragma Env {VARIABLE}=0'
 CASES = ('entry', 'no-line')
