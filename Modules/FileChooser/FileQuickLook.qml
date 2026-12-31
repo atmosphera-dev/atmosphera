@@ -55,7 +55,8 @@ FocusScope {
     active: root.opened && root.media
     looping: root.preview.kind === "video"
     source: root.decodable ? root.sourceUrl : ""
-    videoOutput: root.preview.kind === "video" && mediaLoader.item ? mediaLoader.item.videoOutput : null
+    // While the kind changes, the view for the old one is still there and has no output.
+    videoOutput: root.preview.kind === "video" ? mediaLoader.item?.videoOutput ?? null : null
   }
   NScopedShortcut {
     scope: root

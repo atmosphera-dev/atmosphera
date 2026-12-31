@@ -412,6 +412,7 @@ ShellRoot {
     function buildPreviewFrameTests() {
       var sample;
       var firstMediaHeight;
+      var videoOutputs;
       function reportPreviewCenterline(name) {
         var state = sample.pane.snapshot(sample.contentItem);
         var media = state.mediaFrame;
@@ -488,6 +489,23 @@ ShellRoot {
       });
       step(() => !sample.pane.opened && sample.service.status === "idle", function () {
         report("preview-frame.navigation-closes", sample.pane.renderer === null, sample.pane.renderer);
+        videoOutputs = [];
+        sample.pane.playback.videoOutputChanged.connect(() => videoOutputs.push(sample.pane.playback.videoOutput));
+        sample.service.item = {
+          name: "failed.png",
+          path: root.aux + "/previews/failed.png"
+        };
+        sample.pane.openFrom(Qt.rect(0, 0, 80, 60));
+      });
+      step(() => sample.pane.renderer !== null, function () {
+        // The next kind is known before the view for it replaces this one.
+        sample.service.item = {
+          name: "marks.mp4",
+          path: root.aux + "/previews/marks.mp4"
+        };
+      });
+      step(() => !!sample.pane.playback.videoOutput, function () {
+        report("preview-frame.player-gets-only-real-outputs", videoOutputs.length > 0 && videoOutputs.every(output => output !== undefined), videoOutputs.map(output => typeof output));
         previewSample.active = false;
         gc();
       });
