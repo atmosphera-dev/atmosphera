@@ -17,4 +17,4 @@ script fails and leaves every `.qsb` file as it was. `QSB_BIN` selects another `
 `Scripts/dev/shader-contracts-regression.py` renders the compiled files and checks
 pixels. `--baseline` also compares opaque output with another tree.
 `Scripts/dev/window-disk-regression.py --workspace <fresh-disk-backed-dir>` checks, inside a test VM,
-that the three window entry files keep both of Qt's shader disk caches off, with a control for each cache.
+the session pipeline-cache link, startup order and shared writes, with an on-disk control.

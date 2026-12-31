@@ -1,20 +1,18 @@
 #!/usr/bin/env python3
-"""Window entry pragmas keep both of Qt's shader caches off the disk, without leaking to children.
+"""Check the session pipeline-cache link, rendering, sharing and startup order.
 
-Run only in the assigned VM:
+Run only in the assigned guest:
   python3 -B Scripts/dev/window-disk-regression.py --workspace NEW_DISK_BACKED_DIR
-Each entry's real pragmas render, hide and re-show a layer-shell window, and
-neither cache may leave a file. Two controls show that the check sees both:
-without the pragma the pipeline cache (qqpc_*) must appear, and with only
-QSG_RHI_DISABLE_DISK_CACHE the per-shader cache (qtshadercache-*), which Qt
-uses as soon as the pipeline cache is off.
 """
 import argparse
 import json
 import os
 from pathlib import Path
+import re
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 
 from fixture_profile import isolated_profile, without_compositors
@@ -23,12 +21,7 @@ from presentation_harness import (
     run_harness, write_receipt,
 )
 
-ENTRIES = ('shell.qml', 'Quickshell/atmosphera-lockscreen/shell.qml',
-           'Quickshell/atmosphera-emergency-lock/shell.qml')
-DISABLE = '//@ pragma Env QT_DISABLE_SHADER_DISK_CACHE=1'
-PIPELINE_ONLY = '//@ pragma Env QSG_RHI_DISABLE_DISK_CACHE=1'
-# What stands in for the entry's line, and the one cache that must then leave files.
-CASES = {'entry': (DISABLE, None), 'no-line': (None, 'pipeline'), 'pipeline-only': (PIPELINE_ONLY, 'shader')}
+CASES = ('link', 'no-link', 'shared', 'real-order')
 FIXTURE = r'''
 import QtQuick
 import Quickshell
@@ -37,20 +30,50 @@ ShellRoot {
   id: root
   property int frames: 0
   property int stage: 0
+  property bool complete: false
   property bool childDone: false
-  PanelWindow {
-    id: panel
-    visible: true
-    implicitWidth: 200
-    implicitHeight: 100
-    color: "#3264a0"
-    Rectangle { anchors.centerIn: parent; width: 40; height: 40; color: "orange" }
+  property int rounds: Number(Quickshell.env("WINDOW_DISK_ROUNDS"))
+  IpcHandler {
+    target: "windowDisk"
+    function quit(): void { Qt.quit(); }
   }
-  Connections {
-    target: panel.contentItem.Window.window
-    function onFrameSwapped() {
-      root.frames++;
-      console.log("WINDOW_DISK_FRAME " + root.stage);
+  GATE
+  Component {
+    id: windowComponent
+    PanelWindow {
+      id: panel
+      visible: true
+      implicitWidth: 200
+      implicitHeight: 100
+      color: "#3264a0"
+      Component.onCompleted: console.log("WINDOW_DISK_WINDOW_CREATED")
+      Rectangle { anchors.centerIn: parent; width: 40; height: 40; color: "orange" }
+      Connections {
+        target: panel.contentItem.Window.window
+        function onFrameSwapped() {
+          root.frames++;
+          console.log("WINDOW_DISK_FRAME " + root.stage);
+        }
+      }
+      Timer {
+        interval: 20; running: true; repeat: true
+        onTriggered: {
+          if (root.complete) return;
+          if (root.stage % 2 === 0 && root.frames > 0) {
+            if (root.stage === root.rounds * 2 && root.childDone) {
+              root.complete = true;
+              console.log("WINDOW_DISK_DONE " + root.rounds);
+            } else if (root.stage < root.rounds * 2) {
+              panel.visible = false;
+              root.stage++;
+            }
+          } else if (root.stage % 2 === 1 && !panel.backingWindowVisible) {
+            root.frames = 0;
+            panel.visible = true;
+            root.stage++;
+          }
+        }
+      }
     }
   }
   Process {
@@ -59,114 +82,266 @@ ShellRoot {
     stdout: SplitParser { onRead: line => console.log(line) }
     onExited: (code, status) => { root.childDone = code === 0; }
   }
-  Timer {
-    interval: 20; running: true; repeat: true
-    onTriggered: {
-      if (root.stage === 0 && root.frames > 0) {
-        panel.visible = false;
-        root.stage = 1;
-      } else if (root.stage === 1 && !panel.backingWindowVisible) {
-        root.frames = 0;
-        panel.visible = true;
-        root.stage = 2;
-      } else if (root.stage === 2 && root.frames > 0 && root.childDone) {
-        console.log("WINDOW_DISK_DONE");
-        Qt.quit();
-      }
-    }
-  }
 }
+'''
+GATE = '''
+  Loader { active: true; sourceComponent: windowComponent }
+'''
+REAL_GATE = '''
+  Product.SettingsBootstrap { id: bootstrap }
+  Product.SessionCacheLink {
+    id: cacheLink
+    onReadyChanged: if (ready) console.log("WINDOW_DISK_LINK_READY")
+  }
+  Loader {
+    active: bootstrap.ready && cacheLink.ready
+    sourceComponent: windowComponent
+  }
 '''
 
 
-def pragma_lines(entry, case='entry'):
-    """The entry's application environment; a control changes only the cache line."""
-    lines = [line for line in entry.read_text().splitlines() if line.startswith('//@ pragma')]
-    if case != 'entry':
-        lines = [line for line in lines if line != DISABLE] + [line for line in [CASES[case][0]] if line]
-    return '\n'.join(lines)
+def pipeline_name():
+    """Qt's supported LP64 build ABI names, matching QSysInfo::buildAbi."""
+    cpu = {'aarch64': 'arm64'}.get(os.uname().machine, os.uname().machine)
+    assert cpu in ('x86_64', 'arm64'), cpu
+    return f'qtpipelinecache-{cpu}-little_endian-lp64'
+
+
+def run_link(source, env):
+    """Run the actual product script, not a duplicate of its implementation."""
+    return subprocess.run(['bash', str(source / 'Scripts/bash/session-cache-link.sh')],
+                          env=env, capture_output=True, text=True, timeout=10)
+
+
+def unit_case(source, work, runtime, kind):
+    """Exercise each filesystem branch using actual files and exit status."""
+    case = work / ('unit-' + kind)
+    case.mkdir()
+    env = isolated_profile(case, home=True)
+    run = runtime / ('u-' + kind)
+    run.mkdir(mode=0o700)
+    env['XDG_RUNTIME_DIR'] = str(run)
+    link = Path(env['XDG_CACHE_HOME']) / 'quickshell' / pipeline_name()
+    target = run / ('atmosphera-' + pipeline_name())
+    link.parent.mkdir()
+    if kind in ('ours', 'dangling', 'foreign'):
+        if kind == 'ours':
+            target.mkdir(mode=0o700)
+            dest = target
+        else:
+            dest = case / 'other'
+            if kind == 'foreign':
+                dest.mkdir()
+        link.symlink_to(dest)
+    elif kind in ('old-cache', 'other-file'):
+        link.mkdir()
+        (link / 'qqpc_test').write_text('discardable')
+        if kind == 'other-file':
+            (link / 'keep').write_text('untouched')
+    elif kind == 'no-runtime':
+        env.pop('XDG_RUNTIME_DIR')
+    elif kind == 'missing-runtime':
+        env['XDG_RUNTIME_DIR'] = str(case / 'missing')
+    elif kind == 'disk-runtime':
+        disk = case / 'runtime'
+        disk.mkdir()
+        env['XDG_RUNTIME_DIR'] = str(disk)
+    elif kind == 'target-link':
+        other = case / 'target'
+        other.mkdir()
+        target.symlink_to(other)
+    elif kind == 'relative-cache':
+        env['XDG_CACHE_HOME'] = 'relative-cache'
+        link = Path(env['HOME']) / '.cache/quickshell' / pipeline_name()
+    if kind == 'concurrent':
+        commands = [subprocess.Popen(['bash', str(source / 'Scripts/bash/session-cache-link.sh')],
+                                    env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for _ in range(2)]
+        outputs = [p.communicate(timeout=10) for p in commands]
+        codes = [p.returncode for p in commands]
+        assert codes == [0, 0], (codes, outputs)
+    else:
+        result = run_link(source, env)
+        codes = [result.returncode]
+        assert (result.returncode != 0) == (kind in ('other-file', 'target-link')), result.stderr
+    if kind in ('no-runtime', 'missing-runtime', 'disk-runtime'):
+        assert not link.exists() and not link.is_symlink()
+        assert not target.exists()
+    elif kind == 'foreign':
+        assert link.is_symlink() and link.resolve() == case / 'other'
+    elif kind == 'other-file':
+        assert not link.is_symlink() and (link / 'keep').read_text() == 'untouched'
+        assert not (link / 'qqpc_test').exists()
+    elif kind == 'target-link':
+        assert target.is_symlink() and not link.exists()
+    else:
+        assert link.is_symlink() and link.resolve() == target
+        assert target.stat().st_uid == os.getuid() and target.stat().st_mode & 0o777 == 0o700
+        assert not list(target.iterdir())
+    return dict(case=kind, passed=True, exit_codes=codes)
+
+
+def selftest(source, work, runtime):
+    """Leave independent receipts even when the deliberate red mutation fails."""
+    rows = []
+    for kind in ('fresh', 'ours', 'dangling', 'foreign', 'old-cache', 'other-file',
+                 'no-runtime', 'missing-runtime', 'disk-runtime', 'target-link',
+                 'relative-cache', 'concurrent'):
+        try:
+            rows.append(unit_case(source, work, runtime, kind))
+        except Exception as error:
+            rows.append(dict(case=kind, passed=False, error=repr(error)))
+    # The oracle itself must reject missing frames, leaked overrides and disk files.
+    cache = work / 'oracle-cache'
+    cache.mkdir()
+    target = runtime / 'oracle-target'
+    target.mkdir()
+    (target / 'qqpc_test').write_text('pipeline')
+    good = 'WINDOW_DISK_FRAME 0\nWINDOW_DISK_FRAME 2\nWINDOW_DISK_CHILD []\nWINDOW_DISK_DONE 1\n'
+    assert outcome(good, cache, target, 'link', 1)['passed']
+    assert not outcome(good.replace('FRAME 2', 'FRAME 1'), cache, target, 'link', 1)['passed']
+    assert not outcome(good.replace('CHILD []', "CHILD ['QT_DISABLE_SHADER_DISK_CACHE']"), cache, target, 'link', 1)['passed']
+    (cache / 'qtshadercache-test').mkdir()
+    (cache / 'qtshadercache-test/file').touch()
+    assert not outcome(good, cache, target, 'link', 1)['passed']
+    (cache / 'qtshadercache-test/file').unlink()
+    (cache / 'qqpc_test').touch()
+    assert outcome(good, cache, target, 'no-link', 1)['passed']
+    assert not outcome(good, cache, target, 'link', 1)['passed']
+    (cache / 'qqpc_test').unlink()
+    assert not outcome(good, cache, target, 'real-order', 1)['passed']
+    ordered = 'WINDOW_DISK_LINK_READY\nWINDOW_DISK_WINDOW_CREATED\n' + good
+    assert outcome(ordered, cache, target, 'real-order', 1)['passed']
+    (work / 'units.json').write_text(json.dumps(rows, indent=2) + '\n')
+    return rows
 
 
 def cache_files(cache):
-    """The files each of Qt's two shader caches left anywhere under the cache folder."""
-    names = [path.relative_to(cache) for path in cache.rglob('*') if path.is_file()]
+    """Physical traversal does not follow the link into session memory."""
+    names = [path.relative_to(cache) for path in cache.rglob('*') if path.is_file() and not path.is_symlink()]
     return dict(pipeline=sorted(str(name) for name in names if name.name.startswith('qqpc_')),
                 shader=sorted(str(name) for name in names if any(part.startswith('qtshadercache-') for part in name.parts)))
 
 
-def outcome(log, cache, case, exit_code):
-    """Check lifecycle evidence and the actual cache tree, not pragma spelling."""
+def outcome(log, cache, target, case, rounds):
+    """Observe rendered lifecycle, inherited environment and actual cache files."""
     files = cache_files(cache)
+    memory = sorted(p.name for p in target.glob('qqpc_*') if p.is_file())
     first = 'WINDOW_DISK_FRAME 0' in log
-    second = 'WINDOW_DISK_FRAME 2' in log
+    second = f'WINDOW_DISK_FRAME {rounds * 2}' in log
     child = 'WINDOW_DISK_CHILD []' in log
-    complete = 'WINDOW_DISK_DONE' in log
-    return dict(passed=exit_code == 0 and first and second and child and complete
-                and [name for name, found in files.items() if found] == [name for name in [CASES[case][1]] if name],
-                cache_files=files, first_frame=first, reshown_frame=second,
-                child_unaffected=child, completed=complete, exit_code=exit_code)
+    complete = f'WINDOW_DISK_DONE {rounds}' in log
+    caches = bool(files['pipeline']) and not files['shader'] if case == 'no-link' else bool(memory) and not any(files.values())
+    order = case != 'real-order' or (0 <= log.find('WINDOW_DISK_LINK_READY') < log.find('WINDOW_DISK_WINDOW_CREATED'))
+    warnings = [line for line in log.splitlines() if re.search(r'warn|error', line, re.I) and 'pipeline' in line.lower()]
+    return dict(passed=first and second and child and complete and caches and order and not warnings,
+                cache_files=files, memory_files=memory, first_frame=first, reshown_frame=second,
+                child_unaffected=child, completed=complete, startup_order=order, pipeline_warnings=warnings)
 
 
-def selftest(work):
-    """Quick unit controls for pragma selection and the result oracle."""
-    entry = work / 'entry.txt'
-    entry.write_text('//@ pragma Env OTHER=1\n' + DISABLE + '\nimport Quickshell\n')
-    assert pragma_lines(entry) == '//@ pragma Env OTHER=1\n' + DISABLE
-    assert pragma_lines(entry, 'no-line') == '//@ pragma Env OTHER=1'
-    assert pragma_lines(entry, 'pipeline-only') == '//@ pragma Env OTHER=1\n' + PIPELINE_ONLY
-    log = 'WINDOW_DISK_FRAME 0\nWINDOW_DISK_FRAME 2\nWINDOW_DISK_CHILD []\nWINDOW_DISK_DONE\n'
-    found = dict(none=(), pipeline=('qtpipelinecache-x/qqpc_test',), shader=('qtshadercache-x/test',))
-    found['both'] = found['pipeline'] + found['shader']
-    for name, files in found.items():
-        cache = work / ('unit-cache-' + name)
-        cache.mkdir()
-        for file in files:
-            (cache / file).parent.mkdir()
-            (cache / file).touch()
-        for case, (_line, expected) in CASES.items():
-            assert outcome(log, cache, case, 0)['passed'] == (name == (expected or 'none'))
-    cache = work / 'unit-cache-none'
-    assert not outcome(log.replace('FRAME 2', 'FRAME 1'), cache, 'entry', 0)['passed']
-    assert not outcome(log.replace('CHILD []', "CHILD ['QT_DISABLE_SHADER_DISK_CACHE']"), cache, 'entry', 0)['passed']
-    assert not outcome(log, cache, 'entry', 1)['passed']
-    print('PASS oracle-and-pragma-unit-controls', flush=True)
+def wait_for(predicate, processes):
+    """Bound waiting by the existing harness deadline, never by a speed assertion."""
+    end = time.monotonic() + min(45, remaining_budget())
+    while not predicate():
+        assert all(p.poll() is None for p in processes), 'fixture exited before completion'
+        assert time.monotonic() < end, 'fixture wait expired'
+        time.sleep(.03)
+
+
+def fixture_entry(source, case, name, real_order=False):
+    """Use the product component in a ShellRoot with the production Loader gate."""
+    entry = case / (name + '.qml')
+    # Commons' module scan resolves its transitive imports before constructing
+    # the bootstrap. Give it the same namespace layout as the installed tree.
+    for folder in source.iterdir():
+        if not folder.is_dir() or folder.name.startswith('.'):
+            continue
+        path = case / folder.name
+        if not path.exists():
+            path.symlink_to(folder, target_is_directory=True)
+    pragmas = '\n'.join(line for line in (source / 'shell.qml').read_text().splitlines() if line.startswith('//@ pragma Env'))
+    imports = 'import "Commons" as Product\n' if real_order else ''
+    entry.write_text(pragmas + '\n' + imports + FIXTURE.replace('GATE', REAL_GATE if real_order else GATE))
+    return entry
+
+
+def render_case(source, work, runtime, kind):
+    """One profile; shared starts two fixtures together, then observes a third seed."""
+    case = work / kind
+    case.mkdir()
+    profile = case / 'profile'
+    profile.mkdir()
+    env = isolated_profile(profile, home=True)
+    env.update(WAYLAND_DISPLAY='wayland-1', QSG_INFO='1', WINDOW_DISK_ROUNDS='20' if kind == 'shared' else '1')
+    env['XDG_RUNTIME_DIR'] = str(runtime)
+    target = runtime / ('atmosphera-' + pipeline_name())
+    # Each case has its own tmpfs target, while compositor and socket paths stay short.
+    if target.exists():
+        for file in target.iterdir():
+            file.unlink()
+    if kind in ('link', 'shared'):
+        run_link(source, env)
+    processes, handles, entries, logs = [], [], [], []
+    try:
+        for name in (('a', 'b') if kind == 'shared' else ('a',)):
+            entry = fixture_entry(source, case, name, kind == 'real-order')
+            log = case / (name + '.log')
+            handle = log.open('w')
+            processes.append(subprocess.Popen(['qs', '-n', '-p', str(entry), '--no-color'], env=env, stdout=handle, stderr=subprocess.STDOUT))
+            handles.append(handle)
+            entries.append(entry)
+            logs.append(log)
+        wait_for(lambda: all(f'WINDOW_DISK_DONE {env["WINDOW_DISK_ROUNDS"]}' in log.read_text() for log in logs), processes)
+        snapshots = [outcome(log.read_text(), profile / 'cache', target, kind, int(env['WINDOW_DISK_ROUNDS'])) for log in logs]
+        seed = []
+        if kind == 'shared':
+            entry = fixture_entry(source, case, 'c')
+            log = case / 'c.log'
+            handle = log.open('w')
+            third_env = dict(env, WINDOW_DISK_ROUNDS='0')
+            processes.append(subprocess.Popen(['qs', '-n', '-p', str(entry), '--no-color'], env=third_env, stdout=handle, stderr=subprocess.STDOUT))
+            handles.append(handle)
+            entries.append(entry)
+            logs.append(log)
+            wait_for(lambda: 'WINDOW_DISK_DONE 0' in log.read_text(), processes)
+            seed = [line for line in log.read_text().splitlines() if 'Attempting to seed pipeline cache' in line]
+        for entry in entries:
+            subprocess.run(['qs', '-p', str(entry), 'ipc', 'call', 'windowDisk', 'quit'], env=env,
+                           check=True, capture_output=True, timeout=min(10, remaining_budget()))
+        codes = [p.wait(timeout=min(10, remaining_budget())) for p in processes]
+        warnings = [line for log in logs for line in log.read_text().splitlines()
+                    if re.search(r'warn|error', line, re.I) and 'pipeline' in line.lower()]
+        return dict(case=kind, passed=all(row['passed'] for row in snapshots) and not any(codes)
+                    and not warnings and (kind != 'shared' or (len(snapshots[0]['memory_files']) == 1 and bool(seed))),
+                    shells=snapshots, exit_codes=codes, third_start_seed=seed, pipeline_warnings=warnings)
+    finally:
+        for process in processes:
+            if process.poll() is None:
+                process.terminate()
+                process.wait(timeout=5)
+        for handle in handles:
+            handle.close()
 
 
 def session(source, work):
-    """Own one headless compositor and an independent cache profile per case."""
+    """Keep the existing compositor, lifetime harness and machine-readable receipt."""
     assert os.getpid() != 1
     config = work / 'sway.conf'
     config.write_text('output HEADLESS-1 mode 640x480\nxwayland disable\n')
     compositor = None
     rows = []
+    runtime = Path(os.environ['XDG_RUNTIME_DIR'])
     try:
         with (work / 'compositor.log').open('w') as log:
-            compositor = subprocess.Popen(['sway', '--unsupported-gpu', '-c', str(config)],
-                                          stdout=log, stderr=subprocess.STDOUT)
-        end = time.monotonic() + min(15, remaining_budget())
-        runtime = Path(os.environ['XDG_RUNTIME_DIR'])
-        while not (runtime / 'wayland-1').is_socket():
-            assert compositor.poll() is None and time.monotonic() < end, 'private compositor startup failed'
-            time.sleep(.05)
-        for index, name in enumerate(ENTRIES):
-            for kind in CASES:
-                case = work / f'{index}-{kind}'
-                case.mkdir()
-                profile = case / 'profile'
-                profile.mkdir()
-                child_env = isolated_profile(profile, home=True)
-                child_env['WAYLAND_DISPLAY'] = 'wayland-1'
-                entry = case / 'shell.qml'
-                entry.write_text(pragma_lines(source / name, kind) + '\n' + FIXTURE)
-                result = subprocess.run(['qs', '-p', str(entry), '--no-color'], env=child_env,
-                                        capture_output=True, text=True, timeout=min(35, remaining_budget()))
-                text = result.stdout + result.stderr
-                (case / 'shell.log').write_text(text)
-                row = dict(entry=name, case=kind,
-                           **outcome(text, profile / 'cache', kind, result.returncode))
-                rows.append(row)
-                print(json.dumps(row), flush=True)
-        (work / 'cases.json').write_text(json.dumps(rows, indent=2) + '\n')
+            compositor = subprocess.Popen(['sway', '--unsupported-gpu', '-c', str(config)], stdout=log, stderr=subprocess.STDOUT)
+        wait_for(lambda: (runtime / 'wayland-1').is_socket(), [compositor])
+        for kind in CASES:
+            try:
+                row = render_case(source, work, runtime, kind)
+            except Exception as error:
+                row = dict(case=kind, passed=False, error=repr(error))
+            rows.append(row)
+            print(json.dumps(row), flush=True)
+            (work / 'cases.json').write_text(json.dumps(rows, indent=2) + '\n')
         return 0 if all(row['passed'] for row in rows) else 1
     finally:
         if compositor is not None and compositor.poll() is None:
@@ -181,7 +356,6 @@ def main():
     parser.add_argument('--session', action='store_true', help=argparse.SUPPRESS)
     add_execution_arguments(parser)
     args = parser.parse_args()
-    # The harness starts its child in the workspace; relative paths would move.
     args.source, args.workspace = args.source.resolve(), args.workspace.resolve()
     check_execution_paths(parser, args.workspace, source=args.source)
     virtual = subprocess.run(['systemd-detect-virt', '--vm'], capture_output=True, text=True, timeout=5)
@@ -190,27 +364,29 @@ def main():
     if args.session:
         return session(args.source, args.workspace)
     args.workspace.mkdir()
-    selftest(args.workspace)
-    profile = args.workspace / 'profile'
-    profile.mkdir()
-    env = without_compositors(isolated_profile(profile, home=True))
-    # Do not let a caller's diagnostic override make the negative control green.
-    for name in ('QSG_RHI_DISABLE_DISK_CACHE', 'QT_DISABLE_SHADER_DISK_CACHE', 'QT_QUICK_BACKEND'):
-        env.pop(name, None)
-    runtime = args.workspace / 'run'
-    runtime.mkdir(mode=0o700)
-    env.update(XDG_RUNTIME_DIR=str(runtime), QT_QPA_PLATFORM='wayland', QSG_RHI_BACKEND='opengl',
-               LIBGL_ALWAYS_SOFTWARE='1', WLR_BACKENDS='headless', WLR_RENDERER='pixman',
-               WLR_HEADLESS_OUTPUTS='1')
-    execution = run_harness(['dbus-run-session', '--', sys.executable, '-B', str(Path(__file__).resolve()),
-                             '--session', '--source', str(args.source), '--workspace', str(args.workspace)],
-                            args.workspace, env, args.budget)
-    cases = args.workspace / 'cases.json'
-    rows = json.loads(cases.read_text()) if cases.exists() else []
-    receipt = dict(passed=len(rows) == len(ENTRIES) * len(CASES) and all(row['passed'] for row in rows), cases=rows)
-    write_receipt(args.workspace, receipt, execution)
-    print(json.dumps(receipt, indent=2))
-    return 0 if receipt['passed'] else 1
+    runtime_parent = Path('/run/user') / str(os.getuid())
+    assert subprocess.check_output(['stat', '-f', '-c', '%T', str(runtime_parent)], text=True).strip() == 'tmpfs'
+    runtime = Path(tempfile.mkdtemp(prefix='wd-', dir=runtime_parent))
+    try:
+        units = selftest(args.source, args.workspace, runtime)
+        profile = args.workspace / 'profile'
+        profile.mkdir()
+        env = without_compositors(isolated_profile(profile, home=True))
+        for name in ('QSG_RHI_DISABLE_DISK_CACHE', 'QT_DISABLE_SHADER_DISK_CACHE', 'QT_QUICK_BACKEND'):
+            env.pop(name, None)
+        env.update(XDG_RUNTIME_DIR=str(runtime), QT_QPA_PLATFORM='wayland', QSG_RHI_BACKEND='opengl',
+                   LIBGL_ALWAYS_SOFTWARE='1', WLR_BACKENDS='headless', WLR_RENDERER='pixman', WLR_HEADLESS_OUTPUTS='1')
+        execution = run_harness(['dbus-run-session', '--', sys.executable, '-B', str(Path(__file__).resolve()),
+                                 '--session', '--source', str(args.source), '--workspace', str(args.workspace)],
+                                args.workspace, env, args.budget)
+        cases = args.workspace / 'cases.json'
+        rows = json.loads(cases.read_text()) if cases.exists() else []
+        receipt = dict(passed=len(rows) == len(CASES) and all(row['passed'] for row in rows + units), cases=rows, units=units)
+        write_receipt(args.workspace, receipt, execution)
+        print(json.dumps(receipt, indent=2))
+        return 0 if receipt['passed'] else 1
+    finally:
+        shutil.rmtree(runtime)
 
 
 if __name__ == '__main__':
