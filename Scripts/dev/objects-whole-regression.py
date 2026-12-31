@@ -103,7 +103,7 @@ ShellRoot {
     stdout: StdioCollector {
       onStreamFinished: {
         owner.fill();
-        console.log("REPORT" + JSON.stringify({ lost: owner.lost(), child: text.trim() === "True" }));
+        console.log("REPORT" + JSON.stringify({ lost: owner.lost(), child: text.trim() }));
         Qt.quit();
       }
     }
@@ -122,9 +122,10 @@ def outcome(log, case, exit_code):
     """The entry loses nothing, the control something, and no child program gets the variable."""
     reports = [json.loads(line.split(REPORT, 1)[1]) for line in log.splitlines() if REPORT in line]
     report = reports[0] if len(reports) == 1 else dict(lost=None, child=None)
+    # A child that prints nothing, because it failed, has not said that the variable is absent.
     lost = report['lost']
     right = lost == 0 if case == 'entry' else bool(lost)
-    return dict(passed=exit_code == 0 and right and report['child'] is False,
+    return dict(passed=exit_code == 0 and right and report['child'] == 'False',
                 lost=lost, creations=CREATIONS, child_has_variable=report['child'], exit_code=exit_code)
 
 
@@ -133,11 +134,12 @@ def selftest(work):
     entry.write_text(f'// text\n//@ pragma Env OTHER=1\n{LINE}\nimport Quickshell\n')
     assert pragma_lines(entry, 'entry') == f'//@ pragma Env OTHER=1\n{LINE}'
     assert pragma_lines(entry, 'no-line') == '//@ pragma Env OTHER=1'
-    whole, lost, leaked = (f'DEBUG qml: {REPORT}{json.dumps(report)}\n' for report in (
-        dict(lost=0, child=False), dict(lost=2, child=False), dict(lost=0, child=True)))
+    whole, lost, leaked, silent = (f'DEBUG qml: {REPORT}{json.dumps(report)}\n' for report in (
+        dict(lost=0, child='False'), dict(lost=2, child='False'), dict(lost=0, child='True'), dict(lost=0, child='')))
     assert outcome(whole, 'entry', 0)['passed'] and outcome(lost, 'no-line', 0)['passed']
     assert not outcome(lost, 'entry', 0)['passed'] and not outcome(whole, 'no-line', 0)['passed']
     assert not outcome(leaked, 'entry', 0)['passed'] and not outcome(whole, 'entry', 1)['passed']
+    assert not outcome(silent, 'entry', 0)['passed']
     assert not outcome('', 'entry', 0)['passed'] and not outcome('', 'no-line', 0)['passed']
     print('PASS oracle-and-pragma-unit-controls', flush=True)
 
