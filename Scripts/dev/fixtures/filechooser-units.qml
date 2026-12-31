@@ -504,7 +504,8 @@ ShellRoot {
       id: embeddedWindow
       readonly property string currentPath: browserLoader.item?.currentPath ?? ""
       readonly property bool active: browserLoader.Window.active
-      readonly property var browserControls: Array.from(browserLoader.item?.children[0]?.children ?? [])
+      readonly property string focusedControl: contentItem.Window.activeFocusItem?.Accessible.name ?? ""
+      readonly property var browserControls: Array.from(browserLoader.item?.children ?? []).reduce((items, item) => items.concat(Array.from(item.children ?? [])), [])
       readonly property var header: browserControls.find(item => typeof item.pathState === "function") ?? null
       readonly property var listing: browserControls.find(item => typeof item.focusNavigation === "function") ?? null
       property alias input: input
@@ -561,9 +562,13 @@ ShellRoot {
       width: 1200
       request: ({
                   browser: fileBrowser,
-                  viewMode: "grid"
+                  viewMode: "grid",
+                  viewSettings: breadcrumbViewSettings
                 })
     }
+  }
+  FileViewSettings {
+    id: breadcrumbViewSettings
   }
   FileSelection {
     id: selection
@@ -699,6 +704,33 @@ print(count)
     });
     step(() => embeddedPresentation.item.active, function () {
       const view = embeddedPresentation.item;
+      same("folder-browser.view-closed-geometry", view.header.viewControls(view.contentItem), []);
+      view.header.toggleViewOptions();
+    });
+    step(() => embeddedPresentation.item.header.viewOptionsOpen, function () {
+      const view = embeddedPresentation.item;
+      const controls = view.header.viewControls(view.contentItem);
+      report("folder-browser.view-controls", ["Grid view", "Compact view", "List view", "Zoom", "Sort by", "Thumbnails", "Show hidden files"].every(name => controls.some(c => c.name === name)), controls);
+      same("folder-browser.view-initial-focus", view.focusedControl, "List view");
+      // Public popup toggle closes, and must not leave its controls in geometry.
+      view.header.toggleViewOptions();
+    });
+    step(() => !embeddedPresentation.item.header.viewOptionsOpen, function () {
+      const view = embeddedPresentation.item;
+      same("folder-browser.view-toggle-focus-return", view.focusedControl, "View");
+      same("folder-browser.view-hidden-geometry", view.header.viewControls(view.contentItem), []);
+      view.header.toggleViewOptions();
+    });
+    step(() => embeddedPresentation.item.header.viewOptionsOpen, function () {
+      const view = embeddedPresentation.item;
+      view.header.dismissViewOptions();
+      same("folder-browser.view-dismiss", [view.header.viewOptionsOpen, view.focusedControl, view.escapeCount], [false, "View", 0]);
+      view.header.toggleViewOptions();
+    });
+    step(() => embeddedPresentation.item.header.viewOptionsOpen, function () {
+      const view = embeddedPresentation.item;
+      view.input.keyClick(Qt.Key_Escape, Qt.NoModifier, 0);
+      same("folder-browser.view-Escape", [view.header.viewOptionsOpen, view.focusedControl, view.escapeCount], [false, "View", 0]);
       view.header.editPath(root.base + "/");
       same("folder-browser.location-key-delivered", view.input.keyClick(Qt.Key_F, Qt.NoModifier, 0), true);
     });

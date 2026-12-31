@@ -138,8 +138,12 @@ def main():
         command(["ydotool", "key", "29:1", "42:1", "49:1", "49:0", "42:0", "29:0"])
         return wait(lambda s: s["creatingFolder"] and s["focusedControl"] == "Folder name")
     def click_header(label):
+        view_control = label in ("Grid view", "Compact view", "List view", "Reverse sort order")
+        if view_control and not state()["views"]["optionsOpen"]:
+            focus("View"); key(28)
+            wait(lambda s: s["views"]["optionsOpen"])
         s = state(); g = s["layoutGeometry"]
-        button = next(c for c in g["header"] if c.get("name") == label)
+        button = next(c for c in (s["views"]["controls"] if view_control else g["header"]) if c.get("name") == label)
         x = int((1280 - g["width"]) / 2 + button["x"] + button["width"] / 2)
         y = int((800 - g["height"]) / 2 + button["y"] + button["height"] / 2)
         command(["ydotool", "click", x, y, 272, 0])
@@ -231,10 +235,13 @@ def main():
         wait(lambda s: s["count"] == 85)
         # This case must put the new folder below the viewport regardless of
         # preferences saved by earlier successful chooser requests.
+        focus("View"); key(28)
+        wait(lambda s: s["views"]["optionsOpen"])
         focus("Sort by"); key(57); key(102); key(28)
         if state()["descending"]:
             click_header("Reverse sort order")
         wait(lambda s: s["sort"] == "name" and not s["descending"])
+        key(1)
         ipc("focusListing")
         new_folder(); command(["ydotool", "type", "Final folder"])
         command(["grim", evidence / "new-folder-editor.png"])

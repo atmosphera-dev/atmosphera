@@ -17,8 +17,9 @@ RowLayout {
     text: part.name,
     path: part.path
   }))
-  readonly property bool dropdownValuesFit: !sortMenu.valueElided
-  readonly property bool transientOpen: pathField.completionOpen || crumbs.menuOpen
+  readonly property bool dropdownValuesFit: viewOptions.valuesFit
+  readonly property bool viewOptionsOpen: viewOptions.visible
+  readonly property bool transientOpen: viewOptionsOpen || pathField.completionOpen || crumbs.menuOpen
   signal listingFocusRequested
   spacing: Style.marginXS
 
@@ -50,14 +51,25 @@ RowLayout {
       menuGeometry: crumbs.menuGeometry()
     };
   }
+  function viewControls(target) {
+    return viewOptions.geometry(target);
+  }
+  function dismissViewOptions() {
+    viewOptions.dismiss();
+  }
+  function toggleViewOptions() {
+    viewOptions.toggle();
+  }
   function focusFilter(initial) {
     if (!editFilter)
       return;
+    viewOptions.close();
     if (initial !== undefined)
       editFilter(request.browser.filterText + initial);
     filterField.inputItem.forceActiveFocus();
   }
   function editPath(initial) {
+    viewOptions.close();
     pathField.visible = true;
     pathField.text = initial === undefined ? request.browser.currentPath : initial;
     pathField.inputItem.forceActiveFocus();
@@ -65,6 +77,10 @@ RowLayout {
       pathField.inputItem.selectAll();
   }
   function dismissTransient() {
+    if (viewOptions.visible) {
+      dismissViewOptions();
+      return;
+    }
     pathField.dismissCompletion();
     crumbs.dismissMenu();
   }
@@ -177,66 +193,25 @@ RowLayout {
     tooltipText: I18n.tr("widgets.file-picker.refresh")
     onClicked: root.request.browser.refresh()
   }
-  ChooserComboBox {
-    id: sortMenu
-    Layout.fillWidth: true
-    Layout.minimumWidth: compactWidth
-    Layout.maximumWidth: implicitWidth
-    minimumWidth: 150
-    accessibleName: I18n.tr("widgets.file-picker.sort-by")
-    model: [
-      {
-        key: "name",
-        name: I18n.tr("widgets.file-picker.name")
-      },
-      {
-        key: "size",
-        name: I18n.tr("widgets.file-picker.size")
-      },
-      {
-        key: "type",
-        name: I18n.tr("widgets.file-picker.type")
-      },
-      {
-        key: "modified",
-        name: I18n.tr("widgets.file-picker.modified")
-      }
-    ]
-    currentKey: root.request.browser.sortKey
-    onSelected: key => root.request.browser.sortKey = key
-  }
   ChooserButton {
-    icon: root.request.browser.sortDescending ? "sort-descending" : "sort-ascending"
+    id: viewButton
+    readonly property var layoutIcons: ({
+                                          grid: Icon.filepickerLayoutGrid,
+                                          compact: "columns-3",
+                                          list: Icon.filepickerList
+                                        })
+    icon: layoutIcons[root.request.viewMode]
     tooltipApi: root.tooltipApi
-    tooltipText: I18n.tr("widgets.file-picker.reverse-sort")
-    onClicked: root.request.browser.sortDescending = !root.request.browser.sortDescending
-  }
-  ChooserButton {
-    icon: Icon.filepickerEye
-    tooltipApi: root.tooltipApi
-    tooltipText: I18n.tr("widgets.file-picker.show-hidden")
-    textColor: root.request.browser.showHidden ? AtmoColor.mPrimary : AtmoColor.mOnSurfaceVariant
-    onClicked: root.request.browser.showHidden = !root.request.browser.showHidden
-  }
-  ChooserButton {
-    icon: Icon.filepickerLayoutGrid
-    tooltipApi: root.tooltipApi
-    tooltipText: I18n.tr("widgets.file-picker.grid-view")
-    textColor: root.request.viewMode === "grid" ? AtmoColor.mPrimary : AtmoColor.mOnSurfaceVariant
-    onClicked: root.request.viewMode = "grid"
-  }
-  ChooserButton {
-    icon: "columns-3"
-    tooltipApi: root.tooltipApi
-    tooltipText: I18n.tr("widgets.file-picker.compact-view")
-    textColor: root.request.viewMode === "compact" ? AtmoColor.mPrimary : AtmoColor.mOnSurfaceVariant
-    onClicked: root.request.viewMode = "compact"
-  }
-  ChooserButton {
-    icon: Icon.filepickerList
-    tooltipApi: root.tooltipApi
-    tooltipText: I18n.tr("widgets.file-picker.list-view")
-    textColor: root.request.viewMode === "list" ? AtmoColor.mPrimary : AtmoColor.mOnSurfaceVariant
-    onClicked: root.request.viewMode = "list"
+    tooltipText: I18n.tr("widgets.file-picker.view")
+    onClicked: root.toggleViewOptions()
+    FileViewOptions {
+      id: viewOptions
+      parent: viewButton
+      request: root.request
+      tooltipApi: root.tooltipApi
+      returnFocus: viewButton
+      x: viewButton.width - width
+      y: viewButton.height
+    }
   }
 }

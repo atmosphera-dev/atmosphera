@@ -7,28 +7,10 @@ ColumnLayout {
   id: root
   property var tooltipApi: null
   required property var request
-  property bool resizeAvailable: true
-  signal resizeRequested(real dx, real dy)
   readonly property bool selectionCountVisible: selectionCount.visible
   readonly property bool dropdownValuesFit: !filterMenu.visible || !filterMenu.valueElided
   Layout.fillHeight: false
   spacing: Style.marginM
-  function viewControls() {
-    var origin = viewBar.mapToItem(root, 0, 0);
-    return viewBar.controls().map(c => Object.assign({}, c, {
-                                                       x: c.x + origin.x,
-                                                       y: c.y + origin.y
-                                                     }));
-  }
-  function resizeGeometry() {
-    var r = viewBar.resizeGeometry(), p = viewBar.mapToItem(root, 0, 0);
-    return {
-      x: r.x + p.x,
-      y: r.y + p.y,
-      width: r.width,
-      height: r.height
-    };
-  }
 
   // Geometry is exposed by the component, without consumers reaching inside.
   function controlGeometry() {
@@ -102,13 +84,5 @@ ColumnLayout {
       visible: !root.request.busy
       onClicked: root.request.accept()
     }
-  }
-  FileViewControls {
-    id: viewBar
-    tooltipApi: root.tooltipApi
-    Layout.fillWidth: true
-    settings: root.request.viewSettings
-    resizeAvailable: root.resizeAvailable
-    onResizeRequested: (dx, dy) => root.resizeRequested(dx, dy)
   }
 }

@@ -52,22 +52,19 @@ PanelWindow {
   }
   function viewState() {
     var view = listing.viewState(panel), settings = request.viewSettings;
-    var r = footer.resizeGeometry();
-    var p = footer.mapToItem(panel, 0, 0);
+    var r = resizeGrip.mapToItem(panel, 0, 0, resizeGrip.width, resizeGrip.height);
     return Object.assign(view, {
                            dialogWidth: settings.dialogWidth,
                            dialogHeight: settings.dialogHeight,
                            preferences: settings.snapshot(),
                            resize: {
-                             x: r.x + p.x,
-                             y: r.y + p.y,
+                             x: r.x,
+                             y: r.y,
                              width: r.width,
                              height: r.height
                            },
-                           controls: footer.viewControls().map(c => Object.assign({}, c, {
-                                                                                    x: c.x + p.x,
-                                                                                    y: c.y + p.y
-                                                                                  }))
+                           optionsOpen: header.viewOptionsOpen,
+                           controls: header.viewControls(panel)
                          });
   }
   readonly property size minimumPanelSize: Qt.size(Math.ceil(contentLayout.Layout.minimumWidth), Math.ceil(contentLayout.Layout.minimumHeight))
@@ -198,7 +195,8 @@ PanelWindow {
       listing: rect(listing),
       entries: listing.controlGeometry(),
       footer: controls(footer, footer.controlGeometry()),
-      viewControls: controls(footer, footer.viewControls()),
+      footerFrame: rect(footer),
+      viewControls: header.viewControls(panel),
       band: appOptions.visible ? controls(appOptions, appOptions.controlGeometry()) : [],
       rail: rect(rail)
     };
@@ -219,7 +217,9 @@ PanelWindow {
       return header.breadcrumbGeometry();
     }
       function dismissLayer() {
-      if (rail.menuOpen) {
+      if (header.viewOptionsOpen) {
+      header.dismissViewOptions();
+    } else if (rail.menuOpen) {
       rail.dismissMenu();
     } else if (listing.contextOpen) {
       listing.dismissContext();
@@ -521,10 +521,17 @@ PanelWindow {
       Layout.fillWidth: true
       Layout.margins: Style.marginL
       request: root.request
-      resizeAvailable: !root.quickLookOpen && !root.request.pendingReplace && !root.deleteConfirmOpen
-      onResizeRequested: (dx, dy) => root.resizePanel(dx, dy)
       enabled: !root.quickLookOpen && !root.request.pendingReplace
     }
+    }
+      FileDialogResizeGrip {
+      id: resizeGrip
+      anchors.right: parent.right
+      anchors.bottom: parent.bottom
+      width: Style.marginL
+      height: width
+      visible: !root.quickLookOpen && !root.request.pendingReplace && !root.deleteConfirmOpen
+      onResizeRequested: (dx, dy) => root.resizePanel(dx, dy)
     }
       FileDeleteConfirmation {
       id: deleteOverlay

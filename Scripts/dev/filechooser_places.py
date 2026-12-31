@@ -56,11 +56,14 @@ def exercise(runtime, evidence, command, ipc, state, wait, check, open_request, 
     command(["grim", evidence / "places-favorites.png"])
 
     def header(name):
+        focus("View"); key(28)
+        wait(lambda s: s["views"]["optionsOpen"])
         s = state(); g = s["layoutGeometry"]
-        rect = next(c for c in g["header"] if c.get("name") == name)
+        rect = next(c for c in s["views"]["controls"] if c.get("name") == name)
         command(["ydotool", "click", int((1280-g["width"])/2+rect["x"]+rect["width"]/2),
                  int((800-g["height"])/2+rect["y"]+rect["height"]/2), 272, 0])
         command(["ydotool", "move", 5, 5])
+        key(1)
 
     for name, mode in [("Grid view", "grid"), ("List view", "list"), ("Compact view", "compact")]:
         header(name); ipc("focusListing"); key(107); key(105, 42)

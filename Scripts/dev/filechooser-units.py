@@ -298,6 +298,8 @@ def main():
     required.update(f"operations.destroy-settled-{i}" for i in range(8))
     required.update("folder-browser." + case for case in ("start", "directory-activation", "location", "file-activation",
                     "view-mode", "reject-file-location", "navigation-clears-error", "presentation-starts", "instance-api"))
+    required.update("folder-browser." + case for case in ("view-closed-geometry", "view-controls", "view-initial-focus",
+                    "view-toggle-focus-return", "view-hidden-geometry", "view-dismiss", "view-Escape"))
     required.update("folder-browser." + case for case in ("location-key-delivered", "escape-dismisses-completion",
                     "escape-restores-listing", "escape-reaches-host", "return-submits-location"))
     required.add("tooltip.owner-lifetime")

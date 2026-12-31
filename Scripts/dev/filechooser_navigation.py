@@ -16,9 +16,15 @@ def exercise(runtime, evidence, command, ipc, state, wait, check, open_request, 
         # A view-only user action must not persist that incidental sort when an
         # accepting selection-intent scenario completes the request.
         g = state()["layoutGeometry"]
-        button = next(c for c in g["header"] if c.get("name") == ("Grid view" if view == "grid" else "List view"))
+        button = next(c for c in g["header"] if c.get("name") == "View")
         command(["ydotool", "click", int((1280-g["width"])/2+button["x"]+button["width"]/2),
                  int((800-g["height"])/2+button["y"]+button["height"]/2), 272, 0])
+        wait(lambda s: s["views"]["optionsOpen"])
+        g = state()["layoutGeometry"]
+        button = next(c for c in state()["views"]["controls"] if c["name"] == ("Grid view" if view == "grid" else "List view"))
+        command(["ydotool", "click", int((1280-g["width"])/2+button["x"]+button["width"]/2),
+                 int((800-g["height"])/2+button["y"]+button["height"]/2), 272, 0])
+        key(1)
         command(["ydotool", "move", 5, 5])
         ipc("focusListing")
         return wait(lambda s: s["ready"] and s["view"] == view and len(s["layoutGeometry"]["entries"]["tiles"]) >= 3)
@@ -126,7 +132,7 @@ def exercise(runtime, evidence, command, ipc, state, wait, check, open_request, 
 
         opened(view, large, False); click(0); band()
         check(view + "-single-no-band-accumulation", lambda s: len(s["selected"]) == 1 and not s["settled"])
-        focus("Sort by"); key(35, 29)
+        focus("View"); key(35, 29)
         check(view + "-hidden-shortcut-dialog-scoped", lambda s: s["hidden"])
         key(35, 29)
         ipc("failFolder"); wait(lambda s: bool(s["error"]))

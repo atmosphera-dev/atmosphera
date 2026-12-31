@@ -68,7 +68,17 @@ class PresentationTest(unittest.TestCase):
         self.assertEqual(first, second)
 
 
+    def test_tab_cycle_reaches_controls_after_many_places_and_ancestors(self):
+        names = [f"Place {index}" for index in range(40)] + ["View", "File type", "Upload", "Place 0"]
+        observed = iter(names)
+        controls = driver["tab_cycle"](lambda key: self.assertEqual(key, "Tab"),
+                                       lambda: dict(focus="control", focusedControl=next(observed)))
+        self.assertEqual([c["name"] for c in controls], names[:-1])
 
+    def test_tab_cycle_terminates_if_tab_does_not_move(self):
+        controls = driver["tab_cycle"](lambda key: None,
+                                       lambda: dict(focus="control", focusedControl="Cancel"))
+        self.assertEqual(controls, [dict(focus="control", name="Cancel")])
 
 
 if __name__ == "__main__":

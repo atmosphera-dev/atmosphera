@@ -49,6 +49,18 @@ def preview_pixel_sample(command, snapshot, path):
         return hashlib.sha256(image.convert("RGBA").tobytes()).hexdigest()
 
 
+def tab_cycle(key, state):
+    """Follow the actual focus cycle, regardless of places or breadcrumb count."""
+    controls = []
+    while True:
+        key("Tab")
+        snapshot = state()
+        control = {"focus": snapshot["focus"], "name": snapshot["focusedControl"]}
+        if controls and control == controls[0]:
+            return controls
+        controls.append(control)
+
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -302,13 +314,26 @@ def main():
         wait(lambda s: s["settled"])
         check("enter-file-accept", lambda s: s["replies"][0]["response"] == 0 and s["replies"][0]["results"]["uris"][0].endswith("Field%20notes.md"))
         open_mode()
-        controls = []
-        for _ in range(30):
-            key("Tab")
-            s = state()
-            controls.append({"focus": s["focus"], "name": s["focusedControl"]})
-        cases.append({"case": "tab-traversal", "pass": all(any(c["name"] == label for c in controls) for label in ["Cancel", "Upload", "File type", "Sort by", "Quality", "Keep metadata", "Grid view", "List view"]), "controls": controls})
+        controls = tab_cycle(key, state)
+        cases.append({"case": "tab-traversal", "pass": all(any(c["name"] == label for c in controls) for label in ["Cancel", "Upload", "File type", "Quality", "Keep metadata", "View"]), "controls": controls})
         assert cases[-1]["pass"]
+        focus("View"); key("Return")
+        wait(lambda s: s["views"]["optionsOpen"])
+        view_controls = []
+        expected = {c["name"] for c in state()["views"]["controls"]}
+        for _ in range(len(expected)):
+            key("Tab")
+            view_controls.append(state()["focusedControl"])
+        check("view-tab-contained", lambda s: s["views"]["optionsOpen"] and set(view_controls) == expected)
+        reverse_controls = []
+        for _ in range(len(expected)):
+            key("Tab", "shift")
+            reverse_controls.append(state()["focusedControl"])
+        check("view-backtab-contained", lambda s: s["views"]["optionsOpen"] and set(reverse_controls) == expected)
+        focus("Sort by"); key("space"); key("Escape")
+        check("view-sort-first-escape", lambda s: s["views"]["optionsOpen"] and s["focusedControl"] == "Sort by")
+        key("Escape")
+        check("view-escape-focus-return", lambda s: not s["views"]["optionsOpen"] and s["focusedControl"] == "View" and not s["settled"])
         focus("File type")
         key("space")
         key("Down")

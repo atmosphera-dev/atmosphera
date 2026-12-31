@@ -173,6 +173,16 @@ def main():
             wait(lambda s: s["ready"] and s["nativeActive"] and not s["settled"]
                  and s["focus"] == ("name" if method == "save" else "listing"))
 
+        def open_view():
+            if not state()["views"]["optionsOpen"]:
+                focus("View"); key(28)
+                wait(lambda s: s["views"]["optionsOpen"])
+
+        def close_view():
+            key(1)
+            wait(lambda s: not s["views"]["optionsOpen"])
+            check("AT-SPI-View-Escape-focus-return", focused("View", "button") and not state()["settled"])
+
         dump("initial-tree")
         if args.inspect:
             complete = True
@@ -202,8 +212,22 @@ def main():
         Path(state()["selected"][0]).unlink()
         wait(lambda s: s["count"] == 10 and s["cursor"] == -1)
         check("AT-SPI-removed-cursor-focus-returns-to-list", focused("Files", "list"))
+        open_view()
+        popup_names = {c["name"] for c in state()["views"]["controls"]}
+        visited = []
+        for _ in range(len(popup_names)):
+            key(15)
+            visited.append(state()["focusedControl"])
+            assert any(row["focused"] and row["showing"] and row["sensitive"] for row in tree())
+        check("AT-SPI-View-Tab-contained", set(visited) == popup_names and state()["views"]["optionsOpen"])
+        for _ in range(len(popup_names)):
+            key(15, 42)
+            assert state()["focusedControl"] in popup_names
+        check("AT-SPI-View-Backtab-contained", state()["views"]["optionsOpen"])
         focus("Sort by"); key(57); key(108); key(1)
         check("AT-SPI-combo-focus-return", focused("Sort by", "combo box"))
+        check("AT-SPI-sort-Escape-keeps-View", state()["views"]["optionsOpen"])
+        close_view()
         # Tab order is traversed in both directions through real native input.
         open_request("open", multiple=True)
         key(15)
@@ -300,9 +324,12 @@ def main():
         check("preview-Tab-contained", any(row["focused"] and row["name"] == "Close" and "Empty" in row["ancestors"] for row in tree()))
         key(1)
         check("AT-SPI-preview-focus-return", state()["focus"] == "listing" and focused(state()["name"], "list item"))
+        open_view()
         focus("Compact view"); key(28)
+        close_view()
         ipc("focusListing"); key(102); key(108)
         check("AT-SPI-compact-current-item-focus", state()["view"] == "compact" and focused(state()["name"], "list item"))
+        open_view()
         focus("Zoom")
         check("AT-SPI-zoom-named-slider", focused("Zoom", "slider"))
         key(107)
@@ -311,6 +338,7 @@ def main():
         focus("Thumbnails"); key(57)
         check("AT-SPI-thumbnail-toggle", focused("Thumbnails", "check box") and not state()["views"]["thumbnails"])
         focus("List view"); key(28)
+        close_view()
         focus("Name column width"); before = state()["columnGeometry"]["header"][1]; key(106)
         check("AT-SPI-column-resizer-keyboard", focused("Name column width") and state()["columnGeometry"]["header"][1] > before)
         focus("Dialog size"); before = state()["layoutGeometry"]["height"]; key(103)

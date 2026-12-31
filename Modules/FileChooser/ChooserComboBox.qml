@@ -13,6 +13,27 @@ ComboBox {
   readonly property real compactWidth: Math.ceil(Math.max(0, ...(model || []).map(item => labelMetrics.advanceWidth(item.name)))) + indicator.implicitWidth + Style.margin2L
   readonly property bool valueElided: valueLabel.truncated
   signal selected(string key)
+  function popupGeometry(target) {
+    if (!popup.visible)
+      return [];
+    var result = [];
+    for (var i = 0; i < count; i++) {
+      var item = menu.itemAtIndex(i);
+      if (!item)
+        continue;
+      var r = item.mapToItem(target, 0, 0, item.width, item.height);
+      result.push({
+                    name: model[i].name,
+                    key: model[i].key,
+                    row: "options",
+                    x: r.x,
+                    y: r.y,
+                    width: r.width,
+                    height: r.height
+                  });
+    }
+    return result;
+  }
   FontMetrics {
     id: labelMetrics
     font: valueLabel.font
