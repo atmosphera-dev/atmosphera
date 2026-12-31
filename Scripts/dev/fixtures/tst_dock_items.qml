@@ -78,6 +78,12 @@ TestCase {
     compare(Items.toggleApp(items, "", resolve), items);
   }
 
+  function test_parse_position() {
+    for (const [text, place] of [["1", 0], ["3", 2], ["5", 4], ["6", 4], ["99999999999999999999", 4], ["0", -1], ["-1", -1], ["01", -1], ["1.5", -1], ["1e3", -1], [" 1", -1], ["one", -1], ["", -1], [undefined, -1]])
+      compare(Items.parsePosition(text, 4), place, "'" + text + "'");
+    compare(Items.parsePosition("2", 0), 0);
+  }
+
   function rows(...names) {
     return names.map(name => ({
       appId: name

@@ -55,6 +55,12 @@ function newSeparator(items) {
   return "separator:" + number;
 }
 
+// The place, counted from 0, that a position counted from 1 names, or -1 for anything
+// else. Past the end of `count` items is the end.
+function parsePosition(text, count) {
+  return /^[1-9]\d*$/.test(text) ? Math.min(Number(text) - 1, count) : -1;
+}
+
 // The items in the order of these rows, which show separators too.
 function arranged(items, rows, resolveId) {
   return DesktopIdentity.orderPins(items, rows, identities(resolveId));

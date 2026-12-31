@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """The dock's items changed from everywhere else, on the guest's niri session. Run only in the assigned VM.
 
-The launcher and the settings page of a copy of the shell are used with a real pointer. Each change has
-to show in the dock, and to be there after a restart.
+The launcher and the settings page of a copy of the shell are used with a real pointer, its IPC through
+the atmosphera command. Each change has to show in the dock, and to be there after a restart.
 """
 import importlib.util
 import json
@@ -154,6 +154,63 @@ def from_the_settings(session):
     session.until(lambda now: not now['settings'], 'the settings page closing')
 
 
+def atmosphera(shell, *words):
+    """What `atmosphera ipc dock ...` prints, and its exit code."""
+    done = subprocess.run(['bash', shell / 'Scripts/bash/atmosphera', 'ipc', 'dock', *words], text=True, capture_output=True, timeout=30)
+    return done.stdout.removesuffix('\n'), done.returncode
+
+
+def from_the_command_line(session, shell):
+    """Every call, what it says and what the dock shows then."""
+    one, two, three, first, second = *APPS[:3], 'separator:1', 'separator:2'
+    session.configure(pinnedApps=[])
+    for words, items, said in (
+            (['list'], [], ''),
+            (['add', one], [one], 'ok'),
+            # With the suffix, in another case, and one that is there already
+            (['add', f'{two}.desktop'], [one, two], 'ok'),
+            (['add', one.upper()], [one, two], 'ok'),
+            (['addAt', three, '1'], [three, one, two], 'ok'),
+            (['addAt', three, '2'], [one, three, two], 'ok'),
+            (['addSeparator'], [one, three, two, first], first),
+            (['addSeparatorAt', '2'], [one, second, three, two, first], second),
+            (['list'], [one, second, three, two, first], '\n'.join([one, second, three, two, first])),
+            (['move', first, '1'], [first, one, second, three, two], 'ok'),
+            (['move', f'{one}.desktop', '4'], [first, second, three, one, two], 'ok'),
+            # Past the end is the end
+            (['move', second, '99'], [first, three, one, two, second], 'ok'),
+            (['addAt', APPS[3], '99'], [first, three, one, two, second, APPS[3]], 'ok'),
+            (['remove', first], [three, one, two, second, APPS[3]], 'ok'),
+            (['remove', f'{APPS[3]}.desktop'], [three, one, two, second], 'ok'),
+            (['addSeparator'], [three, one, two, second, first], first)):
+        answer = atmosphera(shell, *words)
+        assert answer == (said, 0), (words, answer)
+        has(session, items)
+    writes = session.state()['writes']
+    for words, reason in (
+            (['add', 'no-such-app'], "no installed app is named 'no-such-app'"),
+            (['add', first], f"no installed app is named '{first}'"),
+            (['add'], "no installed app is named ''"),
+            (['addAt', 'no-such-app', '1'], "no installed app is named 'no-such-app'"),
+            (['addAt', APPS[4], '0'], "'0' is not a position (1 is the first)"),
+            (['addAt', APPS[4], 'first'], "'first' is not a position (1 is the first)"),
+            (['addAt', APPS[4]], "'' is not a position (1 is the first)"),
+            (['addSeparatorAt', '-1'], "'-1' is not a position (1 is the first)"),
+            (['remove', APPS[4]], f"'{APPS[4]}' is not in the dock"),
+            (['remove', 'separator:7'], "'separator:7' is not in the dock"),
+            (['move', APPS[4], '1'], f"'{APPS[4]}' is not in the dock"),
+            (['move', one, '1.5'], "'1.5' is not a position (1 is the first)")):
+        answer = atmosphera(shell, *words)
+        assert answer == ('error: ' + reason, 1), (words, answer)
+    has(session, items)
+    assert session.state()['writes'] == writes, 'a refused call wrote the list'
+    # Items can be changed while there is no dock
+    session.ipc('configure', json.dumps(dict(dock=dict(enabled=False))))
+    assert atmosphera(shell, 'remove', first) == ('ok', 0) and atmosphera(shell, 'list') == ('\n'.join([three, one, two, second]), 0)
+    assert atmosphera(shell, 'toggle') == ('', 0)
+    has(session, [three, one, two, second])
+
+
 def inside(shell, work):
     session = dock.Session(shell, work)
     try:
@@ -162,6 +219,8 @@ def inside(shell, work):
             session.passed(f'the {view} of the launcher keeps an app in the dock and removes it, beside its own pin')
         from_the_settings(session)
         session.passed('the settings page adds, moves and removes items')
+        from_the_command_line(session, shell)
+        session.passed('every IPC call says what it did, does that in the dock, and refuses the rest')
         items = [APPS[2], 'separator:2', APPS[0], 'separator:1']
         session.configure(pinnedApps=items)
         wait_for(lambda: session.stored('pinnedApps') == items, 'the items being stored')
