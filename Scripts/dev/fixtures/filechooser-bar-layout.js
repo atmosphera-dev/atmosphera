@@ -1,8 +1,17 @@
 .import "../../../Modules/FileChooser/FileChooserLayout.js" as Layout
 .import "../../../Services/Files/FilePaths.js" as Paths
 
+// FloatingWindow's implicit size requests a native configure; the old child
+// sizes can remain nonzero until the compositor applies that request.
+function nativeSizeReady(window) {
+  return window.width === window.implicitWidth && window.height === window.implicitHeight;
+}
+
 function build(root) {
   root.step(() => true, function() {
+    root.same("bar-window.waits-for-width", nativeSizeReady({width: 1000, height: 600, implicitWidth: 800, implicitHeight: 600}), false);
+    root.same("bar-window.waits-for-height", nativeSizeReady({width: 800, height: 480, implicitWidth: 800, implicitHeight: 600}), false);
+    root.same("bar-window.configured", nativeSizeReady({width: 800, height: 600, implicitWidth: 800, implicitHeight: 600}), true);
     root.same("bar-summary.empty", Layout.selectionSummary([]), {count: 0, bytes: null});
     root.same("bar-summary.two-files", Layout.selectionSummary([{size: 1024}, {size: 3584}]), {count: 2, bytes: 4608});
     root.same("bar-summary.zero-is-known", Layout.selectionSummary([{size: 0}]), {count: 1, bytes: 0});

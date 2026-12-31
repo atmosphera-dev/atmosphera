@@ -10,6 +10,7 @@ ComboBox {
   property string currentKey: ""
   property string accessibleName: ""
   property real minimumWidth: 150
+  property Item popupBounds: Overlay.overlay
   readonly property real compactWidth: Math.ceil(Math.max(0, ...(model || []).map(item => labelMetrics.advanceWidth(item.name)))) + indicator.implicitWidth + Style.margin2L
   readonly property bool valueElided: valueLabel.truncated
   signal selected(string key)
@@ -74,21 +75,22 @@ ComboBox {
   delegate: ItemDelegate {
     required property var modelData
     required property int index
-    width: root.width - Style.margin2M
+    width: menu.width
     highlighted: root.highlightedIndex === index
     Accessible.name: modelData.name
     contentItem: NText {
       text: modelData.name
       pointSize: Style.fontSizeM
+      elide: Text.ElideRight
     }
     background: Rectangle {
       radius: Style.iRadiusXS
       color: parent.highlighted ? Qt.alpha(AtmoColor.mPrimary, 0.18) : "transparent"
     }
   }
-  popup: Popup {
-    y: root.height
-    width: root.width
+  popup: ChooserPopup {
+    popupBounds: root.popupBounds
+    implicitWidth: root.width
     padding: Style.marginM
     implicitHeight: Math.min(menu.contentHeight, 240 * Style.uiScaleRatio) + Style.margin2M
     contentItem: ListView {

@@ -31,6 +31,8 @@ from filechooser_operations import exercise as exercise_operations
 from filechooser_views import exercise as exercise_views
 from filechooser_places import exercise as exercise_places
 from filechooser_places import exercise_drop
+from filechooser_overlay import exercise as exercise_overlay
+from filechooser_narrow import exercise as exercise_narrow
 
 
 def layout_fits(s):
@@ -38,9 +40,15 @@ def layout_fits(s):
     def inside(rect, width, height):
         return (rect["width"] >= 0 and rect["height"] >= 0 and rect["x"] >= -.5 and rect["y"] >= -.5
                 and rect["x"] + rect["width"] <= width + .5 and rect["y"] + rect["height"] <= height + .5)
-    controls = [*g["header"], g["listing"], g["rail"], *g["footer"], *g.get("viewControls", []), *g.get("band", [])]
+    controls = [*g["header"], g["listing"], *([g["rail"]] if g.get("railVisible", True) else []),
+                *g["footer"], *g.get("viewControls", []), *([g["bandViewport"]] if g.get("bandViewport") else [])]
     viewport = g["entries"]["viewport"]
     return (all(inside(rect, g["width"], g["height"]) for rect in controls)
+            # The app-owned band is clipped vertically and can scroll. Its
+            # entire content still has to fit its viewport horizontally.
+            and all(c["x"] >= g["bandViewport"]["x"] - .5
+                    and c["x"] + c["width"] <= g["bandViewport"]["x"] + g["bandViewport"]["width"] + .5
+                    for c in g.get("band", []))
             and inside(viewport, g["listing"]["width"], g["listing"]["height"])
             # Vertical clipping while scrolling is intentional. A tile may
             # never be horizontally clipped by its viewport.
@@ -70,10 +78,12 @@ def main():
     p.add_argument("--views-only", action="store_true", help="Run the view-control partition; default runs every area")
     p.add_argument("--places-only", action="store_true", help="Run the places partition; default runs every area")
     p.add_argument("--drop-only", action="store_true", help="Run the external drop partition")
+    p.add_argument("--overlay-only", action="store_true", help="Run the overlay input and edge partition")
+    p.add_argument("--narrow-only", action="store_true", help="Run the narrow layout and resize-retention partition")
     p.add_argument("--navigation-only", action="store_true", help="Run the navigation and selection-intent partition")
     profile_argument(p)
     a = p.parse_args()
-    runtime_seconds = suite_seconds(a.path_only, a.operations_only, a.views_only, a.places_only, a.drop_only, a.navigation_only)
+    runtime_seconds = suite_seconds(a.path_only, a.operations_only, a.views_only, a.places_only, a.drop_only, a.navigation_only, a.overlay_only, a.narrow_only)
     enter(runtime_seconds=runtime_seconds, resource_subject=True)
     guest()
     source = a.source.resolve()
@@ -127,6 +137,15 @@ def main():
         return wait(lambda s: s["ready"] and not s["settled"] and s["nativeActive"]
                     and s["focus"] == ("name" if method == "save" else "listing"))
     def focus(label):
+        s = state()
+        if label == "Filter names":
+            key(33, 29)
+            wait(lambda s: s["pathEntry"]["filter"]["focused"])
+            return
+        if s["layoutGeometry"]["narrow"] and not s["layoutGeometry"]["placesOpen"] and (
+                label == "Add current folder to favorites" or label in {r["name"] for r in s["placesState"]["rows"]}):
+            focus("Expand sidebar"); key(28)
+            wait(lambda s: s["layoutGeometry"]["placesOpen"])
         for _ in range(50):
             if state()["focusedControl"] == label:
                 return
@@ -154,8 +173,8 @@ def main():
             wait(lambda s: s["views"]["optionsOpen"])
         s = state(); g = s["layoutGeometry"]
         button = next(c for c in (s["views"]["controls"] if view_control else g["header"]) if c.get("name") == label)
-        x = int((1280 - g["width"]) / 2 + button["x"] + button["width"] / 2)
-        y = int((800 - g["height"]) / 2 + button["y"] + button["height"] / 2)
+        x = int(g["x"] + button["x"] + button["width"] / 2)
+        y = int(g["y"] + button["y"] + button["height"] / 2)
         command(["ydotool", "click", x, y, 272, 0])
         command(["ydotool", "move", 5, 5])
     def finish():
@@ -178,7 +197,8 @@ def main():
             complete = True
             return 0
         partitions = [(a.places_only, exercise_places), (a.views_only, exercise_views),
-                      (a.operations_only, exercise_operations), (a.path_only, exercise_paths)]
+                      (a.operations_only, exercise_operations), (a.path_only, exercise_paths),
+                      (a.overlay_only, exercise_overlay), (a.narrow_only, exercise_narrow)]
         selected = any(enabled for enabled, _ in partitions)
         for enabled, exercise in partitions:
             if not selected or enabled:
@@ -192,7 +212,8 @@ def main():
             c["y"] + c["height"] <= s["layoutGeometry"]["listing"]["y"] + .5
             for c in s["layoutGeometry"]["header"]))
         check("path-row-over-content-only", lambda s: all(
-            c["x"] >= s["layoutGeometry"]["rail"]["x"] + s["layoutGeometry"]["rail"]["width"]
+            c["x"] >= (0 if s["layoutGeometry"]["narrow"] else
+                       s["layoutGeometry"]["rail"]["x"] + s["layoutGeometry"]["rail"]["width"])
             for c in s["layoutGeometry"]["header"]))
         check("toolbar-icon-slots-square", lambda s: all(not c.get("iconOnly") or abs(c["width"] - c["height"]) < .5
               for c in s["layoutGeometry"]["header"]))
@@ -335,9 +356,13 @@ def main():
         def footer_row(s):
             g = s["bottomGeometry"]
             controls = g["footer"]
-            return (len(controls) >= 3 and max(c["center"] for c in controls) - min(c["center"] for c in controls) < .5
+            rows = [controls[:2], controls[2:]] if s["layoutGeometry"]["narrow"] else [controls]
+            return (len(controls) >= 3
+                    and all(max(c["center"] for c in row) - min(c["center"] for c in row) < .5 for row in rows if row)
+                    and (not s["layoutGeometry"]["narrow"]
+                         or controls[0]["y"] + controls[0]["height"] <= controls[-1]["y"] + .5)
                     and all(c["x"] >= 0 and c["x"] + c["width"] <= g["width"] for c in controls)
-                    and all(a["x"] + a["width"] <= b["x"] + .5 for a, b in zip(controls, controls[1:])))
+                    and all(a["x"] + a["width"] <= b["x"] + .5 for row in rows for a, b in zip(row, row[1:])))
         def capture(name):
             command(["grim", evidence / ("F6-" + name + ".png")])
             (evidence / ("F6-" + name + ".json")).write_text(json.dumps(state(), indent=2))
@@ -372,6 +397,8 @@ def main():
                 check(tag + "-Tab-footer-accept", lambda s: s["focusedControl"] == ("Open" if method == "open" else "Save"))
                 check(tag + "-default-footer-row", footer_row)
                 check(tag + "-default-all-controls-contained", layout_fits)
+                check(tag + "-default-full-dropdown-labels", lambda s: s["dropdownsFit"])
+                selected_labels = (state()["filter"], state()["choices"])
                 default = state()["bottomGeometry"]
                 capture(tag)
                 narrow = max(720, state()["layoutGeometry"]["minimumWidth"])
@@ -386,7 +413,8 @@ def main():
                      and s["layoutGeometry"]["height"] == s["layoutGeometry"]["minimumHeight"])
                 check(tag + "-minimum-all-controls-contained", layout_fits)
                 check(tag + "-minimum-footer-row", footer_row)
-                check(tag + "-minimum-full-dropdown-labels", lambda s: s["dropdownsFit"])
+                check(tag + "-minimum-retains-dropdown-values", lambda s:
+                      (s["filter"], s["choices"]) == selected_labels)
                 capture(tag + "-minimum")
         open_request("open", "dev.filechooser.Fieldwork", str(runtime / "Fieldwork"))
         check("no-choices-no-band", lambda s: s["bottomGeometry"]["bandHeight"] == 0)
@@ -493,11 +521,14 @@ def main():
                 time.sleep(.2)
                 prefix = method + "-" + view
                 check(prefix + "-1100-layout-contained", layout_fits)
+                check(prefix + "-1100-full-dropdown-labels", lambda s: s["dropdownsFit"])
+                selected_labels = (state()["filter"], state()["choices"])
                 ipc("panelWidth", "0"); ipc("panelHeight", "0")
                 wait(lambda s: s["layoutGeometry"]["width"] == s["layoutGeometry"]["minimumWidth"]
                      and s["layoutGeometry"]["height"] == s["layoutGeometry"]["minimumHeight"])
                 check(prefix + "-minimum-layout-contained", layout_fits)
-                check(prefix + "-minimum-full-dropdown-labels", lambda s: s["dropdownsFit"])
+                check(prefix + "-minimum-retains-dropdown-values", lambda s:
+                      (s["filter"], s["choices"]) == selected_labels)
                 check(prefix + "-refuses-subminimum-size", lambda s: s["layoutGeometry"]["minimumWidth"] > 0
                       and s["layoutGeometry"]["minimumHeight"] > 0)
                 command(["grim", evidence / ("layout-" + prefix + "-minimum.png")])

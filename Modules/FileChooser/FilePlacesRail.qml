@@ -11,6 +11,7 @@ import qs.Widgets
 Rectangle {
   id: root
   property var tooltipApi: null
+  property Item popupBounds: root
   required property var browser
   required property real titleRowHeight
   property string title: ""
@@ -26,6 +27,21 @@ Rectangle {
   readonly property var recent: PlaceLayout.recentPlaces(FilePlaces.recentFolders, standard.concat(favorites.displayRows, FilePlaces.removable))
   readonly property int currentIndex: PlaceLayout.currentPlace(browser.currentPath, standard.concat(favorites.displayRows, FilePlaces.removable, recent))
   signal listingFocusRequested
+
+  function focusedPlace() {
+    var focused = root.Window.window?.activeFocusItem;
+    for (var item = focused; item; item = item.parent) {
+      if (item === root)
+        return focused;
+    }
+    return null;
+  }
+  function relocate(target) {
+    var focused = focusedPlace();
+    parent = target;
+    if (focused)
+      Qt.callLater(() => focused.forceActiveFocus());
+  }
 
   function cancelDrag() {
     favorites.cancelDrag();
@@ -50,10 +66,6 @@ Rectangle {
       target.forceActiveFocus();
     } else
       listingFocusRequested();
-  }
-  function favoriteMenuPosition(source, position, menuHeight) {
-    var origin = source.mapToItem(root, 0, 0);
-    return Qt.point(position.x, Math.min(position.y, root.height - origin.y - menuHeight));
   }
   function openVolume(entry) {
     if (entry.mounted)
@@ -226,6 +238,7 @@ ColumnLayout {
         id: favorites
         Layout.fillWidth: true
         tooltipApi: root.tooltipApi
+        popupBounds: root.popupBounds
         rows: FilePlaces.favorites
         currentPath: root.browser.currentPath
         currentGroup: root.currentIndex >= root.standard.length && root.currentIndex < root.standard.length + displayRows.length
@@ -239,7 +252,6 @@ ColumnLayout {
         navigate: path => root.browser.navigate(path)
         ensureVisible: item => root.ensureVisible(item)
         focusFallback: () => root.focusFirstPlace()
-        menuPosition: (source, position, menuHeight) => root.favoriteMenuPosition(source, position, menuHeight)
       }
       NText {
         Layout.fillWidth: true

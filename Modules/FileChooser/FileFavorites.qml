@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import QtQuick.Controls
 import QtQuick.Layouts
 import "FilePlaceLayout.js" as PlaceLayout
 import qs.Commons
@@ -10,6 +11,7 @@ import qs.Widgets
 ColumnLayout {
   id: root
   property var tooltipApi: null
+  property Item popupBounds: Overlay.overlay
   required property var rows
   required property string currentPath
   required property bool currentGroup
@@ -23,7 +25,6 @@ ColumnLayout {
   required property var navigate
   required property var ensureVisible
   required property var focusFallback
-  required property var menuPosition
   readonly property var displayRows: dragging ? _dragFavorites : rows
   readonly property bool dragging: _dragPath !== ""
   readonly property bool menuOpen: favoriteMenu.visible
@@ -192,14 +193,14 @@ ColumnLayout {
                                                                           path: entry.path
                                                                         }
                                                                       ] : []);
-    var p = menuPosition(root, item.mapToItem(root, 0, item.height), favoriteMenu.implicitHeight);
-    favoriteMenu.x = p.x;
-    favoriteMenu.y = p.y;
+    favoriteMenu.anchorPosition = item.mapToItem(root, 0, item.height);
     favoriteMenu.open();
   }
   ChooserMenu {
     id: favoriteMenu
+    opensAtPoint: true
     tooltipApi: root.tooltipApi
+    popupBounds: root.popupBounds
     title: I18n.tr("widgets.file-picker.favorites")
     onClosed: calls.enqueue(root.restorePlaceFocus)
     onTriggered: entry => {

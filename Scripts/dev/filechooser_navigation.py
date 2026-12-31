@@ -17,20 +17,20 @@ def exercise(runtime, evidence, command, ipc, state, wait, check, open_request, 
         # accepting selection-intent scenario completes the request.
         g = state()["layoutGeometry"]
         button = next(c for c in g["header"] if c.get("name") == "View")
-        command(["ydotool", "click", int((1280-g["width"])/2+button["x"]+button["width"]/2),
-                 int((800-g["height"])/2+button["y"]+button["height"]/2), 272, 0])
+        command(["ydotool", "click", int(g["x"]+button["x"]+button["width"]/2),
+                 int(g["y"]+button["y"]+button["height"]/2), 272, 0])
         wait(lambda s: s["views"]["optionsOpen"])
         g = state()["layoutGeometry"]
         button = next(c for c in state()["views"]["controls"] if c["name"] == ("Grid view" if view == "grid" else "List view"))
-        command(["ydotool", "click", int((1280-g["width"])/2+button["x"]+button["width"]/2),
-                 int((800-g["height"])/2+button["y"]+button["height"]/2), 272, 0])
+        command(["ydotool", "click", int(g["x"]+button["x"]+button["width"]/2),
+                 int(g["y"]+button["y"]+button["height"]/2), 272, 0])
         key(1)
         command(["ydotool", "move", 5, 5])
         ipc("focusListing")
         return wait(lambda s: s["ready"] and s["view"] == view and len(s["layoutGeometry"]["entries"]["tiles"]) >= 3)
     def screen(g, x, y):
-        return [int((1280 - g["width"]) / 2 + g["listing"]["x"] + x),
-                int((800 - g["height"]) / 2 + g["listing"]["y"] + y)]
+        return [int(g["x"] + g["listing"]["x"] + x),
+                int(g["y"] + g["listing"]["y"] + y)]
     def click(index, modifiers=0):
         g = state()["layoutGeometry"]; t = next(t for t in g["entries"]["tiles"] if t["index"] == index)
         command(["ydotool", "click", *screen(g, t["x"] + t["width"] / 2, t["y"] + t["height"] / 2), 272, modifiers])

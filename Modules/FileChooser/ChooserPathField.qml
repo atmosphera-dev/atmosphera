@@ -16,22 +16,11 @@ ChooserTextField {
   property bool completionAbove: false
   // Supplied by the dialog owner. Bounds stay in the field's coordinate space.
   property Item completionBounds: null
-  readonly property real completionRoom: completionSpace()
+  property Item completionAnchor: root
   readonly property var suggestions: completion.suggestions
   readonly property bool completionOpen: matches.visible
   property bool _offered: false
   property int _current: -1
-  function completionSpace() {
-    if (!completionBounds)
-      return 240 * Style.uiScaleRatio;
-    // mapToItem alone doesn't notify when the layout moves an ancestor.
-    for (var item = root; item && item !== completionBounds; item = item.parent) {
-      void item.x;
-      void item.y;
-      void item.height;
-    }
-    return Math.max(0, completionAbove ? mapToItem(completionBounds, 0, 0).y : completionBounds.height - mapToItem(completionBounds, 0, height).y);
-  }
   on_CurrentChanged: {
     if (_current >= 0 && suggestions[_current])
       inputItem.Accessible.announce(suggestions[_current].name);
@@ -113,13 +102,16 @@ ChooserTextField {
     } else
       event.accepted = false;
   }
-  Popup {
+  ChooserPopup {
     id: matches
-    y: root.completionAbove ? -height : root.height
-    width: root.width
+    popupBounds: root.completionBounds ?? Overlay.overlay
+    anchorItem: root.completionAnchor
+    preferAbove: root.completionAbove
+    anchorPosition: Qt.point(0, root.completionAbove ? -implicitHeight : root.height)
+    implicitWidth: root.width
     padding: Style.marginS
     focus: false
-    implicitHeight: Math.min(Math.min(rows.contentHeight, 240 * Style.uiScaleRatio) + Style.margin2S, root.completionRoom)
+    implicitHeight: Math.min(rows.contentHeight, 240 * Style.uiScaleRatio) + Style.margin2S
     closePolicy: Popup.CloseOnPressOutside
     background: Rectangle {
       color: AtmoColor.mSurfaceVariant

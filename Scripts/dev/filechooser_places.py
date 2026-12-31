@@ -14,6 +14,12 @@ def exercise(runtime, evidence, command, ipc, state, wait, check, open_request, 
     for i in range(70): (base / f"Place {i:03}.txt").write_text("history fixture\n")
     long_title = "Choose a file " + "with its complete accessible title " * 8
     open_request("open", "dev.filechooser.places", str(base), multiple=True, title=long_title)
+    # This centerline contract is the mounted wide sidebar, not the popup below
+    # the header. The narrow suite separately exercises that same rail in it.
+    # Keep the saved wide size: navigating can reveal Back/Forward and raise the
+    # header's wide minimum. A one-pixel initial margin hides the rail mid-walk.
+    ipc("panelWidth", str(state()["views"]["dialogWidth"]))
+    wait(lambda s: not s["layoutGeometry"]["narrow"])
     wait(lambda s: not s["placesLoading"])
     check("sidebar-long-title-elides-with-full-accessible-name", lambda s:
           s["placesState"]["titleGeometry"]["truncated"]
@@ -49,8 +55,8 @@ def exercise(runtime, evidence, command, ipc, state, wait, check, open_request, 
 
     def click(rect, button=272):
         g = state()["layoutGeometry"]
-        command(["ydotool", "click", int((1280-g["width"])/2+rect["x"]+rect["width"]/2),
-                 int((800-g["height"])/2+rect["y"]+rect["height"]/2), button, 0])
+        command(["ydotool", "click", int(g["x"]+rect["x"]+rect["width"]/2),
+                 int(g["y"]+rect["y"]+rect["height"]/2), button, 0])
         command(["ydotool", "move", 5, 5])
 
     def menu(action, pointer=False):
@@ -60,9 +66,9 @@ def exercise(runtime, evidence, command, ipc, state, wait, check, open_request, 
             focus("Places"); key(68, 42)
         wait(lambda s: s["placesState"]["menu"]["open"])
         menu = state()["placesState"]["menu"]
-        check("favorite-menu-contained-" + action, lambda s: menu["frame"]["y"] >= s["layoutGeometry"]["rail"]["y"] - .5
-              and menu["frame"]["y"] + menu["frame"]["height"] <=
-              s["layoutGeometry"]["rail"]["y"] + s["layoutGeometry"]["rail"]["height"] + .5)
+        check("favorite-menu-contained-" + action, lambda s: menu["frame"]["x"] >= -.5 and menu["frame"]["y"] >= -.5
+              and menu["frame"]["x"] + menu["frame"]["width"] <= s["layoutGeometry"]["width"] + .5
+              and menu["frame"]["y"] + menu["frame"]["height"] <= s["layoutGeometry"]["height"] + .5)
         index = next(i for i, e in enumerate(menu["entries"]) if e["key"] == action)
         if pointer: click(next(row for row in menu["rows"] if row["key"] == action))
         else:
@@ -94,8 +100,8 @@ def exercise(runtime, evidence, command, ipc, state, wait, check, open_request, 
         wait(lambda s: s["views"]["optionsOpen"])
         s = state(); g = s["layoutGeometry"]
         rect = next(c for c in s["views"]["controls"] if c.get("name") == name)
-        command(["ydotool", "click", int((1280-g["width"])/2+rect["x"]+rect["width"]/2),
-                 int((800-g["height"])/2+rect["y"]+rect["height"]/2), 272, 0])
+        command(["ydotool", "click", int(g["x"]+rect["x"]+rect["width"]/2),
+                 int(g["y"]+rect["y"]+rect["height"]/2), 272, 0])
         command(["ydotool", "move", 5, 5])
         key(1)
 
@@ -103,8 +109,8 @@ def exercise(runtime, evidence, command, ipc, state, wait, check, open_request, 
         header(name); ipc("focusListing"); key(107); key(105, 42)
         s = state(); selected, cursor = s["selected"], s["cursor"]
         g = s["layoutGeometry"]; viewport = g["entries"]["viewport"]
-        command(["ydotool", "move", int((1280-g["width"])/2+g["listing"]["x"]+viewport["x"]+viewport["width"]/2),
-                 int((800-g["height"])/2+g["listing"]["y"]+viewport["y"]+viewport["height"]/2)])
+        command(["ydotool", "move", int(g["x"]+g["listing"]["x"]+viewport["x"]+viewport["width"]/2),
+                 int(g["y"]+g["listing"]["y"]+viewport["y"]+viewport["height"]/2)])
         command(["ydotool", "scroll", "finger", -17]); command(["ydotool", "scroll-stop"])
         saved = state(); x, y = saved["views"]["x"]-saved["views"]["originX"], saved["scroll"]["y"]-saved["views"]["originY"]
         key(38, 29); command(["ydotool", "type", str(base / "Child")]); key(28)
@@ -187,8 +193,8 @@ def favorite_drag_cases(runtime, evidence, command, ipc, state, wait, check, key
 
     def point(rect, fraction=.5):
         g = state()["layoutGeometry"]
-        return ((1280 - g["width"]) / 2 + rect["x"] + rect["width"] / 2,
-                (800 - g["height"]) / 2 + rect["y"] + rect["height"] * fraction)
+        return (g["x"] + rect["x"] + rect["width"] / 2,
+                g["y"] + rect["y"] + rect["height"] * fraction)
 
     def pointer(kind, position):
         ipc("placePointer", kind, str(position[0]), str(position[1]))
@@ -323,7 +329,8 @@ Gtk.main()
         try:
             time.sleep(1)
             command(["grim", evidence / "drop-source-ready.png"])
-            command(["ydotool", "drag", 65, 30, 500, 400, 0])
+            g = state()["layoutGeometry"]
+            command(["ydotool", "drag", 65, 30, int(g["x"] + g["width"] / 2), int(g["y"] + g["height"] / 2), 0])
             wait(lambda s: s["ready"] and s["path"] == str(runtime / "Fieldwork") and s["name"] == "Read me.txt")
             check("external-Wayland-drop-locates-without-accept", lambda s: s["selected"] == [str(runtime / "Fieldwork/Read me.txt")] and not s["settled"])
         finally:

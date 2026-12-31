@@ -15,8 +15,8 @@ def exercise(runtime, evidence, command, ipc, state, wait, check, open_request, 
 
     def click(control):
         g = state()["layoutGeometry"]
-        x = (1280 - g["width"]) / 2 + control["x"] + control["width"] / 2
-        y = (800 - g["height"]) / 2 + control["y"] + control["height"] / 2
+        x = g["x"] + control["x"] + control["width"] / 2
+        y = g["y"] + control["y"] + control["height"] / 2
         command(["ydotool", "click", int(x), int(y), 272, 0])
         command(["ydotool", "move", 5, 5])
 
@@ -31,10 +31,10 @@ def exercise(runtime, evidence, command, ipc, state, wait, check, open_request, 
     wait(lambda s: s.get("pathEntry", {}).get("name", {}).get("completionOpen", False))
     check("open-name-prefix-completion", lambda s: [e["name"] for e in s["pathEntry"]["name"]["suggestions"]] == ["Picture.txt"])
     check("name-completion-opens-up-inside-dialog", lambda s: all(
-          row["y"] >= (800 - s["layoutGeometry"]["height"]) / 2 - .5
+          row["y"] >= s["layoutGeometry"]["y"] - .5
           and row["y"] + row["height"] <= s["pathEntry"]["name"]["field"]["y"] + .5
-          and row["x"] >= (1280 - s["layoutGeometry"]["width"]) / 2 - .5
-          and row["x"] + row["width"] <= (1280 + s["layoutGeometry"]["width"]) / 2 + .5
+          and row["x"] >= s["layoutGeometry"]["x"] - .5
+          and row["x"] + row["width"] <= s["layoutGeometry"]["x"] + s["layoutGeometry"]["width"] + .5
           for row in s["pathEntry"]["name"]["completionRows"]))
     key(108); key(28)
     check("completion-Enter-selects-without-accepting", lambda s: s["pathEntry"]["name"]["text"] == "Picture.txt" and not s["settled"])

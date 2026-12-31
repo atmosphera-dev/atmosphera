@@ -66,7 +66,7 @@ def main():
     probe = shell / "filechooser-units.qml"
     probe_text = (source / "Scripts/dev/fixtures/filechooser-units.qml").read_text().replace('"../../../Helpers/', '"Helpers/').replace('"../../../Services/', '"Services/')
     probe_text = probe_text.replace('"filechooser-preview-samples.js"', '"Scripts/dev/fixtures/filechooser-preview-samples.js"')
-    for name in ("filechooser-icon-cases.js", "filechooser-listing.js", "filechooser-locations.js", "filechooser-extensions.js", "filechooser-navigation.js", "filechooser-paths.js", "filechooser-path-layout.js", "filechooser-bar-layout.js", "filechooser-questions.js", "filechooser-preview-layout.js", "filechooser-empty-menu.js", "filechooser-operations.js", "filechooser-operation-files.js", "filechooser-views.js", "filechooser-places.js"):
+    for name in ("filechooser-icon-cases.js", "filechooser-listing.js", "filechooser-locations.js", "filechooser-extensions.js", "filechooser-navigation.js", "filechooser-paths.js", "filechooser-path-layout.js", "filechooser-bar-layout.js", "filechooser-questions.js", "filechooser-preview-layout.js", "filechooser-empty-menu.js", "filechooser-overlay.js", "filechooser-operations.js", "filechooser-operation-files.js", "filechooser-views.js", "filechooser-places.js"):
         probe_text = probe_text.replace('"' + name + '"', '"Scripts/dev/fixtures/' + name + '"')
     probe.write_text(probe_text)
     fixtures = runtime / "fixtures"
@@ -268,9 +268,15 @@ def main():
     required.update("create.invalid-" + str(i) for i in range(5))
     required.add("create.error-completes-at-ready")
     required.update("preview-samples." + name for name in ("initial", "while-growing", "first-after-growth", "until-ready", "finished", "pixel-frame", "pixel-frame-empty"))
-    required.update({'bar.checkbox-focus-box-only', 'places.full-title-no-tooltip', 'places.elided-title-has-tooltip', 'questions.checkbox-focus-box-only'})
+    required.update({'places.elided-title-has-tooltip', 'places.full-title-no-tooltip', 'View.checkbox-focus-box-only', 'overlay.drag-retires-all-tooltip-origins', 'questions.checkbox-focus-box-only', 'overlay.release-restores-tooltip-capability', 'bar.checkbox-focus-box-only'})
     required.add("breadcrumbs.settings-ready")
     required.add("look.path-separators-muted")
+    required.update({"small-bar.options-shrink-before-footer-overflow",
+                     "look.sidebar-popup-clears-row-and-footer", "look.sidebar-popup-surface",
+                     "popup.full-row-is-vertical-anchor"})
+    required.update("scroll-focus." + name for name in (
+        "initial", "viewport-resized", "content-resized", "target-resized",
+        "unload-after-resize"))
     required.update(("artwork.warning-on-icon-corner", "bar.name-takes-free-width",
                      "bar.busy-keeps-action-geometry", "bar.busy-hides-and-disables-accept"))
     required.update(("place-layout.current-byte-location", "place-layout.recent-location-identity"))
@@ -309,12 +315,35 @@ def main():
     required.update(f"queue.entrance-after-unload-{i}" for i in range(60))
     required.update(f"queue.entrance-dropped-{i}" for i in range(60))
     required.add("queue.empty-callback-ignored")
+    required.update("bar-window." + name for name in ("waits-for-width", "waits-for-height", "configured"))
     required.update("queue.view-unload-" + kind for kind in (
         "completion", "window-replace", "focus", "zoom", "mode", "history", "create", "rename-cancel", "rename-editor",
         "cursor", "current-item", "places-refreshed", "places-menu", "menu-forward", "menu-back"))
     required.update(("queue.view-rename-started", "queue.view-editor-started",
                      "queue.viewport-restored", "queue.folder-editor-selected"))
     required.update(f"operations.destroy-settled-{i}" for i in range(8))
+    required.update("overlay." + name for name in ("centered", "inside", "top-left", "bottom-right",
+                    "output-shrinks", "dialog-grows", "not-yet-fitted"))
+    required.update("popup." + name for name in ("control-below", "control-above-falls-below",
+                    "control-below-falls-above", "control-above", "control-shrinks-above",
+                    "control-shrinks-below", "control-tie-prefers-above", "control-tie-prefers-below"))
+    required.update("narrow." + name for name in ("below-measured-minimum", "at-measured-minimum",
+                    "above-measured-minimum", "scale-is-measured", "stable-at-boundary", "row-minimum",
+                    "empty-row", "filter-wide", "filter-icon", "filter-open", "filter-text-stays",
+                    "location-keeps-editor"))
+    required.update("overlay." + case for case in ("saved-size-fits-output", "minimum-gives-way-to-output",
+                    "small-preference-keeps-minimum", "saved-size-not-overwritten"))
+    required.update("narrow." + case for case in ("header-contract-independent-of-layout", "header-measured-minimum",
+                    "sidebar-button-names-target", "filter-field-replaces-path", "filter-resize-keeps-text",
+                    "filter-Escape-returns-icon", "filter-empty-blur-collapses"))
+    required.update(("narrow.footer-two-aligned-rows", "narrow.footer-retains-field-focus-text-selection"))
+    required.update("small-bar." + case for case in (
+        "type-extension-yield-before-accept", "footer-contained", "options-height-bounded",
+        "accept-keeps-full-name", "focus-scrolls-last-option", "last-option-key-works",
+        "options-pointer-scroll", "View-key-scroll-contained", "View-last-toggle-works", "View-pointer-scroll"))
+    required.update(("popup.menu-key-scroll-contained", "popup.menu-pointer-scroll"))
+    required.update("popup." + name for name in ("inside", "top-left", "bottom-right", "oversized",
+                    "before-layout", "inputs-unchanged", "mapped-parent-origin", "open-anchor-move", "open-bounds-resize"))
     required.update("bar." + name for name in (
         "focus-save-stem", "control-centerline", "control-no-overlap", "funnel-slot-padding",
         "name-state", "options-wrap-contained", "options-values-fit", "checkbox-found",

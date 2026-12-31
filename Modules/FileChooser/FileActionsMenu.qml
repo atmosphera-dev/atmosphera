@@ -6,9 +6,7 @@ ChooserMenu {
   id: root
   required property var request
   property bool backgroundMenu: false
-  property point anchorPosition: Qt.point(0, 0)
-  x: Math.max(0, Math.min((parent ? parent.width : width) - width, anchorPosition.x))
-  y: Math.max(0, Math.min((parent ? parent.height : height) - height, anchorPosition.y))
+  opensAtPoint: true
   maximumHeight: Math.min(440 * Style.uiScaleRatio, parent ? parent.height : 440 * Style.uiScaleRatio)
   readonly property var operations: request.browser.operations
   signal previewRequested

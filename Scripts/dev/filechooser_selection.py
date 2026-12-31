@@ -17,8 +17,8 @@ def exercise(runtime, evidence, command, ipc, state, wait, check, open_request, 
     def click(index, modifiers=0):
         s = state(); g = s["layoutGeometry"]; listing = g["listing"]
         tile = next(t for t in g["entries"]["tiles"] if t["index"] == index)
-        x = int((1280 - g["width"]) / 2 + listing["x"] + tile["x"] + tile["width"] / 2)
-        y = int((800 - g["height"]) / 2 + listing["y"] + tile["y"] + tile["height"] / 2)
+        x = int(g["x"] + listing["x"] + tile["x"] + tile["width"] / 2)
+        y = int(g["y"] + listing["y"] + tile["y"] + tile["height"] / 2)
         command(["ydotool", "click", x, y, 272, modifiers])
 
     def open_view(view, multiple=True, directory=False):

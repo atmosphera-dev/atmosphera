@@ -1,10 +1,12 @@
 import QtQuick
+import QtQuick.Controls
 import QtQuick.Layouts
 import qs.Commons
 import qs.Widgets
 
 ColumnLayout {
   id: root
+  property Item popupBounds: Overlay.overlay
   property var tooltipApi: null
   required property var request
   readonly property var settings: request.viewSettings
@@ -147,6 +149,7 @@ ColumnLayout {
     }
     ChooserComboBox {
       id: sortMenu
+      popupBounds: root.popupBounds
       Layout.fillWidth: true
       Layout.minimumWidth: compactWidth
       accessibleName: I18n.tr("widgets.file-picker.sort-by")

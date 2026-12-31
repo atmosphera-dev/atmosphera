@@ -1,15 +1,17 @@
 import QtQuick
+import QtQuick.Controls
 import QtQuick.Layouts
 import "FileChooserLayout.js" as ChooserLayout
 import qs.Commons
 import qs.Services.Files
 import qs.Widgets
 
-RowLayout {
+GridLayout {
   id: root
   property var tooltipApi: null
   required property var request
   property Item completionBounds: null
+  property bool narrow: false
   readonly property bool folderMode: request.folderMode
   readonly property bool nameFocused: nameField.inputItem.activeFocus
   readonly property var nameFocusTarget: nameField.inputItem
@@ -20,7 +22,10 @@ RowLayout {
   readonly property bool dropdownValuesFit: !filterMenu.visible || !filterMenu.valueElided
   readonly property real rowHeight: Math.max(nameField.fieldHeight, filterMenu.implicitHeight, autoExtension.implicitHeight, cancelButton.implicitHeight, acceptButton.implicitHeight)
   Layout.fillHeight: false
-  spacing: Style.marginM
+  columns: narrow ? 1 : 2
+  columnSpacing: Style.marginM
+  rowSpacing: Style.marginM
+  readonly property real narrowMinimumWidth: Math.max(nameGroup.Layout.minimumWidth, actionGroup.Layout.minimumWidth)
 
   function selectedSummary() {
     void request.browser.listingRevision;
@@ -57,15 +62,19 @@ RowLayout {
   function controlGeometry() {
     return [nameLabel, nameField, filterMenu, autoExtension, cancelButton, acceptButton].filter(control => control.visible).map(control => ({
       name: control === nameLabel ? "name-label" : control.Accessible.name || nameField.accessibleName,
-      x: control.x,
-      y: control.y,
+      x: control.mapToItem(root, 0, 0).x,
+      y: control.mapToItem(root, 0, 0).y,
       width: control.width,
       height: control.height,
-      center: control.y + control.height / 2
+      center: control.mapToItem(root, 0, control.height / 2).y
     }));
   }
     function labelState() {
     return {
+    type: filterMenu.currentText,
+    typeElided: filterMenu.valueElided,
+    extension: autoExtension.label,
+    extensionElided: autoExtension.labelElided,
     accept: acceptButton.text,
     acceptElided: acceptButton.textElided,
     acceptVisible: acceptButton.visible && acceptButton.opacity > 0,
@@ -73,8 +82,15 @@ RowLayout {
   };
   }
 
+    RowLayout {
+    id: nameGroup
+    Layout.fillWidth: true
+    spacing: root.columnSpacing
     NText {
     id: nameLabel
+    Layout.minimumWidth: 0
+    Layout.maximumWidth: implicitWidth
+    elide: Text.ElideRight
     Layout.minimumHeight: root.rowHeight
     Layout.maximumHeight: root.rowHeight
     verticalAlignment: Text.AlignVCenter
@@ -83,7 +99,8 @@ RowLayout {
     ChooserPathField {
     id: nameField
     Layout.fillWidth: true
-    Layout.minimumWidth: 160 * Style.uiScaleRatio + trailingWidth
+    Layout.minimumWidth: fieldHeight + trailingWidth
+    Layout.preferredWidth: 160 * Style.uiScaleRatio + trailingWidth
     Layout.minimumHeight: root.rowHeight
     Layout.maximumHeight: root.rowHeight
     accessibleName: nameLabel.text
@@ -126,11 +143,21 @@ RowLayout {
   }
   }
   }
+  }
+    RowLayout {
+    id: actionGroup
+    Layout.fillWidth: true
+    Layout.maximumWidth: root.narrow ? Infinity : implicitWidth
+    spacing: root.columnSpacing
     ChooserComboBox {
     id: filterMenu
+    popupBounds: root.completionBounds ?? Overlay.overlay
     Layout.minimumHeight: root.rowHeight
     Layout.maximumHeight: root.rowHeight
-    Layout.minimumWidth: compactWidth
+    Layout.minimumWidth: implicitHeight
+    // Extra width goes to these labels only after the accept label fits.
+    Layout.preferredWidth: root.narrow ? 0 : implicitWidth
+    Layout.fillWidth: true
     accessibleName: I18n.tr("widgets.file-picker.file-type")
     visible: !root.folderMode && (root.request.options.filters || []).length > 0
     minimumWidth: 120
@@ -144,8 +171,8 @@ RowLayout {
     ChooserCheckBox {
     id: autoExtension
     Layout.minimumWidth: root.rowHeight
+    Layout.preferredWidth: root.narrow ? 0 : implicitWidth
     Layout.fillWidth: true
-    Layout.maximumWidth: implicitWidth
     Layout.minimumHeight: root.rowHeight
     Layout.maximumHeight: root.rowHeight
     visible: root.request.method === "save" && root.request.preferredSuffix !== ""
@@ -153,6 +180,10 @@ RowLayout {
     label: accessibleName + " (." + root.request.preferredSuffix + ")"
     checked: root.request.autoExtension
     onToggled: value => root.request.autoExtension = value
+  }
+    Item {
+    visible: root.narrow
+    Layout.fillWidth: true
   }
     ChooserButton {
     id: cancelButton
@@ -174,5 +205,6 @@ RowLayout {
     opacity: root.request.busy ? 0 : 1
     enabled: !root.request.busy
     onClicked: root.request.accept()
+  }
   }
   }

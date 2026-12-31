@@ -19,8 +19,7 @@ def exercise(runtime, evidence, command, ipc, state, wait, check, open_request, 
 
     def absolute(rect):
         g = state()["layoutGeometry"]
-        return dict(rect, x=rect["x"] + (1280 - g["width"]) / 2,
-                    y=rect["y"] + (800 - g["height"]) / 2)
+        return dict(rect, x=rect["x"] + g["x"], y=rect["y"] + g["y"])
 
     def click(rect):
         rect = absolute(rect)
@@ -126,8 +125,8 @@ def exercise(runtime, evidence, command, ipc, state, wait, check, open_request, 
     key(12, 29)
     check("Ctrl-minus-restores-zoom", lambda s: s["views"]["zoom"] == original)
     g = state()["layoutGeometry"]; v = g["entries"]["viewport"]
-    x = int((1280 - g["width"]) / 2 + g["listing"]["x"] + v["x"] + v["width"] / 2)
-    y = int((800 - g["height"]) / 2 + g["listing"]["y"] + v["y"] + v["height"] / 2)
+    x = int(g["x"] + g["listing"]["x"] + v["x"] + v["width"] / 2)
+    y = int(g["y"] + g["listing"]["y"] + v["y"] + v["height"] / 2)
     command(["ydotool", "move", x, y])
     command(["ydotool", "scroll-modified", "wheel", -15, 2])
     wait(lambda s: s["views"]["zoom"] == original + 1)
@@ -168,8 +167,8 @@ def exercise(runtime, evidence, command, ipc, state, wait, check, open_request, 
     check("compact-End-reveals-horizontal-current", lambda s: s["views"]["x"] > 0 and s["cursor"] == 92)
     key(102)
     g = state()["layoutGeometry"]; v = g["entries"]["viewport"]
-    command(["ydotool", "move", int((1280 - g["width"]) / 2 + g["listing"]["x"] + v["x"] + v["width"] / 2),
-             int((800 - g["height"]) / 2 + g["listing"]["y"] + v["y"] + v["height"] / 2)])
+    command(["ydotool", "move", int(g["x"] + g["listing"]["x"] + v["x"] + v["width"] / 2),
+             int(g["y"] + g["listing"]["y"] + v["y"] + v["height"] / 2)])
     command(["ydotool", "scroll", "wheel", 15]); command(["ydotool", "scroll-stop"])
     immediate = state()["views"]["x"]
     time.sleep(.3)

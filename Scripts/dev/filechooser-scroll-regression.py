@@ -98,9 +98,9 @@ def main():
                 time.sleep(.6)
                 geometry = state()["layoutGeometry"]
                 viewport = geometry["listing"]
-                # The panel is centred in this harness's fixed1280x800 output.
-                x = int((1280 - geometry["width"]) / 2 + viewport["x"] + viewport["width"] / 2)
-                y = int((800 - geometry["height"]) / 2 + viewport["y"] + viewport["height"] / 2)
+                # Use the actual position: the chooser can now be dragged.
+                x = int(geometry["x"] + viewport["x"] + viewport["width"] / 2)
+                y = int(geometry["y"] + viewport["y"] + viewport["height"] / 2)
                 pointer(f"move {x} {y}")
                 time.sleep(.15)
                 ipc("startScrollTrace")

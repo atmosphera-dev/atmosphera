@@ -160,6 +160,15 @@ def main():
             return any(row["focused"] and row["name"] == name and (role is None or row["role"] == role) for row in tree())
 
         def focus(name):
+            s = state()
+            if name == "Filter names":
+                key(33, 29)
+                wait(lambda s: s["pathEntry"]["filter"]["focused"])
+                return
+            if s["layoutGeometry"]["narrow"] and not s["layoutGeometry"]["placesOpen"] and (
+                    name == "Add current folder to favorites" or name in {r["name"] for r in s["placesState"]["rows"]}):
+                focus("Expand sidebar"); key(28)
+                wait(lambda s: s["layoutGeometry"]["placesOpen"])
             for _ in range(60):
                 if state()["focusedControl"] == name:
                     return
@@ -192,8 +201,13 @@ def main():
         s = state()
         interactive = {"button", "combo box", "check box", "text", "scroll bar", "menu item", "list item", "slider"}
         check("AT-SPI-visible-controls-and-items-named", all(row["name"] for row in tree() if row["showing"] and row["sensitive"] and row["role"] in interactive))
+        if state()["layoutGeometry"]["narrow"]:
+            focus("Expand sidebar"); key(28)
+            wait(lambda s: s["layoutGeometry"]["placesOpen"])
         check("AT-SPI-sidebar-title-keeps-full-name", any(row["role"] == "label" and row["name"] == state()["placesState"]["title"]
               and row["showing"] for row in tree()))
+        if state()["layoutGeometry"]["placesOpen"]:
+            key(1); ipc("focusListing")
         check("AT-SPI-current-grid-item-focus", focused(s["name"], "list item"))
         check("AT-SPI-list-role-and-name", any(row["role"] == "list" and row["name"] == "Files" for row in tree()))
         key(107); key(105, 29)
@@ -241,8 +255,13 @@ def main():
         # Tab order is traversed in both directions through real native input.
         long_title = "Accessible file chooser " + "with its complete title " * 10
         open_request("open", multiple=True, title=long_title)
+        if state()["layoutGeometry"]["narrow"]:
+            focus("Expand sidebar"); key(28)
+            wait(lambda s: s["layoutGeometry"]["placesOpen"])
         check("AT-SPI-long-sidebar-title-not-elided", state()["placesState"]["titleGeometry"]["truncated"]
-              and any(row["role"] == "label" and row["name"] == long_title and row["showing"] for row in tree()))
+               and any(row["role"] == "label" and row["name"] == long_title and row["showing"] for row in tree()))
+        if state()["layoutGeometry"]["placesOpen"]:
+            key(1); ipc("focusListing")
         key(15)
         check("focus-order-listing-to-footer", state()["focusedControl"] == "File name")
         key(15, 42)
@@ -283,6 +302,10 @@ def main():
         key(1)
         # Native child menus must expose a focused MenuItem, then return to
         # their actual trigger on Escape rather than an unrelated field.
+        # The cleared wide filter still owns focus. Leave it before narrowing,
+        # where the focused filter intentionally replaces the path controls.
+        ipc("focusListing")
+        wait(lambda s: s["focus"] == "listing" and not s["pathEntry"]["filter"]["focused"])
         ipc("panelWidth", "0")
         wait(lambda s: any(c.get("name") == "Ancestor folders" for c in s["layoutGeometry"]["header"]))
         focus("Ancestor folders"); key(28)

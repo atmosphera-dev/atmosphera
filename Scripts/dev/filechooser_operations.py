@@ -43,12 +43,12 @@ def exercise(runtime, evidence, command, ipc, state, wait, check, open_request, 
     def entry_rect(name):
         s = state(); g = s["layoutGeometry"]
         row = next(t for t in g["entries"]["tiles"] if Path(t["path"]).name == name)
-        return dict(row, x=(1280 - g["width"]) / 2 + g["listing"]["x"] + row["x"], y=(800 - g["height"]) / 2 + g["listing"]["y"] + row["y"])
+        return dict(row, x=g["x"] + g["listing"]["x"] + row["x"], y=g["y"] + g["listing"]["y"] + row["y"])
 
     def background_menu(key_name=None):
         g = state()["layoutGeometry"]; viewport = g["entries"]["viewport"]
-        blank = {"x": (1280 - g["width"]) / 2 + g["listing"]["x"] + viewport["x"],
-                 "y": (800 - g["height"]) / 2 + g["listing"]["y"] + viewport["y"] + viewport["height"] - 15,
+        blank = {"x": g["x"] + g["listing"]["x"] + viewport["x"],
+                 "y": g["y"] + g["listing"]["y"] + viewport["y"] + viewport["height"] - 15,
                  "width": viewport["width"], "height": 2}
         click(blank)
         wait(lambda s: s["operations"]["menu"]["open"])

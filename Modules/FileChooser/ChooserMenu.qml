@@ -7,7 +7,7 @@ import qs.Widgets
 
 // A local, keyboard-owned menu. Entries and callbacks come from its consumer;
 // the menu knows nothing about breadcrumbs or filesystem operations.
-Popup {
+ChooserPopup {
   id: root
   property PluginViewFeedback tooltipApi: null
 
@@ -17,6 +17,7 @@ Popup {
     view: body
     api: root
     screen: root.tooltipApi?.screen ?? null
+    bounds: root.tooltipApi?.bounds ?? Qt.rect(0, 0, screen?.width ?? 0, screen?.height ?? 0)
     available: root.isTooltipAvailable()
   }
   function isTooltipAvailable(): bool {
@@ -31,7 +32,7 @@ Popup {
   readonly property string currentTitle: _pages.length ? _pages[_pages.length - 1].name : title
   readonly property int depth: _pages.length
   signal triggered(var entry)
-  width: 280 * Style.uiScaleRatio
+  implicitWidth: 280 * Style.uiScaleRatio
   padding: Style.marginS
   focus: true
   implicitHeight: Math.min(body.implicitHeight + topPadding + bottomPadding, maximumHeight)
@@ -107,9 +108,10 @@ Popup {
   }
     function geometry() {
     var row = rows.itemAtIndex(rows.currentIndex);
-    var p = row ? row.mapToItem(body, 0, 0) : Qt.point(0, 0);
+    var p = row ? row.mapToItem(rows, 0, 0) : Qt.point(0, 0);
     return {
-    contentHeight: body.height,
+    contentHeight: rows.height,
+    contentY: rows.contentY,
     top: p.y,
     bottom: row ? p.y + row.height : 0,
     rowHeight: row ? row.height : 0
@@ -175,6 +177,7 @@ Popup {
     id: rows
     Layout.fillWidth: true
     Layout.fillHeight: true
+    Layout.minimumHeight: 0
     implicitHeight: contentHeight
     clip: true
     model: root.currentEntries

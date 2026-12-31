@@ -52,3 +52,59 @@ function boundedOptionWidth(natural, available) {
 function omittedItemCount(folderMode, filtering, excludedCount) {
   return folderMode && !filtering ? excludedCount : 0;
 }
+
+// An unset position starts centered. Requested positions are request-local;
+// screen, scale and size changes all re-evaluate this same projection.
+function keepOnScreen(position, size, output) {
+  var x = Number.isFinite(position.x) ? position.x : (output.width - size.width) / 2;
+  var y = Number.isFinite(position.y) ? position.y : (output.height - size.height) / 2;
+  return {
+    x: Math.max(0, Math.min(x, output.width - size.width)),
+    y: Math.max(0, Math.min(y, output.height - size.height))
+  };
+}
+
+// Output fitting is a projection, not a settings write. Even the narrow
+// minimum gives way when the output is smaller; the saved preference survives.
+function fitPanelExtent(preferred, minimum, output, inset) {
+  return Math.min(Math.max(0, output - inset), Math.max(minimum, preferred));
+}
+
+// Coordinates belong to the popup's parent. Bounds may start above/left of
+// that parent (footer, a breadcrumb, or a nested combobox in the View popup).
+function boundPopup(position, size, bounds, control, above) {
+  var width = Math.max(0, Math.min(size.width, bounds.width));
+  var height = Math.max(0, Math.min(size.height, bounds.height));
+  var y = Math.max(bounds.y, Math.min(position.y, bounds.y + bounds.height - height));
+  if (control) {
+    var top = Math.max(bounds.y, Math.min(control.y, bounds.y + bounds.height));
+    var bottom = Math.max(bounds.y, Math.min(control.y + control.height, bounds.y + bounds.height));
+    var before = top - bounds.y, after = bounds.y + bounds.height - bottom;
+    // Keep the anchor usable: prefer its requested side, then the other side,
+    // then the larger space. Never slide a control's list over the control.
+    var useAbove = above ? (height <= before || (height > after && before >= after))
+                         : (height > after && (height <= before || before > after));
+    height = Math.min(height, useAbove ? before : after);
+    y = useAbove ? top - height : bottom;
+  }
+  return {
+    x: Math.max(bounds.x, Math.min(position.x, bounds.x + bounds.width - width)),
+    y: y,
+    width: width,
+    height: height
+  };
+}
+
+// Measure the wide contract, never the layout selected by the answer.
+function narrowLayout(available, sidebarMinimum, listingMinimum) {
+  return available < sidebarMinimum + listingMinimum;
+}
+
+function rowMinimum(widths, gap) {
+  var shown = widths.filter(width => width > 0);
+  return shown.reduce((total, width) => total + width, 0) + Math.max(0, shown.length - 1) * gap;
+}
+
+function filterFieldVisible(narrow, expanded, text, locationEditing) {
+  return !narrow || (!locationEditing && (expanded || text.length > 0));
+}

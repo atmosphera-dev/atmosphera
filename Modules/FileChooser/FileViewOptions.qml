@@ -5,14 +5,14 @@ import qs.Services.Plugins
 import qs.Widgets
 
 // The caller supplies the same request-local owners used by the listing.
-Popup {
+ChooserPopup {
   id: root
   required property var request
   property PluginViewFeedback tooltipApi: null
   property Item returnFocus: null
   property bool _restoreFocus: false
   readonly property bool valuesFit: controls.valuesFit
-  width: Math.max(328 * Style.uiScaleRatio, controls.implicitWidth + leftPadding + rightPadding)
+  implicitWidth: Math.max(328 * Style.uiScaleRatio, controls.implicitWidth + leftPadding + rightPadding)
   implicitHeight: controls.implicitHeight + topPadding + bottomPadding
   padding: Style.marginM
   focus: true
@@ -26,6 +26,9 @@ Popup {
 
   function geometry(target) {
     return visible ? controls.controls(target) : [];
+  }
+  function scrollState(target) {
+    return visible ? scroll.scrollState(target) : null;
   }
   function toggle() {
     if (visible)
@@ -59,6 +62,7 @@ Popup {
     view: controls
     api: root
     screen: root.tooltipApi?.screen ?? null
+    bounds: root.tooltipApi?.bounds ?? Qt.rect(0, 0, screen?.width ?? 0, screen?.height ?? 0)
     available: root.visible && (root.tooltipApi?.current ?? false)
   }
   background: Rectangle {
@@ -74,11 +78,19 @@ Popup {
     Accessible.name: I18n.tr("widgets.file-picker.view")
     Keys.onShortcutOverride: event => root.handleEscape(event, false)
     Keys.onPressed: event => root.handleEscape(event, true)
-    FileViewControls {
-      id: controls
+    ChooserScrollView {
+      id: scroll
+      accessibleName: I18n.tr("widgets.file-picker.view")
       anchors.fill: parent
-      request: root.request
-      tooltipApi: root.tooltipApi ? feedback : null
+      contentHeight: controls.implicitHeight
+      FileViewControls {
+        id: controls
+        width: scroll.availableWidth
+        height: implicitHeight
+        request: root.request
+        popupBounds: root.popupBounds
+        tooltipApi: root.tooltipApi ? feedback : null
+      }
     }
   }
 }

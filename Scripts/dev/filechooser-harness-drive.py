@@ -154,6 +154,15 @@ def main():
         wait(lambda s: not s["filterText"])
 
     def focus(name):
+        s = state()
+        if name == "Filter names":
+            key("f", "ctrl")
+            wait(lambda s: s["pathEntry"]["filter"]["focused"])
+            return
+        if s["layoutGeometry"]["narrow"] and not s["layoutGeometry"]["placesOpen"] and (
+                name == "Add current folder to favorites" or name in {r["name"] for r in s["placesState"]["rows"]}):
+            focus("Expand sidebar"); key("Return")
+            wait(lambda s: s["layoutGeometry"]["placesOpen"])
         for _ in range(45):
             if state()["focusedControl"] == name:
                 return
@@ -208,7 +217,7 @@ def main():
                 frame = s["previewFrame"]["frame"]
                 footer = s["layoutGeometry"]["footerFrame"]
                 rail = s["layoutGeometry"]["rail"]
-                return (frame["x"] >= rail["x"] + rail["width"]
+                return (frame["x"] >= (0 if s["layoutGeometry"]["narrow"] else rail["x"] + rail["width"])
                         and frame["y"] >= max(c["y"] + c["height"] for c in s["layoutGeometry"]["header"])
                         and frame["y"] + frame["height"] <= footer["y"]
                         and "file" in s["previewFrame"]["details"])

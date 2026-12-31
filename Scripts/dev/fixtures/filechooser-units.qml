@@ -16,6 +16,7 @@ import "filechooser-locations.js" as LocationCases
 import "filechooser-navigation.js" as NavigationCases
 import "filechooser-operation-files.js" as OperationFileCases
 import "filechooser-operations.js" as OperationCases
+import "filechooser-overlay.js" as OverlayCases
 import "filechooser-path-layout.js" as PathLayoutCases
 import "filechooser-paths.js" as PathCases
 import "filechooser-places.js" as PlaceCases
@@ -57,6 +58,127 @@ ShellRoot {
     maximumSize: minimumSize
   }
   Loader {
+    id: popupSample
+    active: false
+    sourceComponent: FloatingWindow {
+      implicitWidth: 640
+      implicitHeight: 480
+      minimumSize: Qt.size(implicitWidth, implicitHeight)
+      maximumSize: minimumSize
+      visible: true
+      property alias boundsItem: sampleBounds
+      property alias anchorItem: sampleAnchor
+      property alias rowItem: sampleRow
+      property alias popup: samplePopup
+      property alias menu: sampleMenu
+      property alias input: popupInput
+      Item {
+        id: sampleBounds
+        x: 80
+        y: 60
+        width: 300
+        height: 200
+        Item {
+          id: sampleRow
+          x: 0
+          y: 0
+          width: parent.width
+          height: 60
+        }
+        Item {
+          id: sampleAnchor
+          x: 250
+          y: 170
+          width: 40
+          height: 30
+          ChooserPopup {
+            id: samplePopup
+            popupBounds: sampleBounds
+            implicitWidth: 280
+            implicitHeight: 140
+            padding: 0
+            contentItem: Item {}
+          }
+          ChooserMenu {
+            id: sampleMenu
+            popupBounds: sampleBounds
+            title: "Many folders"
+            entries: Array.from({
+                                  length: 60
+                                }, (_, i) => ({
+                                  key: String(i),
+                                  name: "Folder " + i
+                                }))
+          }
+        }
+      }
+      Item {
+        TestEvent {
+          id: popupInput
+        }
+      }
+    }
+  }
+  function buildPopupTests() {
+    var sample;
+    function frame() {
+      var popup = sample.popup;
+      return popup.contentItem.mapToItem(sample.boundsItem, -popup.leftPadding, -popup.topPadding, popup.width, popup.height);
+    }
+    function fits() {
+      var r = frame(), bounds = sample.boundsItem;
+      return r.x >= -.5 && r.y >= -.5 && r.x + r.width <= bounds.width + .5 && r.y + r.height <= bounds.height + .5;
+    }
+    function clearsAnchor() {
+      var r = frame(), anchor = sample.anchorItem;
+      return r.y + r.height <= anchor.y + .5 || r.y >= anchor.y + anchor.height - .5;
+    }
+    step(() => Settings.isLoaded && I18n.isLoaded, function () {
+      popupSample.active = true;
+    });
+    step(() => popupSample.item?.contentItem.Window.active === true, function () {
+      sample = popupSample.item;
+      sample.popup.open();
+    });
+    step(() => sample.popup.opened, function () {
+      report("popup.mapped-parent-origin", fits() && clearsAnchor(), frame());
+      sample.anchorItem.x = 10;
+      sample.anchorItem.y = 10;
+    });
+    step(() => Math.abs(frame().x - 10) < .5, function () {
+      report("popup.open-anchor-move", fits() && clearsAnchor(), frame());
+      sample.popup.anchorItem = sample.rowItem;
+    });
+    step(() => true, function () {
+      report("popup.full-row-is-vertical-anchor", frame().y >= sample.rowItem.height - .5, frame());
+      sample.popup.anchorItem = sample.anchorItem;
+      sample.boundsItem.width = 180;
+      sample.boundsItem.height = 100;
+      sample.boundsItem.x = 160;
+    });
+    step(() => sample.popup.width === 180 && sample.popup.height === 60, function () {
+      report("popup.open-bounds-resize", fits() && clearsAnchor(), frame());
+      sample.popup.close();
+      sample.boundsItem.height = 240;
+      sample.boundsItem.width = 300;
+      sample.menu.open();
+    });
+    step(() => sample.menu.opened, function () {
+      sample.input.keyClick(Qt.Key_End, Qt.NoModifier, 0);
+    });
+    step(() => sample.menu.geometry().rowHeight > 0 && sample.menu.geometry().top >= -.5 && sample.menu.geometry().bottom <= sample.menu.geometry().contentHeight + .5, function () {
+      var g = sample.menu.geometry();
+      report("popup.menu-key-scroll-contained", g.rowHeight > 0 && g.top >= -.5 && g.contentY > 0, g);
+      sample.input.mouseWheel(sample.menu.contentItem, 20, sample.menu.contentItem.height - 5, Qt.NoButton, Qt.NoModifier, 0, 120, 0);
+    });
+    step(() => true, function () {
+      var g = sample.menu.geometry();
+      report("popup.menu-pointer-scroll", g.contentY > 0 && g.bottom > g.contentHeight, g);
+      popupSample.active = false;
+      gc();
+    });
+  }
+  Loader {
     id: questionSample
     active: false
     sourceComponent: FloatingWindow {
@@ -64,6 +186,8 @@ ShellRoot {
       visible: true
       implicitWidth: 800
       implicitHeight: 600
+      minimumSize: Qt.size(implicitWidth, implicitHeight)
+      maximumSize: minimumSize
       property bool questionOpen: false
       property var answers: []
       property alias question: sampleQuestion
@@ -355,18 +479,39 @@ ShellRoot {
       id: barSample
       active: false
       sourceComponent: FloatingWindow {
+        id: sampleBarWindow
         visible: true
         implicitWidth: 1000
         implicitHeight: 480
         minimumSize: Qt.size(implicitWidth, implicitHeight)
         maximumSize: minimumSize
         property alias footer: sampleFooter
+        property alias header: sampleHeader
         property alias optionsBand: sampleOptions
         property alias input: barInput
+        property real viewBoundsHeight: height
+        property real minimumListingHeight: 0
+        Item {
+          id: viewBounds
+          width: parent.width
+          height: sampleBarWindow.viewBoundsHeight
+        }
         ColumnLayout {
           anchors.fill: parent
+          FileChooserHeader {
+            id: sampleHeader
+            popupBounds: viewBounds
+            Layout.fillWidth: true
+            request: root.request
+            narrow: sampleFooter.narrow
+            homePath: root.base
+            editFilter: query => root.request.filterText = query
+            clearFilters: root.request.clearFilters
+            onListingFocusRequested: sampleFooter.focusName()
+          }
           Item {
             Layout.fillHeight: true
+            Layout.minimumHeight: sampleBarWindow.minimumListingHeight
           }
           FileAppOptions {
             id: sampleOptions
@@ -390,7 +535,7 @@ ShellRoot {
       }
     }
     function buildBarTests() {
-      var sample, name, before;
+      var sample, name, before, retainedName, wideMinimum, narrowMinimum;
       var longLabel = "Keep " + "metadata ".repeat(40);
       var choices = [["enabled", longLabel, [], "true"]].concat(Array.from({
                                                                              length: 6
@@ -418,6 +563,45 @@ ShellRoot {
         name = sample.footer.nameState(sample.contentItem);
         report("bar.funnel-slot-padding", name.filter && name.field.trailingRight < name.field.x + name.field.width && name.field.textRight < name.field.trailingLeft, name);
         same("bar.name-state", [name.text, name.summary, name.completionOpen], ["draft.txt", "", false]);
+        retainedName = sample.footer.nameFocusTarget;
+        wideMinimum = sample.header.wideMinimumWidth;
+        narrowMinimum = sample.header.narrowMinimumWidth;
+        sample.footer.narrow = true;
+        sample.implicitWidth = 560;
+      });
+      step(() => sample.footer.narrow && sample.footer.controlGeometry().slice(-1)[0].y > 0, function () {
+        var controls = sample.footer.controlGeometry(), rows = [controls.slice(0, 2), controls.slice(2)];
+        report("narrow.footer-two-aligned-rows", rows.every(row => Math.max(...row.map(c => c.center)) - Math.min(...row.map(c => c.center)) < .5) && controls[0].y + controls[0].height <= controls[controls.length - 1].y + .5, controls);
+        report("narrow.footer-retains-field-focus-text-selection", sample.footer.nameFocusTarget === retainedName && sample.footer.nameFocused && sample.footer.nameState(sample.contentItem).text === "draft.txt" && JSON.stringify(sample.footer.nameSelection) === "[0,5]", sample.footer.nameState(sample.contentItem));
+        same("narrow.header-contract-independent-of-layout", [sample.header.wideMinimumWidth, sample.header.narrowMinimumWidth], [wideMinimum, narrowMinimum]);
+        report("narrow.header-measured-minimum", narrowMinimum > 0 && narrowMinimum <= sample.header.width, {
+                 minimum: narrowMinimum,
+                 width: sample.header.width
+               });
+        same("narrow.sidebar-button-names-target", sample.header.controlGeometry().find(c => c.name === "Expand sidebar")?.iconOnly, true);
+        sample.header.focusFilter();
+      });
+      step(() => sample.header.filterState().focused, function () {
+        same("narrow.filter-field-replaces-path", sample.header.controlGeometry().some(c => c.name === "Edit location"), false);
+        sample.input.keyClick(Qt.Key_M, Qt.NoModifier, 0);
+      });
+      step(() => sample.header.filterState().text === "m", function () {
+        sample.footer.narrow = false;
+        sample.implicitWidth = 1000;
+      });
+      step(() => !sample.header.narrow && sample.header.filterState().focused, function () {
+        same("narrow.filter-resize-keeps-text", sample.header.filterState().text, "m");
+        sample.footer.narrow = true;
+        sample.implicitWidth = 560;
+      });
+      step(() => sample.header.narrow && sample.header.filterState().focused, function () {
+        sample.input.keyClick(Qt.Key_Escape, Qt.NoModifier, 0);
+        same("narrow.filter-Escape-returns-icon", [sample.header.filterState().text, sample.contentItem.Window.activeFocusItem.Accessible.name], ["", "Filter names"]);
+        sample.footer.focusName();
+      });
+      step(() => !sample.header.filterState().visible, function () {
+        same("narrow.filter-empty-blur-collapses", sample.header.filterState().visible, false);
+        sample.footer.narrow = false;
         sample.implicitWidth = 620;
       });
       step(() => sample.optionsBand.width < 650 && sample.optionsBand.height > 0, function () {
@@ -539,6 +723,195 @@ ShellRoot {
       });
     }
     Loader {
+      id: scrollGeometrySample
+      active: false
+      sourceComponent: FloatingWindow {
+        id: geometryWindow
+        visible: true
+        implicitWidth: 320
+        implicitHeight: 240
+        minimumSize: Qt.size(implicitWidth, implicitHeight)
+        maximumSize: minimumSize
+        property alias viewport: geometryScroll
+        property alias target: geometryTarget
+        property real viewportHeight: 160
+        property real spacerHeight: 300
+        property real targetHeight: 40
+        function focusedGeometry() {
+          var rect = geometryTarget.mapToItem(geometryScroll, 0, 0, geometryTarget.width, geometryTarget.height);
+          return {
+            focused: geometryTarget.activeFocus,
+            y: rect.y,
+            height: rect.height,
+            viewportHeight: geometryScroll.availableHeight,
+            contentY: geometryScroll.contentItem.contentY
+          };
+        }
+        ChooserScrollView {
+          id: geometryScroll
+          width: 300
+          height: geometryWindow.viewportHeight
+          contentHeight: geometryColumn.height
+          Column {
+            id: geometryColumn
+            width: geometryScroll.availableWidth
+            Item {
+              width: 1
+              height: geometryWindow.spacerHeight
+            }
+            ChooserButton {
+              id: geometryTarget
+              width: 180
+              height: geometryWindow.targetHeight
+              text: "Focused geometry target"
+            }
+          }
+        }
+      }
+    }
+    function buildScrollGeometryTests() {
+      var sample;
+      function reportContained(name) {
+        var g = sample.focusedGeometry();
+        report("scroll-focus." + name, g.focused && g.contentY > 0 && g.y >= -.5 && g.y + g.height <= g.viewportHeight + .5, g);
+      }
+      step(() => true, function () {
+        scrollGeometrySample.active = true;
+      });
+      step(() => scrollGeometrySample.item !== null, function () {
+        sample = scrollGeometrySample.item;
+        sample.target.forceActiveFocus();
+      });
+      step(() => sample.target.activeFocus, function () {
+        reportContained("initial");
+        sample.viewportHeight = 100;
+      });
+      step(() => sample.viewport.height === 100, function () {
+        reportContained("viewport-resized");
+        sample.spacerHeight = 360;
+      });
+      step(() => sample.viewport.contentHeight === 400, function () {
+        reportContained("content-resized");
+        sample.targetHeight = 60;
+      });
+      step(() => sample.target.height === 60, function () {
+        reportContained("target-resized");
+        // The queued reveal belongs to the viewport, not Qt's global call queue.
+        // Trigger all resize paths and unload in that same turn. The runner's
+        // unchanged error-line gate observes any call into the retired context.
+        sample.viewportHeight = 90;
+        sample.spacerHeight = 400;
+        sample.targetHeight = 70;
+        scrollGeometrySample.active = false;
+        gc();
+      });
+      step(() => scrollGeometrySample.item === null, function () {
+        same("scroll-focus.unload-after-resize", scrollGeometrySample.item, null);
+      });
+    }
+    function buildSmallBarTests() {
+      var sample, scale, label = "Accept " + "long ".repeat(40);
+      var type = "Type " + "long ".repeat(40), suffix = "extension".repeat(20);
+      var choices = Array.from({
+                                 length: 40
+                               }, (_, i) => ["option" + i, "Option " + i + " " + "long ".repeat(40), [], "true"]);
+      function findChoice(name) {
+        var queue = [sample.optionsBand];
+        while (queue.length) {
+          var item = queue.shift();
+          if (item.Accessible.name === name)
+            return item;
+          queue.push(...Array.from(item.children || []));
+        }
+        return null;
+      }
+      step(() => true, function () {
+        scale = Settings.data.general.scaleRatio;
+        Settings.data.general.scaleRatio = 1.2;
+        createRequest("save", {
+                        current_folder: PortalPaths.encodeBytePath(base).bytes,
+                        current_name: "n".repeat(200),
+                        accept_label: "Save",
+                        filters: [[type, [[0, "*." + suffix]]]],
+                        choices: choices
+                      });
+      });
+      step(requestReady, function () {
+        barSample.active = true;
+      });
+      step(() => barSample.item !== null && Style.uiScaleRatio === 1.2, function () {
+        sample = barSample.item;
+        sample.implicitWidth = 800;
+        sample.implicitHeight = 600;
+        sample.footer.narrow = true;
+        sample.minimumListingHeight = 300;
+        request.browser.showHidden = false;
+      });
+      step(() => BarLayoutCases.nativeSizeReady(sample) && sample.footer.width > 0 && sample.optionsBand.height > 0, function () {
+        var labels = sample.footer.labelState(), rows = sample.footer.controlGeometry();
+        report("small-bar.type-extension-yield-before-accept", labels.type === type && labels.typeElided && labels.extensionElided && !labels.acceptElided, labels);
+        report("small-bar.footer-contained", rows.every(c => c.x >= 0 && c.y >= 0 && c.x + c.width <= sample.footer.width + .5 && c.y + c.height <= sample.footer.height + .5), rows);
+        report("small-bar.options-height-bounded", sample.optionsBand.height <= sample.height / 4 && sample.optionsBand.scrollState(sample.contentItem).contentHeight > sample.optionsBand.height, sample.optionsBand.scrollState(sample.contentItem));
+        var footerPosition = sample.footer.mapToItem(sample.contentItem, 0, 0);
+        report("small-bar.options-shrink-before-footer-overflow", sample.optionsBand.height < sample.optionsBand.implicitHeight && footerPosition.y + sample.footer.height <= sample.height + .5, {
+                 band: sample.optionsBand.height,
+                 natural: sample.optionsBand.implicitHeight,
+                 footerBottom: footerPosition.y + sample.footer.height,
+                 height: sample.height
+               });
+        var options = Object.assign({}, request.options, {
+                                      accept_label: label
+                                    });
+        request.options = options;
+        var last = findChoice(choices[choices.length - 1][1]);
+        last.forceActiveFocus();
+      });
+      step(() => sample.footer.labelState().acceptElided, function () {
+        same("small-bar.accept-keeps-full-name", sample.footer.labelState().accept, label);
+        var last = findChoice(choices[choices.length - 1][1]), viewport = sample.optionsBand.scrollState(sample.contentItem);
+        var p = last.mapToItem(sample.contentItem, 0, 0);
+        viewport.focusedRect = {
+          y: p.y,
+          height: last.height,
+          focused: last.activeFocus
+        };
+        report("small-bar.focus-scrolls-last-option", viewport.contentY > 0 && p.y >= viewport.y - .5 && p.y + last.height <= viewport.y + viewport.height + .5, viewport);
+        sample.input.keyClick(Qt.Key_Space, Qt.NoModifier, 0);
+        same("small-bar.last-option-key-works", request.choiceValues.option39, "false");
+        sample.input.mouseWheel(sample.optionsBand, 20, sample.optionsBand.height / 2, Qt.NoButton, Qt.NoModifier, 0, 120, 0);
+      });
+      step(() => true, function () {
+        var last = findChoice(choices[choices.length - 1][1]), viewport = sample.optionsBand.scrollState(sample.contentItem);
+        var p = last.mapToItem(sample.contentItem, 0, 0);
+        report("small-bar.options-pointer-scroll", p.y + last.height > viewport.y + viewport.height, viewport);
+        sample.viewBoundsHeight = sample.header.height + 100;
+        sample.header.toggleViewOptions();
+      });
+      step(() => sample.header.viewOptionsOpen, function () {
+        for (var i = 0; i < 12 && sample.contentItem.Window.activeFocusItem.Accessible.name !== "Show hidden files"; i++)
+          sample.input.keyClick(Qt.Key_Tab, Qt.NoModifier, 0);
+      });
+      step(() => sample.contentItem.Window.activeFocusItem.Accessible.name === "Show hidden files", function () {
+        var viewport = sample.header.viewScrollState(sample.contentItem);
+        var hidden = sample.header.viewControls(sample.contentItem).find(c => c.name === "Show hidden files");
+        report("small-bar.View-key-scroll-contained", viewport.contentY > 0 && hidden.y >= viewport.y - .5 && hidden.y + hidden.height <= viewport.y + viewport.height + .5, viewport);
+        checkCheckboxFocus("View.checkbox-focus-box-only", sample.contentItem.Window.activeFocusItem);
+        sample.input.keyClick(Qt.Key_Space, Qt.NoModifier, 0);
+        same("small-bar.View-last-toggle-works", request.browser.showHidden, true);
+        sample.input.mouseWheel(sample.contentItem, viewport.x + 20, viewport.y + viewport.height / 2, Qt.NoButton, Qt.NoModifier, 0, 120, 0);
+      });
+      step(() => true, function () {
+        var viewport = sample.header.viewScrollState(sample.contentItem);
+        var hidden = sample.header.viewControls(sample.contentItem).find(c => c.name === "Show hidden files");
+        report("small-bar.View-pointer-scroll", hidden.y + hidden.height > viewport.y + viewport.height, viewport);
+        sample.header.dismissViewOptions();
+        barSample.active = false;
+        gc();
+        request.cancel();
+        Settings.data.general.scaleRatio = scale;
+      });
+    }
+    Loader {
       id: favoriteSample
       parent: favoriteWindow.contentItem
       active: false
@@ -557,7 +930,6 @@ ShellRoot {
         navigate: path => root.favoriteActions.push(["navigate", path])
         ensureVisible: item => {}
         focusFallback: () => {}
-        menuPosition: (source, position, menuHeight) => position
       }
     }
     function buildFavoriteTests() {
@@ -852,6 +1224,25 @@ ShellRoot {
       });
       step(() => true, function () {
         report("places.elided-title-has-tooltip", feedback !== null && feedback.hasTip, sample.placesState().titleGeometry);
+        var g = sample.layoutGeometry(), t = sample.placesState().titleGeometry;
+        input.mousePress(sample.contentItem, g.x + t.x + t.width / 2, g.y + t.y + t.height / 2, Qt.LeftButton, Qt.NoModifier, 0);
+        report("overlay.drag-retires-all-tooltip-origins", feedback !== null && !feedback.hasTip && !feedback.current, {});
+        input.mouseRelease(sample.contentItem, g.x + t.x + t.width / 2, g.y + t.y + t.height / 2, Qt.LeftButton, Qt.NoModifier, 0);
+        report("overlay.release-restores-tooltip-capability", feedback !== null && feedback.current, {});
+        sample.preferredPanelWidth = 560;
+      });
+      step(() => sample.layoutGeometry().narrow, function () {
+        sample.togglePlaces();
+      });
+      step(() => sample.layoutGeometry().placesOpen, function () {
+        var g = sample.layoutGeometry(), p = g.placesPopup || {};
+        var rowBottom = Math.max(...g.header.map(c => c.y + c.height));
+        report("look.sidebar-popup-clears-row-and-footer", p.y >= rowBottom - .5 && p.y + p.height <= g.footerFrame.y - Style.marginL + .5, {
+                 popup: p,
+                 layout: g
+               });
+        report("look.sidebar-popup-surface", p.radius > 0 && p.border > 0 && p.padding > 0, p);
+        sample.dismissPlaces();
         chooserPresentation.active = false;
         gc();
       });
@@ -1082,7 +1473,6 @@ ShellRoot {
           navigate: path => {}
           ensureVisible: item => {}
           focusFallback: () => {}
-          menuPosition: (source, position, menuHeight) => position
         }
         ChooserMenu {
           id: viewMenu
@@ -1874,6 +2264,8 @@ print(count)
                                                                                                                        status: "error",
                                                                                                                        listingSettled: true
                                                                                                                      })], [false, false, false, true, false]);
+      OverlayCases.build(root);
+      buildPopupTests();
       QuestionCases.build(root);
       buildQuestionTests();
       PreviewLayoutCases.build(root);
@@ -1881,6 +2273,8 @@ print(count)
       buildPreviewFrameTests();
       BarLayoutCases.build(root);
       buildBarTests();
+      buildScrollGeometryTests();
+      buildSmallBarTests();
       buildFavoriteTests();
       PlaceCases.build(root, PortalPaths, FilePlaces);
       step(() => true, function () {

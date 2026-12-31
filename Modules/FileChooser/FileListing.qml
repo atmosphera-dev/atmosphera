@@ -12,6 +12,7 @@ import qs.Widgets
 FocusScope {
   id: root
   property var tooltipApi: null
+  property Item popupBounds: Overlay.overlay
   NInputGuard {
     target: root
   }
@@ -92,6 +93,7 @@ FocusScope {
   FileActionsMenu {
     id: contextMenu
     tooltipApi: root.tooltipApi
+    popupBounds: root.popupBounds
     parent: root
     request: root.request
     returnFocus: viewportScope

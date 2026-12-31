@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import QtQuick.Controls
 import QtQuick.Layouts
 import "FilePathLayout.js" as PathLayout
 import qs.Commons
@@ -10,6 +11,8 @@ import qs.Widgets
 Item {
   id: root
   property var tooltipApi: null
+  property Item popupBounds: Overlay.overlay
+  property Item popupAnchor: root
   required property var browser
   property Item focusOwner: null
   readonly property bool menuOpen: folders.visible
@@ -138,7 +141,6 @@ Item {
     childrenOf.schedule();
     folders.returnFocus = anchor;
     folders.parent = anchor;
-    folders.y = anchor.height;
     folders.open();
   }
   FileCompletion {
@@ -148,7 +150,9 @@ Item {
   }
   ChooserMenu {
     id: folders
+    anchorItem: root.popupAnchor
     tooltipApi: root.tooltipApi
+    popupBounds: root.popupBounds
     title: I18n.tr("widgets.file-picker.folders")
     entries: childrenOf.active ? childrenOf.suggestions : root.browser.breadcrumbs.slice(0, root.fitted.first)
     onTriggered: entry => root.browser.navigate(entry.path)
@@ -226,7 +230,6 @@ Item {
             if (part.modelData.kind === "ancestors") {
               childrenOf.active = false;
               folders.parent = segment;
-              folders.y = segment.height;
               folders.returnFocus = segment;
               folders.open();
             } else

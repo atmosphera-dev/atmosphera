@@ -2,6 +2,7 @@ import QtQuick
 import QtTest
 import Quickshell
 import Quickshell.Io
+import Quickshell.Wayland
 import "../../../Helpers/PortalPaths.js" as PortalPaths
 import "filechooser-preview-samples.js" as PreviewSamples
 import qs.Commons
@@ -20,6 +21,110 @@ ShellRoot {
   property var request: null
   property var replies: []
   property var imagePresentationSamples: []
+  property bool outsideEnabled: false
+  property bool barPanelOpen: false
+  property int outsideClicks: 0
+  Loader {
+    active: root.outsideEnabled
+    sourceComponent: PanelWindow {
+      anchors {
+        top: true
+        left: true
+        right: true
+      }
+      implicitHeight: root.barPanelOpen ? 120 : 40
+      color: "transparent"
+      WlrLayershell.namespace: "atmosphera-filechooser-test-bar"
+      WlrLayershell.layer: WlrLayer.Top
+      WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
+      WlrLayershell.exclusionMode: ExclusionMode.Ignore
+      Rectangle {
+        width: parent.width
+        height: 40
+        color: "#303030"
+      }
+      ChooserButton {
+        width: 100
+        height: 40
+        text: "Test bar"
+        onClicked: root.barPanelOpen = !root.barPanelOpen
+      }
+      Rectangle {
+        x: 0
+        y: 40
+        width: 240
+        height: 80
+        visible: root.barPanelOpen
+        color: "#505050"
+      }
+    }
+  }
+  Loader {
+    id: outsideWindow
+    active: root.outsideEnabled
+    sourceComponent: FloatingWindow {
+      visible: true
+      implicitWidth: 1000
+      implicitHeight: 700
+      title: "File chooser click-through target"
+      Rectangle {
+        anchors.fill: parent
+        color: "#404040"
+        MouseArea {
+          anchors.fill: parent
+          onClicked: root.outsideClicks++
+        }
+      }
+    }
+  }
+  function outsideState() {
+    var item = outsideWindow.item?.contentItem;
+    var p = item ? item.mapToGlobal(0, 0) : Qt.point(0, 0);
+    var screen = windowLoader.item?.screen;
+    return {
+      barOpen: barPanelOpen,
+      clicks: outsideClicks,
+      window: {
+        x: p.x - (screen?.x ?? 0),
+        y: p.y - (screen?.y ?? 0),
+        width: item?.width ?? 0,
+        height: item?.height ?? 0
+      }
+    };
+  }
+  function popupFrames() {
+    var result = [], seen = new Set(), window = windowLoader.item;
+    function visit(node) {
+      if (!node || seen.has(node))
+        return;
+      seen.add(node);
+      if (node instanceof ChooserPopup && node.visible) {
+        var r = node.contentItem.mapToItem(window.contentItem, -node.leftPadding, -node.topPadding, node.width, node.height);
+        var anchor = node.opensAtPoint ? null : node.parent.mapToItem(window.contentItem, 0, 0, node.parent.width, node.parent.height);
+        result.push({
+                      x: r.x,
+                      y: r.y,
+                      width: r.width,
+                      height: r.height,
+                      control: anchor ? {
+                                          x: anchor.x,
+                                          y: anchor.y,
+                                          width: anchor.width,
+                                          height: anchor.height
+                                        } : null
+                    });
+      }
+      for (var child of Array.from(node.data || []).concat(Array.from(node.children || [])))
+        visit(child);
+      if (node.popup)
+        visit(node.popup);
+      if (node.contentItem)
+        visit(node.contentItem);
+    }
+    if (window)
+      visit(window.contentItem);
+    return result;
+  }
   property var iconMountFixture: null
   property bool tracingScroll: false
   property var scrollFrames: []
@@ -151,6 +256,8 @@ ShellRoot {
                             operations: window && window.operationState ? window.operationState() : {},
                             choices: request ? request.choiceValues : {},
                             layoutGeometry: window ? window.layoutGeometry() : {},
+                            popupFrames: root.popupFrames(),
+                            outside: root.outsideState(),
                             appName: request ? request.appName : "",
                             appIcon: request ? request.appIcon : "",
                             appOptionsLabel: request ? request.appOptionsLabel : "",
@@ -183,6 +290,8 @@ ShellRoot {
                             selectionCountVisible: window ? window.selectionCountVisible : false,
                             omittedItemCount: window ? window.omittedItemCount : 0,
                             localeName: Qt.locale().name,
+                            interfaceScale: Style.uiScaleRatio,
+                            memorySavePending: FileChooserMemory.savePending,
                             preview: window ? window.quickLookOpen : false,
                             previewFrame: window && window.quickLookOpen ? window.previewState() : null,
                             playback: window ? window.playbackState : {},
@@ -235,6 +344,11 @@ ShellRoot {
     }
     function state(): string {
       return root.snapshot();
+    }
+    function outsideTargets(value: bool): void {
+      root.outsideEnabled = value;
+      root.barPanelOpen = false;
+      root.outsideClicks = 0;
     }
     // Split Qt mouse delivery lets the walk inspect disk bytes, send Escape
     // and publish an external edit while a genuine mouse grab remains held.
@@ -309,6 +423,12 @@ ShellRoot {
     }
     function panelHeight(height: real): void {
       windowLoader.item.preferredPanelHeight = height;
+    }
+    function interfaceScale(value: real): void {
+      Settings.data.general.scaleRatio = value;
+    }
+    function preferredSize(width: real, height: real): void {
+      root.request.viewSettings.setDialogSize(width, height);
     }
     function failFolder(): void {
       root.request.browser.navigate(root.base + "/Missing");

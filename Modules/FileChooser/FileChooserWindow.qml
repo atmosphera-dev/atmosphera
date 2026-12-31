@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls
 import QtQuick.Layouts
 import Quickshell
 import Quickshell.Wayland
@@ -21,10 +22,11 @@ PanelWindow {
     view: root.contentItem
     api: root
     screen: root.screen
+    bounds: Qt.rect(panel.x, panel.y, panel.width, panel.height)
     available: root.isTooltipAvailable()
   }
   function isTooltipAvailable(): bool {
-    return visible && !request.settled;
+    return visible && !request.settled && !topRowDrag.pressed;
   }
   readonly property var operations: request.browser.operations
   readonly property bool deleteConfirmOpen: operations.pendingDelete.length > 0
@@ -51,7 +53,38 @@ PanelWindow {
   }
   property real preferredPanelWidth: request.viewSettings.dialogWidth * Style.uiScaleRatio
   property real preferredPanelHeight: request.viewSettings.dialogHeight * Style.uiScaleRatio
+  property point requestedPanelPosition: Qt.point(NaN, NaN)
+  readonly property var panelPosition: ChooserLayout.keepOnScreen(requestedPanelPosition, {
+                                                                    width: panel.width,
+                                                                    height: panel.height
+                                                                  }, {
+                                                                    width: root.width,
+                                                                    height: root.height
+                                                                  })
   readonly property real titleRowHeight: header.implicitHeight
+  readonly property real wideContentMinimum: Math.max(header.wideMinimumWidth, listing.Layout.minimumWidth) + Style.margin2M
+  readonly property bool narrow: ChooserLayout.narrowLayout(panel.width, rail.implicitWidth, wideContentMinimum)
+  onNarrowChanged: layoutPlaces()
+  function layoutPlaces() {
+    if (!rail || !placesPopup.contentItem)
+      return;
+    var focused = rail.focusedPlace();
+    rail.relocate(narrow ? placesPopup.contentItem : sidebarSlot);
+    if (narrow && focused)
+      placesPopup.open();
+    if (!narrow)
+      placesPopup.close();
+  }
+  function togglePlaces() {
+    if (placesPopup.visible)
+      dismissPlaces();
+    else
+      placesPopup.open();
+  }
+  function dismissPlaces() {
+    placesPopup.close();
+    header.focusPlacesButton();
+  }
   function resizePanel(dx, dy) {
     var width = Math.max(minimumPanelSize.width, Math.min(panel.width + dx, root.width - Style.margin2XL));
     var height = Math.max(minimumPanelSize.height, Math.min(panel.height + dy, root.height - Style.margin2XL));
@@ -73,10 +106,13 @@ PanelWindow {
                              height: r.height
                            },
                            optionsOpen: header.viewOptionsOpen,
+                           optionsScroll: header.viewScrollState(panel),
                            controls: header.viewControls(panel)
                          });
   }
-  readonly property size minimumPanelSize: Qt.size(Math.ceil(contentLayout.Layout.minimumWidth), Math.ceil(contentLayout.Layout.minimumHeight))
+  // Width must not read a minimum height that changes with the narrow layout.
+  readonly property real minimumPanelWidth: Math.ceil(Math.max(header.narrowMinimumWidth + Style.margin2M, listing.Layout.minimumWidth + Style.margin2M, footer.narrowMinimumWidth + Style.marginL * 2))
+  readonly property size minimumPanelSize: Qt.size(minimumPanelWidth, Math.ceil(contentLayout.Layout.minimumHeight))
   readonly property var bottomGeometry: ({
                                            width: panel.width,
                                            bandHeight: appOptions.visible ? appOptions.height : 0,
@@ -88,6 +124,7 @@ PanelWindow {
   function pathEntryState() {
     return {
       location: header.pathState(),
+      filter: header.filterState(),
       name: footer.nameState(root.contentItem)
     };
   }
@@ -142,7 +179,10 @@ PanelWindow {
     right: true
   }
   visible: !request.settled
-  color: Qt.rgba(0, 0, 0, 0.35)
+  color: "transparent"
+  mask: Region {
+    item: panel
+  }
   WlrLayershell.namespace: "atmosphera-filechooser"
   WlrLayershell.keyboardFocus: WlrKeyboardFocus.Exclusive
   WlrLayershell.layer: WlrLayer.Overlay
@@ -206,6 +246,19 @@ PanelWindow {
       y: panel.y,
       width: panel.width,
       height: panel.height,
+      output: {
+      width: root.width,
+      height: root.height
+    },
+      narrow: root.narrow,
+      wideMinimumWidth: rail.implicitWidth + root.wideContentMinimum,
+      placesOpen: placesPopup.visible,
+      drag: {
+      x: topRowDrag.x,
+      y: topRowDrag.y,
+      width: topRowDrag.width,
+      height: topRowDrag.height
+    },
       header: controls(header, header.controlGeometry()),
       listing: rect(listing),
       entries: listing.controlGeometry(),
@@ -214,13 +267,24 @@ PanelWindow {
       footerFrame: rect(footer),
       viewControls: header.viewControls(panel),
       band: appOptions.visible ? controls(appOptions, appOptions.controlGeometry()) : [],
+      bandViewport: appOptions.visible ? appOptions.scrollState(panel) : null,
+      railVisible: !root.narrow || placesPopup.visible,
       rail: rect(rail),
       appearance: {
       radius: panel.radius,
       sidebarRadius: rail.topLeftRadius,
       inset: contentLayout.anchors.margins,
       border: panel.border.width
-    }
+    },
+      placesPopup: Object.assign(rect(placesPopup.contentItem), {
+      x: placesPopup.contentItem.mapToItem(panel, -placesPopup.leftPadding, 0).x,
+      y: placesPopup.contentItem.mapToItem(panel, 0, -placesPopup.topPadding).y,
+      width: placesPopup.width,
+      height: placesPopup.height,
+      radius: placesPopup.background.radius,
+      border: placesPopup.background.border.width,
+      padding: placesPopup.padding
+    })
     };
     }
       function choiceGeometry() {
@@ -245,6 +309,8 @@ PanelWindow {
       header.dismissViewOptions();
     } else if (rail.menuOpen) {
       rail.dismissMenu();
+    } else if (placesPopup.visible) {
+      dismissPlaces();
     } else if (listing.contextOpen) {
       listing.dismissContext();
     } else if (deleteConfirmOpen) {
@@ -282,7 +348,10 @@ PanelWindow {
       else
       listing.focusNavigation();
     }
-      Component.onCompleted: calls.enqueue(initialFocus)
+      Component.onCompleted: {
+      calls.enqueue(layoutPlaces);
+      calls.enqueue(initialFocus);
+    }
       Connections {
       target: root.request
       function onPathNavigation() {
@@ -293,6 +362,10 @@ PanelWindow {
       target: root.request.browser
       function onNavigationRequested(path, context) {
       quickLook.updateContext("navigation");
+      if (placesPopup.visible) {
+      placesPopup.close();
+      listing.focusNavigation();
+    }
     }
       function onFilterTextChanged() {
       quickLook.updateContext("filter");
@@ -391,14 +464,40 @@ PanelWindow {
       id: panel
       Accessible.role: Accessible.Dialog
       Accessible.name: root.request.options.title || I18n.tr("widgets.file-picker.title")
-      anchors.centerIn: parent
-      width: Math.max(root.minimumPanelSize.width, Math.min(root.preferredPanelWidth, parent.width - Style.margin2XL))
-      height: Math.max(root.minimumPanelSize.height, Math.min(root.preferredPanelHeight, parent.height - Style.margin2XL))
+      x: root.panelPosition.x
+      y: root.panelPosition.y
+      width: ChooserLayout.fitPanelExtent(root.preferredPanelWidth, root.minimumPanelWidth, root.width, Style.margin2XL)
+      height: ChooserLayout.fitPanelExtent(root.preferredPanelHeight, root.minimumPanelSize.height, root.height, Style.margin2XL)
       color: AtmoColor.mSurface
-      radius: Style.radiusL
       border.width: Style.borderS
       border.color: AtmoColor.mOutline
+      radius: Style.radiusL
       clip: true
+      // Behind the row's controls: only an unhandled press on its free surface
+      // (including the sidebar title) starts a move. No control loses its grab.
+      MouseArea {
+      id: topRowDrag
+      anchors.top: parent.top
+      anchors.left: parent.left
+      anchors.right: parent.right
+      height: root.titleRowHeight + Style.margin2M
+      enabled: !root.request.pendingReplace && !root.deleteConfirmOpen
+      preventStealing: true
+      property point startPointer
+      property point startPanel
+      function beginMove(position) {
+      startPointer = mapToItem(root.contentItem, position.x, position.y);
+      startPanel = Qt.point(panel.x, panel.y);
+    }
+      function updateMove(position) {
+      if (!pressed)
+      return;
+      var p = mapToItem(root.contentItem, position.x, position.y);
+      root.requestedPanelPosition = Qt.point(startPanel.x + p.x - startPointer.x, startPanel.y + p.y - startPointer.y);
+    }
+      onPressed: mouse => beginMove(Qt.point(mouse.x, mouse.y))
+      onPositionChanged: mouse => updateMove(Qt.point(mouse.x, mouse.y))
+    }
       DropArea {
       anchors.fill: parent
       enabled: !root.request.pendingReplace && !root.deleteConfirmOpen
@@ -425,18 +524,24 @@ PanelWindow {
       Layout.fillWidth: true
       Layout.fillHeight: true
       spacing: 0
+      Item {
+      id: sidebarSlot
+      visible: !root.narrow
+      Layout.minimumWidth: rail.implicitWidth
+      Layout.maximumWidth: rail.implicitWidth
+      Layout.preferredWidth: rail.implicitWidth
+      Layout.fillHeight: true
       FilePlacesRail {
       id: rail
+      anchors.fill: parent
       tooltipApi: feedback
+      popupBounds: panel
       title: root.request.options.title || I18n.tr("widgets.file-picker.title")
       titleRowHeight: root.titleRowHeight
-      cornerRadius: Math.max(0, panel.radius - panel.border.width)
-      Layout.minimumWidth: implicitWidth
-      Layout.maximumWidth: implicitWidth
-      Layout.preferredWidth: implicitWidth
-      Layout.fillHeight: true
+      cornerRadius: root.narrow ? 0 : Math.max(0, panel.radius - panel.border.width)
       browser: root.request.browser
       onListingFocusRequested: listing.focusNavigation()
+    }
     }
       ColumnLayout {
       Layout.fillWidth: true
@@ -449,15 +554,20 @@ PanelWindow {
       FileChooserHeader {
       id: header
       tooltipApi: feedback
+      popupBounds: panel
       Layout.fillWidth: true
       Layout.minimumHeight: root.titleRowHeight
       Layout.maximumHeight: root.titleRowHeight
       Layout.preferredHeight: root.titleRowHeight
       request: root.request
+      narrow: root.narrow
+      placesOpen: placesPopup.visible
       homePath: FilePlaces.home
       editFilter: query => root.request.filterText = query
+      clearFilters: root.request.clearFilters
       createFolder: root.createFolderFromView
       onListingFocusRequested: listing.focusNavigation()
+      onPlacesRequested: root.togglePlaces()
     }
       NText {
       Layout.fillWidth: true
@@ -488,6 +598,7 @@ PanelWindow {
       FileListing {
       id: listing
       tooltipApi: feedback
+      popupBounds: panel
       Layout.fillWidth: true
       Layout.fillHeight: true
       request: root.request
@@ -533,6 +644,7 @@ PanelWindow {
       Layout.fillWidth: true
       visible: root.request.choices.length > 0
       request: root.request
+      popupBounds: panel
       enabled: !root.request.pendingReplace
     }
       FileChooserFooter {
@@ -541,9 +653,32 @@ PanelWindow {
       Layout.fillWidth: true
       Layout.margins: Style.marginL
       request: root.request
+      narrow: root.narrow
       completionBounds: panel
       enabled: !root.request.pendingReplace
     }
+    }
+      ChooserPopup {
+      id: placesPopup
+      parent: header.placesAnchor
+      anchorItem: header
+      popupBounds: browserArea
+      implicitWidth: rail.implicitWidth + leftPadding + rightPadding
+      implicitHeight: browserArea.height
+      padding: Style.marginM
+      focus: true
+      closePolicy: Popup.CloseOnPressOutsideParent
+      background: Rectangle {
+      color: AtmoColor.mSurfaceVariant
+      radius: Style.iRadiusS
+      border.width: Style.borderS
+      border.color: AtmoColor.mOutline
+    }
+      onOpened: {
+      if (!rail.focusedPlace())
+      rail.focusFirstPlace();
+    }
+      contentItem: Item {}
     }
       FileDialogResizeGrip {
       id: resizeGrip

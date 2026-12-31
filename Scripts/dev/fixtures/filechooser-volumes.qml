@@ -17,6 +17,7 @@ ShellRoot {
   property int ticks: 0
   property var rows: []
   property var volumeRequest: null
+  property bool narrowDeviceCase: false
   readonly property var chooser: windowLoader.item
   Component {
     id: requestFactory
@@ -58,7 +59,7 @@ ShellRoot {
   }
   function click(rect) {
     var layout = chooser.layoutGeometry();
-    input.mouseClick(chooser.contentItem, (chooser.width - layout.width) / 2 + rect.x + rect.width / 2, (chooser.height - layout.height) / 2 + rect.y + rect.height / 2, Qt.LeftButton, Qt.NoModifier, 0);
+    input.mouseClick(chooser.contentItem, layout.x + rect.x + rect.width / 2, layout.y + rect.y + rect.height / 2, Qt.LeftButton, Qt.NoModifier, 0);
   }
   function check(name, value, detail) {
     rows.push({
@@ -100,6 +101,15 @@ ShellRoot {
         return;
       if (!root.chooser || !root.volumeRequest)
         return;
+      if (root.phase === 4 && !root.narrowDeviceCase) {
+        chooser.preferredPanelWidth = 560;
+        root.narrowDeviceCase = true;
+        return;
+      }
+      if ([2, 4, 7, 8].includes(root.phase) && chooser.narrow && !chooser.layoutGeometry().placesOpen) {
+        click(chooser.layoutGeometry().header.find(c => c.name === "Expand sidebar"));
+        return;
+      }
       var geometry = chooser.placesState().rows.find(v => v.id === root.volumeId);
       if (root.phase === 0 && row && geometry && volumeRequest.browser.status === "ready") {
         root.check("discovery-unmounted", !row.mounted && row.name === "ChooserVolume" && geometry.action.visible && geometry.actionIcon === "plug-connected" && !!IconRegistry.resolved["plug-connected"], {
@@ -130,6 +140,7 @@ ShellRoot {
                      volume: row,
                      focus: chooser.focusArea
                    });
+        root.check("narrow-mount-opens-listing-and-closes-sidebar", chooser.narrow && !chooser.layoutGeometry().placesOpen, chooser.layoutGeometry());
         capture.running = true;
         root.phase++;
       } else if (root.phase === 6 && !capture.running) {
