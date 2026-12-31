@@ -21,6 +21,16 @@ ShellRoot {
       property bool observed: false
       property var identity: ({})
       property var panel: null
+      readonly property bool aboutFirst: Quickshell.env("ATMOSPHERA_VERSION_PROBE_ABOUT_FIRST") === "1"
+      // What each host shows, noted before and after the other one opened.
+      property var orders: ({})
+      function selection(host) {
+        const contents = findAll(host, item => item instanceof ChangelogContent, [])[0];
+        return contents ? {
+                            notes: contents.notes ?? contents.releaseContent,
+                            from: contents.previousVersion
+                          } : null;
+      }
       property int stage: 0
       // Supply the same screen context as AllScreens, without starting unrelated
       // session services or changing the guest's compositor configuration.
@@ -105,7 +115,8 @@ ShellRoot {
           contents: contents.length,
           texts: texts.length,
           pieces: notes[0]?.pieceCount ?? 0,
-          source: contents[0]?.releaseContent ?? "",
+          source: contents[0]?.notes ?? contents[0]?.releaseContent ?? "",
+          from: contents[0]?.previousVersion ?? "",
           width: texts.reduce((least, text) => Math.min(least, text.width), texts[0]?.width ?? 0),
           height: texts.reduce((least, text) => Math.min(least, text.contentHeight), texts[0]?.contentHeight ?? 0),
           words: texts.length === notes[0]?.pieceCount ? words(texts.map(text => text.plainText()).join("\n")) : ""
@@ -124,6 +135,8 @@ ShellRoot {
 
       Component.onCompleted: {
         Version.init();
+        // About can be open before the startup dialog has chosen its notes.
+        about.active = probe.aboutFirst;
         // Exercise a startup request before asynchronous version/state/content load.
         Version.checkChangelogPrompt();
       }
@@ -225,6 +238,20 @@ ShellRoot {
               // The text is laid out a turn after its notes arrive.
               if (!probe.identity.dialogRendered)
                 return;
+              if (!probe.orders.dialog) {
+                probe.orders = {
+                  aboutFirst: probe.aboutFirst,
+                  dialog: probe.selection(probe.panel)
+                };
+                about.active = true;
+                return;
+              }
+              if (!probe.selection(about.item))
+                return;
+              probe.orders.dialogBesideAbout = probe.selection(probe.panel);
+              probe.orders.aboutBesideDialog = probe.selection(about.item);
+              probe.identity.orders = probe.orders;
+              about.active = false;
               button.clicked();
               probe.identity.okClicked = true;
             }

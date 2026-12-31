@@ -16,9 +16,10 @@ ColumnLayout {
   Layout.fillHeight: true
   spacing: 0
 
-  Component.onCompleted: Version.loadChangelog()
-
   ChangelogContent {
+    version: Version.currentVersion
+    notes: Version.changelogHistory
+    notesUrl: Version.changelogUrl
     scrollsNotes: false
     viewport: root.viewport
     Layout.fillWidth: true

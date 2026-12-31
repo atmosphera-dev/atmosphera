@@ -221,6 +221,9 @@ ShellRoot {
     color: "white"
     ChangelogContent {
       id: changelog
+      version: Version.currentVersion
+      notes: Version.changelogHistory
+      notesUrl: Version.changelogUrl
       anchors.fill: parent
     }
   }
@@ -366,12 +369,12 @@ ShellRoot {
                                                          changelog: root.changelogText() ? Object.assign(root.describe(root.changelogText()), {
                                                                                                            format: root.changelogText().format,
                                                                                                            baseUrl: root.changelogText().baseUrl,
-                                                                                                           releaseContent: Version.releaseContent
+                                                                                                           releaseContent: changelog.notes
                                                                                                          }) : {
                                                                                              missing: true,
                                                                                              versionKnown: Version.versionKnown,
                                                                                              notesLoaded: Version.changelogNotesLoaded,
-                                                                                             releaseContent: Version.releaseContent
+                                                                                             releaseContent: changelog.notes
                                                                                            },
                                                          warningColor: [Math.round(AtmoColor.mError.r * 255), Math.round(AtmoColor.mError.g * 255), Math.round(AtmoColor.mError.b * 255), 255]
                                                        }));

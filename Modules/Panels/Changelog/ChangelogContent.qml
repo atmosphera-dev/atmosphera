@@ -2,19 +2,20 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import Quickshell
-import "../../../Helpers/PortalPaths.js" as PortalPaths
 import qs.Commons
-import qs.Services
 import qs.Widgets
 
 ColumnLayout {
   id: contentRoot
   spacing: Style.marginM
 
-  readonly property string currentVersion: Version.currentVersion
-  readonly property string previousVersion: Version.previousVersion
-  readonly property bool hasPreviousVersion: previousVersion && previousVersion.length > 0
-  readonly property string releaseContent: Version.releaseContent || ""
+  // The installed version, the version it was updated from (empty for a new
+  // install) and the notes, whose relative links and images start at notesUrl.
+  property string version: ""
+  property string previousVersion: ""
+  property string notes: ""
+  property string notesUrl: ""
+  readonly property bool hasPreviousVersion: previousVersion.length > 0
   // By default the notes scroll below the title. A host that scrolls all of
   // this itself turns that off and says which view it scrolls in.
   property bool scrollsNotes: true
@@ -27,8 +28,7 @@ ColumnLayout {
     return text.replace(/^# (.*)$/gm, `<br/><h1 style="color:${color}">$1</h1><br/>`).replace(/^## (.*)$/gm, `<br/><h2 style="color:${color}">$1</h2><br/>`);
   }
 
-  readonly property string notesText: colorizeHeaders(releaseContent)
-  readonly property string notesUrl: PortalPaths.pathToUri(Version.changelogPath).uri || ""
+  readonly property string notesText: colorizeHeaders(notes)
 
   readonly property string subtitleText: hasPreviousVersion ? I18n.tr("changelog.panel.subtitle-updated", {
                                                                         "previousVersion": previousVersion
@@ -50,7 +50,7 @@ ColumnLayout {
 
       NText {
         text: I18n.tr("changelog.panel.title", {
-                        "version": currentVersion || Version.currentVersion
+                        "version": contentRoot.version
                       })
         pointSize: Style.fontSizeXL
         font.weight: Style.fontWeightBold
@@ -92,7 +92,7 @@ ColumnLayout {
       }
 
       NText {
-        text: currentVersion || Version.currentVersion
+        text: contentRoot.version
         font.weight: Style.fontWeightSemiBold
         color: AtmoColor.mPrimary
       }

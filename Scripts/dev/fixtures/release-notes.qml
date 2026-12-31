@@ -14,6 +14,7 @@ import qs.Widgets
 ShellRoot {
   id: root
   readonly property string scenario: Quickshell.env("NOTES_CASE")
+  property string since: Quickshell.env("NOTES_SINCE")
   property var steps: []
   property int turns: 0
   property bool answered: false
@@ -100,7 +101,12 @@ ShellRoot {
   }
   Component {
     id: dialog
-    ChangelogContent {}
+    ChangelogContent {
+      version: Version.currentVersion
+      previousVersion: Quickshell.env("NOTES_SINCE")
+      notes: Version.notesForRange(root.since, Version.currentReleaseVersion)
+      notesUrl: Version.changelogUrl
+    }
   }
   // The whole text at once, for comparison.
   Component {
@@ -251,7 +257,6 @@ ShellRoot {
             {
               name: "open",
               run: () => {
-                Version.changelogLastSeenVersion = "v0.1.0";
                 host.active = true;
                 host.item.initialize(SettingsPanel.Tab.General);
                 return true;
@@ -304,8 +309,6 @@ ShellRoot {
             {
               name: "open",
               run: () => {
-                Version.changelogCurrentVersion = "v" + Version.currentReleaseVersion;
-                Version.previousVersion = Quickshell.env("NOTES_SINCE");
                 host.active = true;
                 return true;
               }
@@ -321,9 +324,8 @@ ShellRoot {
             {
               name: "other",
               run: () => {
-                const since = Version.previousVersion;
-                Version.previousVersion = "";
-                Version.previousVersion = since;
+                root.since = "";
+                root.since = Quickshell.env("NOTES_SINCE");
                 laidOutBefore = -1;
                 return true;
               }
