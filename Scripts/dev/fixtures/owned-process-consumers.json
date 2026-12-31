@@ -1,4 +1,5 @@
 [
+  {"path": "Commons/SessionCacheLink.qml", "calls": ["runStatus"], "contracts": ["status-only"]},
   {"path": "Commons/SettingsBootstrap.qml", "calls": ["run"], "contracts": ["arguments"]},
   {"path": "Helpers/BoundedProcess.qml", "calls": ["run"], "contracts": ["json-input", "cancel"]},
   {"path": "Helpers/BusLease.qml", "calls": ["open"], "contracts": ["stream", "bus-lease"]},

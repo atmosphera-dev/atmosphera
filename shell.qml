@@ -1,4 +1,4 @@
-// Directory preparation precedes all settings/service singleton construction.
+// Directory and session cache preparation precede settings, services and windows.
 //@ pragma ShellId app.atmosphera.Shell
 //@ pragma Env QT_FFMPEG_DECODING_HW_DEVICE_TYPES=vaapi,vdpau
 //@ pragma Env QT_FFMPEG_ENCODING_HW_DEVICE_TYPES=vaapi,vdpau
@@ -13,8 +13,11 @@ ShellRoot {
   SettingsBootstrap {
     id: bootstrap
   }
+  SessionCacheLink {
+    id: cacheLink
+  }
   Loader {
-    active: bootstrap.ready
+    active: bootstrap.ready && cacheLink.ready
     sourceComponent: Component {
       ShellSession {}
     }
