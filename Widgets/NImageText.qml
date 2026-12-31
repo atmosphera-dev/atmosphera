@@ -126,6 +126,8 @@ Item {
   }
 
   function _relayout() {
+    // This run covers every change so far, also those while loading.
+    relayout.stop();
     if (lightweight || plain) {
       _html = "";
       _order = [];
@@ -254,7 +256,10 @@ Item {
     _stateSources = parsedContent.images.map(image => image.source);
     relayout.restart();
   }
-  onImageMaximumWidthChanged: relayout.restart()
+  onImageMaximumWidthChanged: {
+    if (parsedContent.images.length > 0)
+      relayout.restart();
+  }
   onFormatChanged: relayout.restart()
   onLinkColorChanged: relayout.restart()
   onLightweightChanged: relayout.restart()

@@ -4,6 +4,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import "../Helpers/PluginSourceIdentity.js" as SourceIdentity
+import "../Helpers/PortalPaths.js" as PortalPaths
 import qs.Commons
 import qs.Services.UI
 
@@ -405,11 +406,17 @@ Singleton {
   property bool initialized: false
   // The bundled notes; relative images in them resolve against this file.
   readonly property string changelogPath: Quickshell.shellPath("CHANGELOG.md")
-  property string previousVersion: ""
-  property string changelogCurrentVersion: ""
+  readonly property string changelogUrl: PortalPaths.pathToUri(changelogPath).uri || ""
   property var changelogSections: []
   property bool changelogNotesLoaded: false
-  readonly property string releaseContent: versionKnown ? notesForRange(previousVersion, currentReleaseVersion) : ""
+  // All bundled notes up to the installed release, independent of what the
+  // dialog shows. About shows these.
+  readonly property string changelogHistory: versionKnown ? changelogUpTo(currentReleaseVersion) : ""
+  // What the dialog shows, chosen when it is scheduled: the update it is about
+  // (previousVersion is empty for a new install and the history), and its notes.
+  property string previousVersion: ""
+  property string changelogCurrentVersion: ""
+  property string releaseContent: ""
   property string lastShownVersion: ""
   property bool popupScheduled: false
   property string changelogLastSeenVersion: ""
@@ -465,10 +472,21 @@ Singleton {
     return sections.sort((a, b) => compareVersions(b.version, a.version));
   }
 
+  function joinedNotes(sections) {
+    return sections.map(section => section.content).join("\n\n");
+  }
+
+  function changelogUpTo(version) {
+    return version ? joinedNotes(changelogSections.filter(section => compareVersions(section.version, version) <= 0)) : "";
+  }
+
+  // The releases after fromVersion up to toVersion. A new install has no
+  // fromVersion: nothing changed for it, so it gets its own release only.
   function notesForRange(fromVersion, toVersion) {
     if (!toVersion)
       return "";
-    return changelogSections.filter(section => compareVersions(section.version, toVersion) <= 0 && (!fromVersion || compareVersions(section.version, fromVersion) > 0)).map(section => section.content).join("\n\n");
+    const released = changelogSections.filter(section => compareVersions(section.version, toVersion) <= 0);
+    return joinedNotes(fromVersion ? released.filter(section => compareVersions(section.version, fromVersion) > 0) : released.slice(0, 1));
   }
 
   function resumeChangelogRequests() {
@@ -637,20 +655,20 @@ Singleton {
       return;
     if (lastShownVersion === target || popupScheduled || !notesForRange(lastSeen, target).trim())
       return;
-    previousVersion = lastSeen;
-    changelogCurrentVersion = target;
+    selectDialogNotes(lastSeen, notesForRange(lastSeen, target));
     popupScheduled = true;
-    root.popupQueued(previousVersion, target);
+    root.popupQueued(lastSeen, target);
     openWhenReady();
   }
 
-  // About and the manual dialog use all bundled sections up to this release,
-  // independent of acknowledgment and checkout/package provenance.
-  function loadChangelog() {
-    previousVersion = "";
-    changelogCurrentVersion = versionKnown ? ensureVersionPrefix(currentReleaseVersion) : "";
+  function selectDialogNotes(fromVersion, notes) {
+    previousVersion = fromVersion;
+    changelogCurrentVersion = ensureVersionPrefix(currentReleaseVersion);
+    releaseContent = notes;
   }
 
+  // The manual dialog shows the history, like About, independent of
+  // acknowledgment and checkout/package provenance.
   function viewChangelog(screen) {
     viewChangelogTargetScreen = screen || null;
     pendingShowRequest = false;
@@ -658,7 +676,7 @@ Singleton {
       pendingViewRequest = true;
       return;
     }
-    loadChangelog();
+    selectDialogNotes("", changelogHistory);
     popupScheduled = releaseContent.trim() !== "";
     openWhenReady();
   }

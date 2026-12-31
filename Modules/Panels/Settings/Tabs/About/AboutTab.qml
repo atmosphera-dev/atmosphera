@@ -7,6 +7,7 @@ import qs.Widgets
 ColumnLayout {
   id: root
   property var feedback: null
+  property NScrollView viewport: null
   spacing: 0
 
   property int activeIndex: 0
@@ -46,6 +47,8 @@ ColumnLayout {
     VersionSubTab {
       feedback: root.feedback
     }
-    ChangelogSubTab {}
+    ChangelogSubTab {
+      viewport: root.viewport
+    }
   }
 }

@@ -29,6 +29,10 @@ SmartPanel {
       spacing: Style.marginM
 
       ChangelogContent {
+        version: Version.currentVersion
+        previousVersion: Version.previousVersion
+        notes: Version.releaseContent
+        notesUrl: Version.changelogUrl
         Layout.fillWidth: true
         Layout.fillHeight: true
       }

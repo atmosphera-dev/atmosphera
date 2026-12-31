@@ -31,11 +31,11 @@ ScrollView {
   property int smoothWheelAnimationDuration: Style.animationNormal
   property real _wheelTargetY: 0
 
-  function clampScrollY(value) {
+  function clampScrollY(value, contentHeight) {
     if (!root._internalFlickable)
       return 0;
     const flickable = root._internalFlickable;
-    return Math.max(0, Math.min(value, flickable.contentHeight - flickable.height));
+    return Math.max(0, Math.min(value, (contentHeight ?? flickable.contentHeight) - flickable.height));
   }
 
   function applyWheelScroll(delta) {
@@ -59,7 +59,95 @@ ScrollView {
     wheelScrollAnimation.restart();
   }
 
-  rightPadding: userRightPadding + (reserveScrollbarSpace && verticalScrollable ? handleWidth + Style.marginXS : 0)
+  // For content above the visible part that is about to change its height by
+  // delta: what is visible stays where it is. `end` is where that content ends.
+  // A scroll in progress to somewhere above it still ends at the same place.
+  // Several changes can come before the content has its new height.
+  property real _heightToCome: 0
+  function shiftContent(end, delta) {
+    const flickable = root._internalFlickable;
+    if (!flickable || !delta)
+      return;
+    const target = root._wheelTargetY >= end ? root._wheelTargetY + delta : root._wheelTargetY;
+    root._heightToCome += delta;
+    root._scrollWithin(flickable.contentY + delta, target, flickable.contentHeight + root._heightToCome);
+  }
+
+  // Sets the position and where a scroll in progress ends, both within content
+  // of this height.
+  function _scrollWithin(position, target, contentHeight) {
+    const flickable = root._internalFlickable;
+    const scrolling = wheelScrollAnimation.running;
+    wheelScrollAnimation.stop();
+    flickable.contentY = root.clampScrollY(position, contentHeight);
+    root._wheelTargetY = root.clampScrollY(target, contentHeight);
+    if (scrolling) {
+      wheelScrollAnimation.to = root._wheelTargetY;
+      wheelScrollAnimation.start();
+    }
+  }
+
+  // After a size change the content can end before a scroll in progress does.
+  function _keepScrollWithin() {
+    const flickable = root._internalFlickable;
+    const target = root.clampScrollY(root._wheelTargetY);
+    if (wheelScrollAnimation.running && target !== wheelScrollAnimation.to)
+      root._scrollWithin(flickable.contentY, target, flickable.contentHeight);
+    else
+      root._wheelTargetY = target;
+  }
+
+  // Room for the scroll bar makes the content narrower, and with it often
+  // higher, so the overflow alone can't decide about the room: content that
+  // just fits without it would take it and give it back within one layout
+  // pass, forever. An overflow takes the room at once. It is given back when
+  // the layout has settled, once for every size of the view and its content:
+  // sizes that overflowed without the room keep it.
+  property bool _scrollbarRoom: false
+  property string _returnedFor: ""
+  property var _keptFor: []
+
+  rightPadding: userRightPadding + (reserveScrollbarSpace && _scrollbarRoom ? handleWidth + Style.marginXS : 0)
+
+  onVerticalScrollableChanged: _updateScrollbarRoom()
+  onWidthChanged: _updateScrollbarRoom()
+
+  function _updateScrollbarRoom() {
+    if (!verticalScrollable) {
+      if (_scrollbarRoom)
+        returnRoom.restart();
+    } else if (!_scrollbarRoom) {
+      if (_returnedFor !== "")
+        _keptFor = _keptFor.concat(_returnedFor);
+      _returnedFor = "";
+      _scrollbarRoom = true;
+    }
+  }
+
+  function _returnScrollbarRoom() {
+    const size = [width, height, contentItem.contentHeight].join(" ");
+    if (verticalScrollable || !_scrollbarRoom || _keptFor.includes(size))
+      return;
+    _returnedFor = size;
+    _scrollbarRoom = false;
+  }
+
+  Timer {
+    id: returnRoom
+    interval: 0
+    onTriggered: root._returnScrollbarRoom()
+  }
+
+  // The layout without the room is final once it has been on screen.
+  FrameAnimation {
+    running: root._returnedFor !== ""
+    onTriggered: {
+      if (currentFrame > 2) {
+        root._returnedFor = "";
+        root._keptFor = [];
+      }
+    }
+  }
 
   implicitWidth: Math.max(implicitBackgroundWidth + leftInset + rightInset, contentWidth + leftPadding + rightPadding)
   implicitHeight: Math.max(implicitBackgroundHeight + topInset + bottomInset, contentHeight + topPadding + bottomPadding)
@@ -68,6 +156,7 @@ ScrollView {
   Component.onCompleted: {
     configureFlickable();
     createGradients();
+    _updateScrollbarRoom();
   }
 
   // Dynamically create gradient overlays to avoid interfering with ScrollView content management
@@ -147,11 +236,14 @@ ScrollView {
     }
 
     function onContentHeightChanged() {
-      root._wheelTargetY = root.clampScrollY(root._wheelTargetY);
+      root._heightToCome = 0;
+      root._updateScrollbarRoom();
+      root._keepScrollWithin();
     }
 
     function onHeightChanged() {
-      root._wheelTargetY = root.clampScrollY(root._wheelTargetY);
+      root._updateScrollbarRoom();
+      root._keepScrollWithin();
     }
   }
 
