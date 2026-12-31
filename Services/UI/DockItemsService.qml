@@ -25,13 +25,16 @@ Singleton {
     return DesktopIdentity.resolver(DesktopEntries);
   }
 
-  // Under any name of the app. A menu's label and its action both ask here.
+  // Under any name of the app.
   function isAppKept(appId: string): bool {
     return DockItems.findApp(items(), appId, resolver()) !== "";
   }
 
-  function toggleApp(appId: string): void {
-    store(DockItems.toggleApp(items(), appId, resolver()));
+  // Keeps an app after the last item. One that is kept already stays where it is, and
+  // remove() leaves the list alone when there is nothing to remove: what a button said
+  // when it was shown stays true, whatever has changed since.
+  function keepApp(appId: string): void {
+    store(DockItems.keepApp(items(), appId, resolver()));
   }
 
   // Keeps an app or a separator before another item, or after the last one.
@@ -66,10 +69,9 @@ Singleton {
     return name;
   }
 
-  // Adds a separator right after an item.
+  // Adds a separator right after an item that is still kept.
   function addSeparatorAfter(name: string): void {
-    const list = items(), place = list.indexOf(find(name));
-    keep(DockItems.newSeparator(list), list[place + 1] ?? "");
+    store(DockItems.addSeparatorAfter(items(), name, resolver()));
   }
 
   // The items in the order of a dock's rows, not stored yet.

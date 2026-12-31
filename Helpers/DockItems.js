@@ -43,8 +43,15 @@ function remove(items, name, resolveId) {
   return DesktopIdentity.removePin(items, name, identities(resolveId));
 }
 
-function toggleApp(items, appId, resolveId) {
-  return DesktopIdentity.togglePin(items, appId, identities(resolveId));
+// Keeps an app after the last item. One that is there already stays where it is.
+function keepApp(items, appId, resolveId) {
+  return findApp(items, appId, resolveId) ? Array.from(items) : keepBefore(items, appId, "", resolveId);
+}
+
+// Adds a separator right after an item, and nothing after one that isn't there.
+function addSeparatorAfter(items, name, resolveId) {
+  const list = Array.from(items || []), after = find(list, name, resolveId);
+  return after ? keepBefore(list, newSeparator(list), list[list.indexOf(after) + 1] ?? "", resolveId) : list;
 }
 
 // The name of a separator that isn't there yet, with the lowest free number.

@@ -186,6 +186,20 @@ def from_the_command_line(session, shell):
         answer = atmosphera(shell, *words)
         assert answer == (said, 0), (words, answer)
         has(session, items)
+    # Among running apps a place shows at once too, and an app that is only added stays where it runs
+    session.configure(pinnedApps=[], pinnedStatic=False)
+    window = session.spawn(APPS[3])
+    for words, shown_then in (
+            (['add', one], [APPS[3], one]),
+            (['add', two], [APPS[3], one, two]),
+            (['addAt', three, '2'], [APPS[3], one, three, two]),
+            (['addSeparatorAt', '3'], [APPS[3], one, three, first, two]),
+            (['add', APPS[3]], [APPS[3], one, three, first, two])):
+        assert atmosphera(shell, *words)[1] == 0, words
+        wait_for(lambda: order(session) == shown_then, f'{shown_then} after {words}, not {order(session)}')
+    session.close(window)
+    session.configure(pinnedApps=items)
+    has(session, items)
     writes = session.state()['writes']
     for words, reason in (
             (['add', 'no-such-app'], "no installed app is named 'no-such-app'"),

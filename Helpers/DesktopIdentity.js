@@ -81,12 +81,6 @@ function keepAt(pins, appId, index, resolveId) {
   return [...removePin(list.slice(0, index), appId, resolveId), pin, ...removePin(list.slice(index), appId, resolveId)];
 }
 
-// Pins after the user's Pin or Unpin. It unpins exactly when isPinned() is true.
-function togglePin(pins, appId, resolveId) {
-  const list = Array.from(pins || []);
-  return isPinned(list, appId, resolveId) ? removePin(list, appId, resolveId) : keepAt(list, appId, list.length, resolveId);
-}
-
 // Pins in the order their rows are shown, then the pins without a row.
 function orderPins(pins, rows, resolveId) {
   const list = Array.from(pins || []), ordered = [];

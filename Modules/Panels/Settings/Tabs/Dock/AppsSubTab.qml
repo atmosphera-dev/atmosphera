@@ -173,7 +173,7 @@ ColumnLayout {
     // Going through the list adds nothing yet
     selectOnNavigation: false
     without: DockItems.apps(root.items).map(DockItemsService.resolver())
-    onSelected: key => DockItemsService.keep(key, "")
+    onSelected: key => DockItemsService.keepApp(key)
   }
 
   NButton {

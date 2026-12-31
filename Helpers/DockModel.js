@@ -136,7 +136,10 @@ function sortRows(rows, order, grouped) {
   if (!order || !order.length)
     return rows;
   const remaining = rows.slice(), sorted = [];
-  for (const key of order) {
+  for (const known of order) {
+    // An app that is kept while it runs goes by its item from then on, and stays there
+    const kept = remaining.find(row => row.type !== "running" && row.toplevel && (row.toplevel === known || row.toplevel.appId === known));
+    const key = kept ? kept.appId : known;
     for (let i = 0; i < remaining.length; ) {
       if (rowKey(remaining[i], grouped) === key)
         sorted.push(remaining.splice(i, 1)[0]);
@@ -147,34 +150,53 @@ function sortRows(rows, order, grouped) {
   return sorted.concat(remaining);
 }
 
-// Puts each separator the order doesn't know yet right after the item before it.
-function placeSeparators(rows, items, order) {
-  const isNew = row => row.type === "separator" && !(order || []).includes(row.appId);
-  const placed = rows.filter(row => !isNew(row));
-  rows.filter(isNew).forEach(row => {
-    const before = items[items.indexOf(row.appId) - 1];
-    placed.splice(placed.map(other => other.appId).lastIndexOf(before) + 1, 0, row);
-  });
-  return placed;
+// The kept rows in the order of their items. Several windows of one app keep theirs,
+// which QML's sort() doesn't promise.
+function keptRows(rows, items) {
+  return [].concat(...Array.from(new Set(items), item => rows.filter(row => row.type !== "running" && row.appId === item)));
 }
 
-// Without pinnedStatic the kept rows have places among the others. Once their items
-// were put in another order, those places get them in that one. `known` are the items
-// these rows were built from the last time.
+// Puts the rows of a kept item right after those of the item before it, or first.
+function placeAfterPrevious(rows, items, item) {
+  const isOf = (row, name) => row.type !== "running" && row.appId === name;
+  const previous = items[items.indexOf(item) - 1], others = rows.filter(row => !isOf(row, item));
+  const place = others.reduce((after, row, index) => isOf(row, previous) ? index + 1 : after, 0);
+  return others.slice(0, place).concat(rows.filter(row => isOf(row, item)), others.slice(place));
+}
+
+// Puts each separator the order doesn't know yet right after the item before it.
+function placeSeparators(rows, items, order) {
+  return rows.filter(row => row.type === "separator" && !(order || []).includes(row.appId)).reduce((placed, row) => placeAfterPrevious(placed, items, row.appId), rows);
+}
+
+// Without pinnedStatic the kept rows have places among the others, and follow their
+// items when those change. `known` are the items these rows were built from the last
+// time. A new item that has a known one after it was put at that place, and shows
+// between its neighbours. Any other one was only added at the end: that leaves a
+// running app where it is. Where items were put in another order, or the rows beside a
+// new one contradict its place, the kept rows' places get them in their items' order.
 function followItems(rows, known, items) {
   const common = list => list.filter(item => known.includes(item) && items.includes(item));
-  if (JSON.stringify(common(known)) === JSON.stringify(common(items)))
-    return rows;
-  const kept = rows.filter(row => row.type !== "running").sort((a, b) => items.indexOf(a.appId) - items.indexOf(b.appId));
-  return rows.map(row => row.type === "running" ? row : kept.shift());
+  let placed = rows, agrees = JSON.stringify(common(known)) === JSON.stringify(common(items));
+  items.forEach((item, index) => {
+    const next = known.includes(item) ? undefined : items.slice(index + 1).find(other => known.includes(other));
+    if (next === undefined)
+      return;
+    placed = placeAfterPrevious(placed, items, item);
+    const placeOf = name => placed.findIndex(row => row.type !== "running" && row.appId === name);
+    agrees = agrees && placeOf(item) < placeOf(next);
+  });
+  if (agrees)
+    return placed;
+  const kept = keptRows(placed, items);
+  return placed.map(row => row.type === "running" ? row : kept.shift());
 }
 
 // With pinnedStatic the kept items come first, in their stored order.
 function orderSections(rows, pins, pinnedStatic) {
   if (!pinnedStatic)
     return rows;
-  const kept = rows.filter(row => row.type !== "running").sort((a, b) => pins.indexOf(a.appId) - pins.indexOf(b.appId));
-  return kept.concat(rows.filter(row => row.type === "running"));
+  return keptRows(rows, pins).concat(rows.filter(row => row.type === "running"));
 }
 
 // Known keys that are still shown keep their order; new ones go to the end.

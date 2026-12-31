@@ -222,9 +222,48 @@ TestCase {
     compare(follow(["b", "x", "a", "c"], ["a", "b", "c"], ["c", "a", "b"]), ["c", "x", "a", "b"]);
     // Only a new order does that, not another app or one less
     compare(follow(["b", "x", "a"], ["a", "b"], ["a", "b"]), ["b", "x", "a"]);
-    compare(follow(["b", "x", "a", "c"], ["a", "b"], ["a", "c", "b"]), ["b", "x", "a", "c"]);
+    compare(follow(["b", "x", "a", "c"], ["a", "b"], ["a", "b", "c"]), ["b", "x", "a", "c"]);
     compare(follow(["b", "x", "a"], ["a", "c", "b"], ["a", "b"]), ["b", "x", "a"]);
     compare(follow(["b", "x", "a"], [], ["a", "b"]), ["b", "x", "a"]);
+  }
+
+  function test_new_items_show_at_their_place() {
+    // "x" and "y" run and aren't kept, "n" and "m" are new. "n" runs where it is shown already.
+    const follow = (shown, known, items) => Dock.followItems(shown.split("").map(name => ({
+      type: "xy".includes(name) ? "running" : name === "=" ? "separator" : "pinned",
+      appId: name
+    })), known.split(""), items.split("")).map(row => row.appId).join("");
+    for (const [shown, known, items, expected, what] of [["xabn", "ab", "anb", "xanb", "one that doesn't run"], ["nxab", "ab", "anb", "xanb", "one that runs"], ["xaybn", "ab", "anb", "xanyb", "right after the one before it"], ["xabn", "ab", "nab", "nxab", "the first one"], ["xab=", "ab", "a=b", "xa=b", "a separator"], ["xabnm", "ab", "anmb", "xanmb",
+                                                                                                                                                                                                                                                                                                                                 "two at once"], ["xabnm", "ab", "nabm",
+                                                                                                                                                                                                                                                                                                                                                  "nxabm", "one at a place and one at the end"],
+                                                         // Only added at the end
+                                                         ["nxab", "ab", "abn", "nxab", "a running app that is simply kept"], ["xabn", "ab", "abn", "xabn", "one that doesn't run"], ["xab", "", "ab", "xab", "the first look"], ["nxab", "", "nab", "nxab", "the first look at three"],
+                                                         // Its neighbours are shown the other way round, so the list decides
+                                                         ["bxan", "ab", "anb", "axnb", "between neighbours in another order"], ["bxa=", "ab", "a=b", "ax=b", "a separator there"], ["bxan", "ab", "bna", "bnxa", "the list's own order is that"]])
+      compare(follow(shown, known, items), expected, what);
+  }
+
+  function test_windows_of_an_app_keep_their_order() {
+    const rows = [].concat(...["a", "b", "c"].map(app => [1, 2, 3, 4].map(number => ({
+      type: "pinned-running",
+      appId: app,
+      title: app + number
+    }))));
+    const wanted = ["c", "a", "b"].map(app => [1, 2, 3, 4].map(number => app + number).join(" ")).join(" ");
+    compare(Dock.followItems(rows, ["a", "b", "c"], ["c", "a", "b"]).map(row => row.title).join(" "), wanted);
+    compare(Dock.orderSections(rows, ["c", "a", "b"], true).map(row => row.title).join(" "), wanted);
+  }
+
+  // Whatever the app is called while it runs, and for all of its windows.
+  function test_an_app_kept_while_it_runs_stays() {
+    const windows = [windowOf("zen", "1"), windowOf("other", ""), windowOf("zen", "2")];
+    for (const grouped of [true, false]) {
+      const show = (pins, order) => Dock.sortRows(build(windows, pins, false, true), order, grouped);
+      const order = Dock.reconcileOrder([], show([], []), grouped);
+      const kept = show(["files", "zen-browser-bin"], order);
+      compare(kept.map(row => row.appId), ["zen-browser-bin", "zen-browser-bin", "other", "files"], "grouped " + grouped);
+      compare(show(["files", "zen-browser-bin"], Dock.reconcileOrder([], kept, grouped)).map(row => row.title), kept.map(row => row.title));
+    }
   }
 
   function test_row_keys_tell_unpinned_windows_apart() {

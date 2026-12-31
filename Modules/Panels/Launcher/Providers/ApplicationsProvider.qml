@@ -446,7 +446,10 @@ Item {
             "icon": inDock ? "layout-bottombar-inactive" : "layout-bottombar",
             "tooltip": inDock ? I18n.tr("actions.remove-from-dock") : I18n.tr("actions.keep-in-dock"),
             "action": function () {
-              DockItemsService.toggleApp(item.appId);
+              if (inDock)
+                DockItemsService.remove(item.appId);
+              else
+                DockItemsService.keepApp(item.appId);
             }
           }
         ];

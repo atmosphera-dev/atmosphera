@@ -103,29 +103,7 @@ TestCase {
     compare(Identity.findPin(null, "zen", resolver()), "");
   }
 
-  // A menu that offers Pin never unpins, and one that offers Unpin never pins.
-  function test_label_and_action_agree_data() {
-    return [["zen-browser-bin"], ["zen"], ["Zen-Browser-Bin.desktop"], ["foo"], [], ["zen", "zen-browser-bin"]].map(pins => ({
-      tag: JSON.stringify(pins),
-      pins: pins
-    }));
-  }
-
-    function test_label_and_action_agree(data) {
-    for (const appId of ["zen", "zen-browser-bin"]) {
-    const before = Identity.isPinned(data.pins, appId, resolver());
-    const after = Identity.togglePin(data.pins, appId, resolver());
-    compare(Identity.isPinned(after, appId, resolver()), !before);
-    compare(after.includes("foo"), data.pins.includes("foo"));
-  }
-  }
-
-    function test_toggle_stores_the_desktop_file_name() {
-    compare(Identity.togglePin(["foo"], "zen", resolver()), ["foo", "zen-browser-bin"]);
-    compare(Identity.togglePin(["foo"], "", resolver()), ["foo"]);
-  }
-
-    function test_keep_at() {
+  function test_keep_at() {
     const pins = ["foo", "not-installed", "bar"];
     compare(Identity.keepAt(pins, "zen", 0, resolver()), ["zen-browser-bin", "foo", "not-installed", "bar"]);
     compare(Identity.keepAt(pins, "zen", 2, resolver()), ["foo", "not-installed", "zen-browser-bin", "bar"]);
@@ -137,7 +115,7 @@ TestCase {
     compare(Identity.keepAt(null, "foo", 0, resolver()), ["foo"]);
   }
 
-    function test_remove_pin() {
+  function test_remove_pin() {
     const pins = ["foo", "zen", "not-installed", "zen-browser-bin"];
     compare(Identity.removePin(pins, "zen-browser-bin", resolver()), ["foo", "not-installed"]);
     compare(Identity.removePin(pins, "Not-Installed.desktop", resolver()), ["foo", "zen", "zen-browser-bin"]);
@@ -146,21 +124,21 @@ TestCase {
     compare(pins.length, 4);
   }
 
-    function test_order_keeps_every_pin_once() {
+  function test_order_keeps_every_pin_once() {
     const rows = [
-    {
-    appId: "zen"
-  },
-    {
-    appId: "unpinned"
-  },
-    {
-    appId: "zen"
-  },
-    {
-    appId: "Foo"
-  }
-    ];
+            {
+              appId: "zen"
+            },
+            {
+              appId: "unpinned"
+            },
+            {
+              appId: "zen"
+            },
+            {
+              appId: "Foo"
+            }
+          ];
     compare(Identity.orderPins(["foo", "hidden", "zen-browser-bin"], rows, resolver()), ["zen-browser-bin", "foo", "hidden"]);
   }
-  }
+}

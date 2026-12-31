@@ -230,13 +230,13 @@ PopupWindow {
       return {
         "icon": "pin",
         "text": I18n.tr("actions.keep-in-dock"),
-        "action": () => handlePin(appId)
+        "action": () => handleKeep(appId)
       };
     case "remove":
       return {
         "icon": "unpin",
         "text": I18n.tr("actions.remove-from-dock"),
-        "action": () => handlePin(appId)
+        "action": () => handleRemove(appId)
       };
     case "add-separator":
       return {
@@ -248,7 +248,7 @@ PopupWindow {
       return {
         "icon": "unpin",
         "text": I18n.tr("actions.remove-separator"),
-        "action": () => handleRemoveSeparator(appId)
+        "action": () => handleRemove(appId)
       };
     case "close":
       return {
@@ -457,8 +457,8 @@ PopupWindow {
     closeAndReset();
   }
 
-  function handlePin(appId) {
-    DockItemsService.toggleApp(appId);
+  function handleKeep(appId) {
+    DockItemsService.keepApp(appId);
     pinCloseTimer.restart();
   }
 
@@ -467,7 +467,8 @@ PopupWindow {
     pinCloseTimer.restart();
   }
 
-  function handleRemoveSeparator(name) {
+  // An app or a separator
+  function handleRemove(name) {
     DockItemsService.remove(name);
     pinCloseTimer.restart();
   }

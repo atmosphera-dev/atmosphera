@@ -3,6 +3,9 @@
     active: Settings.isLoaded
     sourceComponent: Dock {}
   }
+  ApplicationsProvider {
+    id: surfaceProvider
+  }
   PanelWindow {
     id: surfaceWindow
     visible: Settings.isLoaded
@@ -18,6 +21,7 @@
   }
   property var surfacePage: null
   property var surfaceButton: null
+  property var surfaceActed: []
 
   // What the floating dock draws, its apps and separators by their names.
   function dockShown() {
@@ -177,6 +181,36 @@
         actual: rowNames,
         expected: ["Surface One", "Separator", "Surface Two"]
       },
+      {
+        name: "an app that was kept elsewhere while the list was open isn't moved by choosing it",
+        act: () => {
+          DockItemsService.placeAt("surface-three", 0);
+          picker().selected("surface-three");
+        },
+        settle: 3,
+        actual: items,
+        expected: ["surface-three", "surface-one", "separator:1", "surface-two"]
+      },
+      {
+        name: "and is gone again",
+        act: () => DockItemsService.remove("surface-three"),
+        actual: rowNames,
+        expected: ["Surface One", "Separator", "Surface Two"]
+      },
+      ...[["surface-three", "Keep in Dock", ["surface-one", "separator:1", "surface-two", "surface-three"]], ["surface-three", "Remove from Dock", ["surface-one", "separator:1", "surface-two"]]].map(([app, label, wanted]) => ({
+        name: `the launcher's ${label} does that, and nothing more once it has happened`,
+        act: () => {
+          const action = surfaceProvider.getItemActions({
+                                                          appId: app
+                                                        })[1];
+          action.action();
+          surfaceActed = [action.tooltip, items()];
+          action.action();
+        },
+        settle: 3,
+        actual: () => surfaceActed.concat([items()]),
+        expected: [label, wanted, wanted]
+      })),
       {
         name: "without a dock everything still works",
         act: [() => dock.enabled = false, () => press(button(rows()[2], "Remove from Dock")), () => press(button(rows()[1], "Move up"))],

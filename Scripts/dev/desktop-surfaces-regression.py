@@ -102,6 +102,7 @@ CASES = {
     # The settings page of the kept items, beside the dock that shows them
     "dock-items": dict(probe="dock-items.qml.in", prepare=prepare_dock_items,
                        imports={"import qs.Modules.Dock", "import qs.Modules.Panels.Settings.Tabs.Dock",
+                                "import qs.Modules.Panels.Launcher.Providers",
                                 "import QtQuick.Window", "import Quickshell.Wayland"},
                        settings={"bar": {"position": "top"}, "dock": dict(DOCK, pinnedStatic=True)}),
     # Nothing is stored yet: what a new user gets

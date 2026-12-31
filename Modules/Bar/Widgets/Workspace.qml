@@ -908,7 +908,7 @@ Item {
                 action: "focus"
               },
               {
-                id: "pin",
+                id: pinned ? "unpin" : "pin",
                 label: I18n.tr(pinned ? "common.unpin" : "common.pin"),
                 icon: pinned ? "pinned-off" : "pin"
               },
@@ -943,7 +943,9 @@ Item {
             CompositorService.closeWindow(window);
         }
       } else if (action === "pin" && appId) {
-        DockItemsService.toggleApp(appId);
+        DockItemsService.keepApp(appId);
+      } else if (action === "unpin" && appId) {
+        DockItemsService.remove(appId);
       } else if (typeof action === "number") {
         const chosen = desktopActions[action];
         if (chosen?.app && chosen.action)

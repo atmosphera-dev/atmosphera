@@ -72,10 +72,36 @@ TestCase {
     compare(Items.remove(items, "", resolve), items);
   }
 
-  function test_toggle_app() {
-    compare(Items.toggleApp(items, "zen", resolve), ["files", "separator:2", "separator:1"]);
-    compare(Items.toggleApp(items, "other", resolve), items.concat("other"));
-    compare(Items.toggleApp(items, "", resolve), items);
+  function test_keep_app() {
+    compare(Items.keepApp(items, "other", resolve), items.concat("other"));
+    // Under its desktop file name, and only once
+    compare(Items.keepApp(["files"], "zen", resolve), ["files", "zen-browser-bin"]);
+    for (const name of ["zen", "zen-browser-bin", "Zen-Browser-Bin.desktop", "files"])
+      compare(Items.keepApp(items, name, resolve), items, name);
+    compare(Items.keepApp(items, "", resolve), items);
+    compare(Items.keepApp(null, "other", resolve), ["other"]);
+  }
+
+  // A button that says Pin never unpins, and one that says Unpin never pins.
+  function test_keep_and_remove_are_no_toggles() {
+    for (const list of [["zen-browser-bin"], ["zen"], ["foo", "separator:1"], [], ["zen", "zen-browser-bin"]]) {
+      for (const appId of ["zen", "zen-browser-bin"]) {
+        const kept = Items.keepApp(list, appId, resolve), removed = Items.remove(list, appId, resolve);
+        verify(Items.findApp(kept, appId, resolve) !== "", "kept " + list);
+        compare(Items.keepApp(kept, appId, resolve), kept);
+        compare(Items.findApp(removed, appId, resolve), "");
+        compare(Items.remove(removed, appId, resolve), removed);
+        compare([kept, removed].map(items => items.includes("foo")), [list.includes("foo"), list.includes("foo")]);
+      }
+    }
+  }
+
+  function test_add_separator_after() {
+    compare(Items.addSeparatorAfter(items, "files", resolve), ["files", "separator:3", "separator:2", "zen-browser-bin", "separator:1"]);
+    compare(Items.addSeparatorAfter(["files", "zen-browser-bin"], "zen", resolve), ["files", "zen-browser-bin", "separator:1"]);
+    for (const gone of ["other", "separator:7", ""])
+      compare(Items.addSeparatorAfter(items, gone, resolve), items, gone);
+    compare(Items.addSeparatorAfter(null, "files", resolve), []);
   }
 
   function test_parse_position() {
