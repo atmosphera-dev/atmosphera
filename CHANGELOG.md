@@ -16,9 +16,8 @@ affect an existing setup or a script are listed under "Upgrade notes" at
 **Fixes**
 
 Settings > About no longer freezes the shell, and release notes open at once
-however long they are. After the setup, a new install is shown the notes of its
-own release instead of every release so far. "All Done!" in the setup no longer
-stops on some first starts, where it saved nothing until "Retry" was used.
+however long they are. "All Done!" in the setup no longer stops on some first
+starts, where it saved nothing until "Retry" was used.
 Stopping the shell while niri checks the config leaves the config as it was. A
 tooltip no longer takes clicks: they reach what is below it, such as the next
 row of a list.
@@ -42,10 +41,11 @@ changelog is laid out. Nothing here changes the installed shell.
 
 **Upgrade notes**
 
-`atmosphera ipc` ends with exit code 1 when a command is refused, for every
-target. A refusal is a reply of one line that starts with `error: `. The
+`atmosphera ipc` ends with exit code 1 when the reply is one line that starts
+with `error: `. The new `dock` commands refuse a call that way. The
 `inputmethod` commands already replied like that but ended with 0, so check
-scripts that use them.
+scripts that use them. Other commands, such as those of `plugin`, still end
+with 0 when they refuse.
 
 - Let `atmosphera ipc` fail on a refusal, and manage dock items with it (`6abe9277c`)
 
