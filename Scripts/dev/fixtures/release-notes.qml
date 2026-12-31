@@ -18,6 +18,9 @@ ShellRoot {
   property var steps: []
   property int turns: 0
   property bool answered: false
+  property bool started: false
+  // What was answered, in order, with the number of pieces laid out by then.
+  property var order: []
   property int widthChanges: 0
   property int laidOutBefore: -1
 
@@ -31,6 +34,20 @@ ShellRoot {
         return "not yet";
       root.answered = true;
       return "answered";
+    }
+    // Everything at once: a view as high as the whole history. The runner calls
+    // "progress" next, which tells how far the layout is when it is answered.
+    function start(): string {
+      if (root.steps[0]?.name !== "wait for start")
+        return "not yet";
+      host.active = true;
+      root.started = true;
+      return "started";
+    }
+    function progress(): string {
+      const count = root.notes().laidOutCount;
+      root.order = root.order.concat("ipc at " + count);
+      return count + " of " + root.notes().pieceCount;
     }
   }
 
@@ -90,7 +107,7 @@ ShellRoot {
       id: host
       anchors.fill: parent
       active: false
-      sourceComponent: root.scenario === "settings" ? settings : root.scenario === "dialog" ? dialog : root.scenario === "following" ? following : root.scenario === "kept" ? kept : fitting
+      sourceComponent: root.scenario === "settings" ? settings : root.scenario === "dialog" ? dialog : root.scenario === "everything" ? everything : root.scenario === "following" ? following : root.scenario === "kept" ? kept : fitting
     }
   }
   Component {
@@ -106,6 +123,18 @@ ShellRoot {
       previousVersion: Quickshell.env("NOTES_SINCE")
       notes: Version.notesForRange(root.since, Version.currentReleaseVersion)
       notesUrl: Version.changelogUrl
+    }
+  }
+  Component {
+    id: everything
+    Item {
+      ChangelogContent {
+        width: 800
+        height: 200000
+        version: Version.currentVersion
+        notes: Version.changelogHistory
+        notesUrl: Version.changelogUrl
+      }
     }
   }
   // The whole text at once, for comparison.
@@ -442,6 +471,38 @@ ShellRoot {
     const less = change(view => view.more = false);
     return {
       settings: history,
+      everything: [
+        {
+          name: "wait for start",
+          run: () => started
+        },
+        {
+          name: "layout",
+          run: () => {
+            const count = notes().laidOutCount;
+            if (count < notes().pieceCount) {
+              order = order.concat("timer at " + count);
+              return false;
+            }
+            check(notes().text.length > 100000, "not the whole history");
+            return true;
+          }
+        },
+        {
+          name: "order",
+          run: () => {
+            const before = kind => order.filter(entry => entry.startsWith(kind) && parseInt(entry.split(" at ")[1]) < notes().pieceCount);
+            console.log("NOTES_ORDER|" + JSON.stringify(order));
+            check(before("ipc").length > 0, "no IPC call was answered before all notes were laid out");
+            check(before("timer").length > 0, "no timer ran before all notes were laid out");
+            return true;
+          }
+        },
+        {
+          name: "compare",
+          run: compareWithWhole
+        }
+      ],
       dialog: updated,
       following: [watch, ends],
       // Room is taken and given back every time, not only once.
