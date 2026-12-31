@@ -38,7 +38,7 @@ class DoubleClickInputTest(unittest.TestCase):
 
 class SuiteBudgetTest(unittest.TestCase):
     def test_only_the_complete_walk_gets_the_new_budget(self):
-        self.assertEqual(suite_seconds(*([False] * 8)), 2400)
+        self.assertEqual(suite_seconds(*([False] * 8)), 4200)
         for partition in range(8):
             flags = [False] * 8
             flags[partition] = True

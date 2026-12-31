@@ -57,8 +57,11 @@ def layout_fits(s):
 
 
 def suite_seconds(*partitions):
-    """Size the complete walk, not its assertions or per-interaction deadlines."""
-    return 840 if any(partitions) else 2400
+    """Size the complete walk, not its assertions or per-interaction deadlines.
+
+    It only ends a run that hangs. A machine with slow cores takes 40 minutes.
+    """
+    return 840 if any(partitions) else 4200
 
 
 def append_recent_folder(xbel, folder, modified):
@@ -343,8 +346,8 @@ def main():
         ipc("open", "open")
         wait(lambda s: s["ready"] and not s["settled"])
         keyboard_output = current_profile().evidence / (a.label + "-keyboard")
-        subprocess.run(["timeout", "360", "python3", "-B", str(SCRIPTS / "filechooser-harness-drive.py"),
-                        "--runtime", str(runtime), "--output", str(keyboard_output)], env=env, check=True, timeout=370)
+        subprocess.run(["timeout", "1200", "python3", "-B", str(SCRIPTS / "filechooser-harness-drive.py"),
+                        "--runtime", str(runtime), "--output", str(keyboard_output)], env=env, check=True, timeout=1210)
         keyboard = json.loads((keyboard_output / "result.json").read_text())
         cases.extend(keyboard["cases"])
         assert keyboard["complete"] and keyboard["status"] == "green"
