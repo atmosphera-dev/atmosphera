@@ -15,6 +15,10 @@ ColumnLayout {
   readonly property string previousVersion: Version.previousVersion
   readonly property bool hasPreviousVersion: previousVersion && previousVersion.length > 0
   readonly property string releaseContent: Version.releaseContent || ""
+  // By default the notes scroll below the title. A host that scrolls all of
+  // this itself turns that off and says which view it scrolls in.
+  property bool scrollsNotes: true
+  property NScrollView viewport: null
 
   function colorizeHeaders(text) {
     if (!text)
@@ -22,6 +26,9 @@ ColumnLayout {
     const color = AtmoColor.mPrimary;
     return text.replace(/^# (.*)$/gm, `<br/><h1 style="color:${color}">$1</h1><br/>`).replace(/^## (.*)$/gm, `<br/><h2 style="color:${color}">$1</h2><br/>`);
   }
+
+  readonly property string notesText: colorizeHeaders(releaseContent)
+  readonly property string notesUrl: PortalPaths.pathToUri(Version.changelogPath).uri || ""
 
   readonly property string subtitleText: hasPreviousVersion ? I18n.tr("changelog.panel.subtitle-updated", {
                                                                         "previousVersion": previousVersion
@@ -96,34 +103,34 @@ ColumnLayout {
     Layout.fillWidth: true
   }
 
-  NScrollView {
-    id: releaseScrollView
+  Loader {
+    active: contentRoot.scrollsNotes
+    visible: active
     Layout.fillWidth: true
     Layout.fillHeight: true
-    horizontalPolicy: ScrollBar.AlwaysOff
-    verticalPolicy: ScrollBar.AsNeeded
-    padding: 0
+    sourceComponent: NScrollView {
+      id: releaseScrollView
+      horizontalPolicy: ScrollBar.AlwaysOff
+      verticalPolicy: ScrollBar.AsNeeded
+      padding: 0
 
-    ColumnLayout {
-      width: releaseScrollView.availableWidth
-      spacing: Style.marginM
-
-      NImageText {
-        Layout.fillWidth: true
-        visible: releaseContent.length > 0
-        text: contentRoot.colorizeHeaders(releaseContent)
-        baseUrl: PortalPaths.pathToUri(Version.changelogPath).uri || ""
-        wrapMode: Text.WordWrap
-        format: "markdown"
-        color: AtmoColor.mOnSurface
+      ReleaseNotes {
+        width: releaseScrollView.availableWidth
+        viewport: releaseScrollView
+        text: contentRoot.notesText
+        baseUrl: contentRoot.notesUrl
       }
+    }
+  }
 
-      NText {
-        visible: releaseContent.length === 0
-        text: I18n.tr("changelog.panel.empty")
-        color: AtmoColor.mOnSurfaceVariant
-        wrapMode: Text.WordWrap
-      }
+  Loader {
+    active: !contentRoot.scrollsNotes
+    visible: active
+    Layout.fillWidth: true
+    sourceComponent: ReleaseNotes {
+      viewport: contentRoot.viewport
+      text: contentRoot.notesText
+      baseUrl: contentRoot.notesUrl
     }
   }
 }

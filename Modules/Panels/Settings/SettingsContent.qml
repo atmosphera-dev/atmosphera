@@ -1369,6 +1369,8 @@ Item {
                     sourceComponent: root.tabsModel[index]?.source
                     width: scrollView.availableWidth
                     onLoaded: {
+                      if ("viewport" in item)
+                        item.viewport = scrollView;
                       root.pageLoaded(root.tabsModel[index].id, item);
                       if (root.highlightLabelKey) {
                         highlightScrollTimer.targetKey = root.highlightLabelKey;

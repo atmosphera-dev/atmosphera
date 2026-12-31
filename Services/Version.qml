@@ -409,7 +409,10 @@ Singleton {
   property string changelogCurrentVersion: ""
   property var changelogSections: []
   property bool changelogNotesLoaded: false
-  readonly property string releaseContent: versionKnown ? notesForRange(previousVersion, currentReleaseVersion) : ""
+  // The notes to show start after previousVersion, or are the whole bundled
+  // history. Without either they are those of the installed release.
+  property bool changelogHistory: false
+  readonly property string releaseContent: !versionKnown ? "" : changelogHistory ? changelogUpTo(currentReleaseVersion) : notesForRange(previousVersion, currentReleaseVersion)
   property string lastShownVersion: ""
   property bool popupScheduled: false
   property string changelogLastSeenVersion: ""
@@ -465,10 +468,21 @@ Singleton {
     return sections.sort((a, b) => compareVersions(b.version, a.version));
   }
 
+  function joinedNotes(sections) {
+    return sections.map(section => section.content).join("\n\n");
+  }
+
+  function changelogUpTo(version) {
+    return version ? joinedNotes(changelogSections.filter(section => compareVersions(section.version, version) <= 0)) : "";
+  }
+
+  // The releases after fromVersion up to toVersion. A new install has no
+  // fromVersion: nothing changed for it, so it gets its own release only.
   function notesForRange(fromVersion, toVersion) {
     if (!toVersion)
       return "";
-    return changelogSections.filter(section => compareVersions(section.version, toVersion) <= 0 && (!fromVersion || compareVersions(section.version, fromVersion) > 0)).map(section => section.content).join("\n\n");
+    const released = changelogSections.filter(section => compareVersions(section.version, toVersion) <= 0);
+    return joinedNotes(fromVersion ? released.filter(section => compareVersions(section.version, fromVersion) > 0) : released.slice(0, 1));
   }
 
   function resumeChangelogRequests() {
@@ -638,6 +652,7 @@ Singleton {
     if (lastShownVersion === target || popupScheduled || !notesForRange(lastSeen, target).trim())
       return;
     previousVersion = lastSeen;
+    changelogHistory = false;
     changelogCurrentVersion = target;
     popupScheduled = true;
     root.popupQueued(previousVersion, target);
@@ -648,6 +663,7 @@ Singleton {
   // independent of acknowledgment and checkout/package provenance.
   function loadChangelog() {
     previousVersion = "";
+    changelogHistory = true;
     changelogCurrentVersion = versionKnown ? ensureVersionPrefix(currentReleaseVersion) : "";
   }
 

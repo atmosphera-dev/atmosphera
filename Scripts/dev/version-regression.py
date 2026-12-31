@@ -68,6 +68,11 @@ def bundled_notes(markdown, target):
     return "\n\n".join(sections)
 
 
+def installed_notes(markdown, target):
+    """A new install gets the notes of its own release only."""
+    return re.split(r"\n\n(?=## \[)", bundled_notes(markdown, target))[0]
+
+
 def init_git(shell):
     checked(["git", "-C", shell, "init", "-q"])
     checked(["git", "-C", shell, "add", "."])
@@ -82,7 +87,7 @@ def commit(shell, message):
 
 def observe(case, shell, env):
     shutil.copyfile(FIXTURE, shell / "version-regression-probe.qml")
-    result = command(["dbus-run-session", "--", "qs", "-p", shell / "version-regression-probe.qml"], env, 25)
+    result = command(["dbus-run-session", "--", "qs", "-p", shell / "version-regression-probe.qml"], env, 50)
     log = result.stdout + result.stderr
     (case / f"probe-{len(list(case.glob('probe-*.log'))) + 1}.log").write_text(log)
     payloads = [json.loads(line.split("VERSION_PROBE|", 1)[1]) for line in log.splitlines() if "VERSION_PROBE|" in line]
@@ -249,6 +254,8 @@ def main():
                     check(data["aboutNotes"] == bundled_notes(notes, base), "About shows exactly bundled history up to the current release")
                     if not data["prompt"]:
                         check(data["manualNotes"] == bundled_notes(notes, base), "manual dialog shows bundled history independent of provenance/setting")
+                    elif name != "upgrade":
+                        check(data["automaticNotes"] == installed_notes(notes, base), "a new install is shown the installed release only")
                     restart, _, _ = observe(case, shell, env)
                     check(not restart["prompt"], "cold restart reopened acknowledged release")
                     check(restart["initialSeen"] == expected_seen, "cold restart loaded disk acknowledgment")

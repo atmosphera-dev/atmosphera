@@ -59,7 +59,68 @@ ScrollView {
     wheelScrollAnimation.restart();
   }
 
-  rightPadding: userRightPadding + (reserveScrollbarSpace && verticalScrollable ? handleWidth + Style.marginXS : 0)
+  // Moves the content together with a scroll in progress, for content above
+  // the visible part that has changed its height.
+  function shiftContent(delta) {
+    if (!root._internalFlickable || !delta)
+      return;
+    const target = root._wheelTargetY + delta;
+    const scrolling = wheelScrollAnimation.running;
+    wheelScrollAnimation.stop();
+    root._internalFlickable.contentY += delta;
+    root._wheelTargetY = target;
+    if (scrolling) {
+      wheelScrollAnimation.to = target;
+      wheelScrollAnimation.start();
+    }
+  }
+
+  // Room for the scroll bar makes the content narrower, and with it often
+  // higher, so the overflow alone can't decide about the room: content that
+  // just fits without it would take it and give it back within one layout
+  // pass, forever. An overflow takes the room at once. It is given back when
+  // the layout has settled, and not for a size that overflowed without it.
+  property bool _scrollbarRoom: false
+  property string _returnedFor: ""
+  property string _keptFor: ""
+
+  rightPadding: userRightPadding + (reserveScrollbarSpace && _scrollbarRoom ? handleWidth + Style.marginXS : 0)
+
+  onVerticalScrollableChanged: _updateScrollbarRoom()
+
+  function _updateScrollbarRoom() {
+    if (!verticalScrollable) {
+      if (_scrollbarRoom)
+        returnRoom.restart();
+    } else if (!_scrollbarRoom) {
+      _keptFor = _returnedFor;
+      _returnedFor = "";
+      _scrollbarRoom = true;
+    }
+  }
+
+  function _returnScrollbarRoom() {
+    const size = [width, height, contentItem.contentHeight].join(" ");
+    if (verticalScrollable || !_scrollbarRoom || size === _keptFor)
+      return;
+    _returnedFor = size;
+    _scrollbarRoom = false;
+  }
+
+  Timer {
+    id: returnRoom
+    interval: 0
+    onTriggered: root._returnScrollbarRoom()
+  }
+
+  // The layout without the room is final once it has been on screen.
+  FrameAnimation {
+    running: root._returnedFor !== ""
+    onTriggered: {
+      if (currentFrame > 2)
+        root._returnedFor = "";
+    }
+  }
 
   implicitWidth: Math.max(implicitBackgroundWidth + leftInset + rightInset, contentWidth + leftPadding + rightPadding)
   implicitHeight: Math.max(implicitBackgroundHeight + topInset + bottomInset, contentHeight + topPadding + bottomPadding)
@@ -68,6 +129,7 @@ ScrollView {
   Component.onCompleted: {
     configureFlickable();
     createGradients();
+    _updateScrollbarRoom();
   }
 
   // Dynamically create gradient overlays to avoid interfering with ScrollView content management
