@@ -179,6 +179,7 @@ ShellRoot {
                             breadcrumbText: window ? window.breadcrumbText : [],
                             pathEntry: window && window.pathEntryState ? window.pathEntryState() : {},
                             selectionCountVisible: window ? window.selectionCountVisible : false,
+                            omittedItemCount: window ? window.omittedItemCount : 0,
                             localeName: Qt.locale().name,
                             preview: window ? window.quickLookOpen : false,
                             playback: window ? window.playbackState : {},

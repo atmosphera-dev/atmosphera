@@ -59,7 +59,9 @@ def exercise(runtime, evidence, command, ipc, state, wait, check, open_request, 
     current("Alpha.txt"); key(60)
     wait(lambda s: s.get("operations", {}).get("renaming", False) and s["focusedControl"] == "New name")
     check("F2-inline-rename-stem-selected", lambda s: s["operations"]["renameSelection"] == [0, 5] and s["saveName"] == "Alpha.txt")
-    check("inline-rename-hides-unavailable-accept", lambda s: "Save" not in [c["name"] for c in s["layoutGeometry"]["footer"]])
+    check("inline-rename-hides-unavailable-accept", lambda s:
+          not s["layoutGeometry"]["footerLabels"]["acceptVisible"]
+          and not s["layoutGeometry"]["footerLabels"]["acceptEnabled"])
     command(["grim", evidence / "operations-inline-rename.png"])
     key(30, 29); command(["ydotool", "type", "Taken.txt"]); key(28)
     wait(lambda s: s["operations"]["renameError"])

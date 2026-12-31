@@ -7,6 +7,7 @@ from tempfile import TemporaryDirectory
 import unittest
 import xml.etree.ElementTree as ET
 
+from filechooser_icons import grid_artwork_width
 
 append_recent_folder = runpy.run_path(str(Path(__file__).with_name("filechooser-ui-regression.py")))["append_recent_folder"]
 
@@ -40,6 +41,11 @@ class RecentFixtureTest(unittest.TestCase):
             self.assertEqual(datetime.fromisoformat(entries[1].get("modified")), modified)
 
 
+class ArtworkLaneTest(unittest.TestCase):
+    def test_layout_snaps_fractional_lanes_with_the_qt_rounding_contract(self):
+        for natural, expected in ((151, 151), (151.2, 151), (151.5, 152), (151.8, 152)):
+            with self.subTest(natural=natural):
+                self.assertEqual(grid_artwork_width({"views": {"tileGeometry": {"artworkWidth": natural}}}), expected)
 
 
 if __name__ == "__main__":

@@ -30,6 +30,12 @@ def exercise(runtime, evidence, command, ipc, state, wait, check, open_request, 
     edit("File name", "Pic")
     wait(lambda s: s.get("pathEntry", {}).get("name", {}).get("completionOpen", False))
     check("open-name-prefix-completion", lambda s: [e["name"] for e in s["pathEntry"]["name"]["suggestions"]] == ["Picture.txt"])
+    check("name-completion-opens-up-inside-dialog", lambda s: all(
+          row["y"] >= (800 - s["layoutGeometry"]["height"]) / 2 - .5
+          and row["y"] + row["height"] <= s["pathEntry"]["name"]["field"]["y"] + .5
+          and row["x"] >= (1280 - s["layoutGeometry"]["width"]) / 2 - .5
+          and row["x"] + row["width"] <= (1280 + s["layoutGeometry"]["width"]) / 2 + .5
+          for row in s["pathEntry"]["name"]["completionRows"]))
     key(108); key(28)
     check("completion-Enter-selects-without-accepting", lambda s: s["pathEntry"]["name"]["text"] == "Picture.txt" and not s["settled"])
     key(28); wait(lambda s: s["settled"])
@@ -146,6 +152,24 @@ def exercise(runtime, evidence, command, ipc, state, wait, check, open_request, 
     edit("File name", '"Picture.txt" "Second.txt"'); key(28)
     wait(lambda s: s["settled"])
     check("open-quoted-multiple-names", lambda s: s["replies"][0]["results"]["uris"] == [(base / n).as_uri() for n in ("Picture.txt", "Second.txt")])
+
+    # Folder mode excludes regular files, broken links and special entries.
+    (base / "Broken").symlink_to(base / "Missing")
+    open_request("open", "dev.filechooser.paths.folder", str(base), directory=True)
+    check("folder-only-listing-and-current-name", lambda s:
+          set(s["names"]) == {"One", "Other", "URI names", "Links", deep.relative_to(base).parts[0]}
+          and s["pathEntry"]["name"]["text"] == base.name
+          and s["omittedItemCount"] == 3)
+    edit("Folder", "One")
+    wait(lambda s: s["pathEntry"]["name"]["completionOpen"])
+    key(1)  # Dismiss name completion, not the request.
+    check("folder-name-edit-does-not-select-files", lambda s: not s["settled"] and s["pathEntry"]["name"]["text"] == "One")
+    key(33, 29); command(["ydotool", "type", "One"])
+    check("folder-filter-omits-count-line", lambda s: s["omittedItemCount"] == 0)
+    key(1)
+    focus("Folder"); key(28)
+    wait(lambda s: s["settled"])
+    check("folder-typed-reply", lambda s: s["replies"][0]["results"]["uris"] == [(base / "One").as_uri()])
 
     open_request("save", "dev.filechooser.paths", str(base), current_name="keep.txt", filters=[["Text", [[0, "*.txt"]]]])
     key(38, 29); command(["ydotool", "type", str(base / "Other")]); key(28)

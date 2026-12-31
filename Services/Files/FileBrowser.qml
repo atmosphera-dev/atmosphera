@@ -24,6 +24,8 @@ Scope {
   property var priorityPaths: []
   readonly property var _priorityPaths: new Set(priorityPaths)
   property bool showHidden: false
+  property bool foldersOnly: false
+  readonly property int excludedCount: directoryModel.excludedCount
   property var nameFilter: null
   property string filterText: ""
   property string saveFilterText: ""
@@ -341,6 +343,7 @@ Scope {
   Fio.DirectoryModel {
     id: directoryModel
     showHidden: root.showHidden
+    foldersOnly: root.foldersOnly
     queries: [root.filterText, root.saveFilterText]
     typeFilter: State.typeFilter(root.nameFilter)
     sortBy: root.sortKey === "size" ? Fio.DirectoryModel.Size : root.sortKey === "type" ? Fio.DirectoryModel.Type : root.sortKey === "modified" ? Fio.DirectoryModel.Modified : Fio.DirectoryModel.Name

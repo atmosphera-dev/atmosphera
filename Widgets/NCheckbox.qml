@@ -18,6 +18,8 @@ RowLayout {
   property real labelSize: Style.fontSizeL
   // False when a wrapper owns the focus stop and the accessible node.
   property bool keyboardAccessible: true
+  // A compound control can own focus while this checkbox owns its drawing.
+  property bool focusVisible: activeFocus
 
   readonly property int defaultSize: Style.baseWidgetSize * 0.7
 
@@ -69,8 +71,8 @@ RowLayout {
     implicitHeight: Style.toOdd(root.baseSize)
     radius: Style.iRadiusXS * (root.baseSize / root.defaultSize)
     color: root.checked ? root.activeColor : AtmoColor.mSurface
-    border.color: root.activeFocus ? (root.checked ? root.activeOnColor : AtmoColor.mPrimary) : AtmoColor.mOutline
-    border.width: root.activeFocus ? Style.borderM : Style.borderS
+    border.color: root.focusVisible ? (root.checked ? root.activeOnColor : AtmoColor.mPrimary) : AtmoColor.mOutline
+    border.width: root.focusVisible ? Style.borderM : Style.borderS
 
     Behavior on color {
       ColorAnimation {

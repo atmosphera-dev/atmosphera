@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Layouts
 import "../../Helpers/ActivationKey.js" as ActivationKey
 import qs.Commons
 import qs.Widgets
@@ -9,9 +10,10 @@ FocusScope {
   property string accessibleName: label
   property bool checked: false
   readonly property bool valueElided: false
+  readonly property bool labelElided: labelText.truncated
   signal toggled(bool value)
-  implicitWidth: check.implicitWidth
-  implicitHeight: check.implicitHeight
+  implicitWidth: content.implicitWidth
+  implicitHeight: content.implicitHeight
   activeFocusOnTab: true
   Accessible.role: Accessible.CheckBox
   Accessible.name: accessibleName
@@ -33,20 +35,35 @@ FocusScope {
   function controlCenter(relativeTo) {
     return check.mapToItem(relativeTo, 0, check.height / 2).y;
   }
-  NCheckbox {
-    id: check
+  RowLayout {
+    id: content
     anchors.fill: parent
-    keyboardAccessible: false
-    label: root.label
-    labelSize: Style.fontSizeM
-    checked: root.checked
-    onToggled: value => root.toggled(value)
+    spacing: Style.marginM
+    NText {
+      id: labelText
+      Layout.fillWidth: true
+      visible: root.label !== ""
+      text: root.label
+      pointSize: Style.fontSizeM
+      font.weight: Style.fontWeightSemiBold
+      elide: Text.ElideRight
+      Accessible.ignored: true
+    }
+    NCheckbox {
+      id: check
+      Layout.fillWidth: false
+      keyboardAccessible: false
+      focusVisible: root.activeFocus
+      checked: root.checked
+    }
   }
-  Rectangle {
+  // One click target and accessible node, including the elided label.
+  MouseArea {
     anchors.fill: parent
-    color: "transparent"
-    radius: Style.iRadiusS
-    border.width: root.activeFocus ? Style.borderM : 0
-    border.color: AtmoColor.mPrimary
+    cursorShape: Qt.PointingHandCursor
+    onClicked: {
+      root.forceActiveFocus();
+      root.activate();
+    }
   }
 }

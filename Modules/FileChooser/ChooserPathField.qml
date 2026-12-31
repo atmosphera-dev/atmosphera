@@ -13,10 +13,25 @@ ChooserTextField {
   property bool directoriesOnly: false
   property bool showHidden: false
   property var nameFilter: null
+  property bool completionAbove: false
+  // Supplied by the dialog owner. Bounds stay in the field's coordinate space.
+  property Item completionBounds: null
+  readonly property real completionRoom: completionSpace()
   readonly property var suggestions: completion.suggestions
   readonly property bool completionOpen: matches.visible
   property bool _offered: false
   property int _current: -1
+  function completionSpace() {
+    if (!completionBounds)
+      return 240 * Style.uiScaleRatio;
+    // mapToItem alone doesn't notify when the layout moves an ancestor.
+    for (var item = root; item && item !== completionBounds; item = item.parent) {
+      void item.x;
+      void item.y;
+      void item.height;
+    }
+    return Math.max(0, completionAbove ? mapToItem(completionBounds, 0, 0).y : completionBounds.height - mapToItem(completionBounds, 0, height).y);
+  }
   on_CurrentChanged: {
     if (_current >= 0 && suggestions[_current])
       inputItem.Accessible.announce(suggestions[_current].name);
@@ -68,7 +83,7 @@ ChooserTextField {
     directoriesOnly: root.directoriesOnly
     showHidden: root.showHidden
     nameFilter: root.nameFilter
-    active: root.visible && root.inputItem.activeFocus
+    active: root.visible && !root.readOnly && root.inputItem.activeFocus
     onSuggestionsChanged: {
       if (root._offered && suggestions.length && root.inputItem.activeFocus)
         matches.open();
@@ -100,11 +115,11 @@ ChooserTextField {
   }
   Popup {
     id: matches
-    y: root.height
+    y: root.completionAbove ? -height : root.height
     width: root.width
     padding: Style.marginS
     focus: false
-    implicitHeight: Math.min(rows.contentHeight, 240 * Style.uiScaleRatio) + Style.margin2S
+    implicitHeight: Math.min(Math.min(rows.contentHeight, 240 * Style.uiScaleRatio) + Style.margin2S, root.completionRoom)
     closePolicy: Popup.CloseOnPressOutside
     background: Rectangle {
       color: AtmoColor.mSurfaceVariant

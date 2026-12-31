@@ -55,6 +55,11 @@ def exercise(runtime, evidence, command, ipc, state, wait, check, open_request, 
         check(view + "-Shift-PageUp-keeps-anchor", lambda s: selected(s, 0, 0))
         key(30, 29)
         check(view + "-Ctrl-A-selects-all", lambda s: selected(s, 0, 39))
+        check(view + "-summary-inside-name-field", lambda s:
+              s["pathEntry"]["name"]["summary"].startswith("40 files")
+              and s["pathEntry"]["name"]["field"]["textRight"] < s["pathEntry"]["name"]["field"]["trailingLeft"]
+              and s["pathEntry"]["name"]["field"]["trailingRight"] <
+              s["pathEntry"]["name"]["field"]["x"] + s["pathEntry"]["name"]["field"]["width"])
 
         # A fresh view makes this walk mouse-only, including anchor creation.
         s = open_view(view)

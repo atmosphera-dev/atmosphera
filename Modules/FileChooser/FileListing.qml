@@ -3,6 +3,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "FileChooserLayout.js" as ChooserLayout
 import qs.Commons
 import qs.Services.Files
 import qs.Widgets
@@ -24,8 +25,9 @@ FocusScope {
   readonly property var settings: request.viewSettings
   readonly property bool compact: request.viewMode === "compact"
   readonly property real iconSize: settings.iconSize * Style.uiScaleRatio
-  readonly property real tileSize: (settings.iconSize + 74) * Style.uiScaleRatio
-  readonly property real tileWidth: (settings.iconSize + 104) * Style.uiScaleRatio
+  readonly property var tileGeometry: ChooserLayout.tileGeometry(grid.width, iconSize, Style.marginM, Style.marginXS, wheelTypography.implicitHeight)
+  readonly property real tileSize: tileGeometry.cellHeight
+  readonly property real tileWidth: tileGeometry.minimumWidth
   readonly property real rowHeight: Math.max(48 * Style.uiScaleRatio, iconSize + Style.margin2M)
   readonly property int compactRows: Math.max(1, Math.floor(grid.height / rowHeight))
   Layout.minimumWidth: frame.Layout.minimumWidth + Style.margin2XS
@@ -59,7 +61,7 @@ FocusScope {
     request: root.request
     returnFocus: viewportScope
   }
-  readonly property int columns: Math.max(1, Math.floor(grid.width / tileWidth))
+  readonly property int columns: tileGeometry.columns
   property int _preferredLane: -1
   onColumnsChanged: _preferredLane = -1
   onCompactRowsChanged: _preferredLane = -1
@@ -95,6 +97,7 @@ FocusScope {
       zoom: settings.zoom,
       zooms: settings.zooms,
       iconSize: settings.iconSize,
+      tileGeometry: tileGeometry,
       thumbnails: settings.thumbnails,
       columnShares: settings.columnShares,
       rows: compactRows,
@@ -549,7 +552,7 @@ FocusScope {
     Accessible.focusable: true
     Layout.fillWidth: true
     Layout.fillHeight: true
-    Layout.minimumWidth: Math.max(root.tileSize + Style.marginL, emptyState.visible && !root.request.browser.filtering ? emptyState.implicitWidth : 0)
+    Layout.minimumWidth: Math.max(root.tileWidth + Style.marginL, emptyState.visible && !root.request.browser.filtering ? emptyState.implicitWidth : 0)
     Layout.minimumHeight: Math.max(root.tileSize, emptyState.visible ? emptyState.implicitHeight : 0)
     GridView {
     id: grid
@@ -561,8 +564,8 @@ FocusScope {
     reuseItems: true
     cacheBuffer: root.compact ? cellWidth : cellHeight
     flow: root.compact ? GridView.FlowTopToBottom : GridView.FlowLeftToRight
-    cellWidth: root.compact ? (240 * Style.uiScaleRatio + root.iconSize) : width / root.columns
-    cellHeight: root.compact ? height / root.compactRows : root.tileSize
+    cellWidth: root.compact ? (240 * Style.uiScaleRatio + root.iconSize) : root.tileGeometry.cellWidth
+    cellHeight: root.compact ? height / root.compactRows : root.tileGeometry.cellHeight
     currentIndex: root.request.selection.cursor
     keyNavigationEnabled: false
     interactive: !listingInput.dragging

@@ -95,6 +95,10 @@ function join(folder, name) {
     return encoded && !encoded.ok ? "" : (folder === "/" ? "" : folder) + "/" + (encoded ? encoded.uri.slice(8) : name);
 }
 
+function folderDisplayName(paths, currentPath) {
+    return quote((paths.length ? paths : [currentPath]).map(path => leaf(path) || "/"));
+}
+
 function breadcrumbs(path, home) {
     if (!path) return [];
     if (!isText(path)) {

@@ -100,10 +100,12 @@ def exercise(runtime, evidence, command, ipc, state, wait, check, open_request, 
               - (s["layoutGeometry"]["footerFrame"]["x"] + s["layoutGeometry"]["footerFrame"]["width"])) < .5
           and abs(s["views"]["resize"]["x"] + s["views"]["resize"]["width"] - s["layoutGeometry"]["width"]) < .5
           and abs(s["views"]["resize"]["y"] + s["views"]["resize"]["height"] - s["layoutGeometry"]["height"]) < .5
-          and abs(s["views"]["resize"]["width"] - s["layoutGeometry"]["footerFrame"]["x"]) < .5
+          and abs(s["views"]["resize"]["width"] - (s["layoutGeometry"]["footerFrame"]["x"]
+                  - s["layoutGeometry"]["appearance"]["inset"])) < .5
           and abs(s["views"]["resize"]["height"]
                   - (s["layoutGeometry"]["height"] - s["layoutGeometry"]["footerFrame"]["y"]
-                     - s["layoutGeometry"]["footerFrame"]["height"])) < .5
+                      - s["layoutGeometry"]["footerFrame"]["height"]
+                      - s["layoutGeometry"]["appearance"]["inset"])) < .5
           and all(c["x"] + c["width"] <= s["views"]["resize"]["x"] + .5
                   or c["y"] + c["height"] <= s["views"]["resize"]["y"] + .5
                   for c in s["layoutGeometry"]["footer"]))
@@ -119,7 +121,8 @@ def exercise(runtime, evidence, command, ipc, state, wait, check, open_request, 
     original = state()["views"]["zoom"]
     command(["ydotool", "key", "29:1", "42:1", "13:1", "13:0", "42:0", "29:0"])
     wait(lambda s: s["views"]["zoom"] == original + 1)
-    check("Ctrl-plus-renders-larger-artwork", lambda s: s["icons"][0]["artwork"]["width"] == 112)
+    check("Ctrl-plus-renders-larger-artwork", lambda s: s["icons"][0]["artwork"]["height"] == 112
+          and s["icons"][0]["artwork"]["width"] >= 1.5 * 112)
     key(12, 29)
     check("Ctrl-minus-restores-zoom", lambda s: s["views"]["zoom"] == original)
     g = state()["layoutGeometry"]; v = g["entries"]["viewport"]
@@ -133,10 +136,11 @@ def exercise(runtime, evidence, command, ipc, state, wait, check, open_request, 
     slider = next(c for c in state()["views"]["controls"] if c["name"] == "Zoom")
     drag(slider, -25)
     check("zoom-slider-pointer-changes-rendered-size", lambda s: s["views"]["zoom"] != original + 1
-          and abs(s["icons"][0]["artwork"]["width"] - s["views"]["iconSize"]) < .5)
+          and abs(s["icons"][0]["artwork"]["height"] - s["views"]["iconSize"]) < .5)
     focus("Zoom"); key(107)
     check("zoom-slider-keyboard-upper-bound", lambda s: s["views"]["zoom"] == 6)
-    check("zoom-maximum-consumer-artwork", lambda s: s["icons"][0]["artwork"]["width"] == 160)
+    check("zoom-maximum-consumer-artwork", lambda s: s["icons"][0]["artwork"]["height"] == 160
+          and s["icons"][0]["artwork"]["width"] >= 1.5 * 160)
     command(["grim", evidence / "views-grid-large.png"])
     slider_at_six = next(c for c in state()["views"]["controls"] if c["name"] == "Zoom")
     key(102)

@@ -231,13 +231,20 @@ def main():
         check("AT-SPI-combo-focus-return", focused("Sort by", "combo box"))
         check("AT-SPI-sort-Escape-keeps-View", state()["views"]["optionsOpen"])
         close_view()
+        option_label = "Keep " + "metadata " * 40
+        open_request("open", choices=[["metadata", option_label, [], "true"]])
+        option_nodes = [row for row in tree() if row["name"] == option_label and row["showing"]]
+        check("AT-SPI-elided-option-is-one-complete-checkbox",
+              len(option_nodes) == 1 and option_nodes[0]["role"] == "check box")
+        focus(option_label); key(57)
+        check("AT-SPI-option-key-toggle", state()["choices"]["metadata"] == "false")
         # Tab order is traversed in both directions through real native input.
         long_title = "Accessible file chooser " + "with its complete title " * 10
         open_request("open", multiple=True, title=long_title)
         check("AT-SPI-long-sidebar-title-not-elided", state()["placesState"]["titleGeometry"]["truncated"]
               and any(row["role"] == "label" and row["name"] == long_title and row["showing"] for row in tree()))
         key(15)
-        check("focus-order-listing-to-footer", state()["focusedControl"] == "File type")
+        check("focus-order-listing-to-footer", state()["focusedControl"] == "File name")
         key(15, 42)
         check("focus-order-footer-to-current-item", state()["focus"] == "listing")
         order = []

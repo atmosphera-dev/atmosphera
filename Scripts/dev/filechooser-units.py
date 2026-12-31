@@ -66,7 +66,7 @@ def main():
     probe = shell / "filechooser-units.qml"
     probe_text = (source / "Scripts/dev/fixtures/filechooser-units.qml").read_text().replace('"../../../Helpers/', '"Helpers/').replace('"../../../Services/', '"Services/')
     probe_text = probe_text.replace('"filechooser-preview-samples.js"', '"Scripts/dev/fixtures/filechooser-preview-samples.js"')
-    for name in ("filechooser-icon-cases.js", "filechooser-listing.js", "filechooser-locations.js", "filechooser-extensions.js", "filechooser-navigation.js", "filechooser-paths.js", "filechooser-path-layout.js", "filechooser-operations.js", "filechooser-operation-files.js", "filechooser-views.js", "filechooser-places.js"):
+    for name in ("filechooser-icon-cases.js", "filechooser-listing.js", "filechooser-locations.js", "filechooser-extensions.js", "filechooser-navigation.js", "filechooser-paths.js", "filechooser-path-layout.js", "filechooser-bar-layout.js", "filechooser-operations.js", "filechooser-operation-files.js", "filechooser-views.js", "filechooser-places.js"):
         probe_text = probe_text.replace('"' + name + '"', '"Scripts/dev/fixtures/' + name + '"')
     probe.write_text(probe_text)
     fixtures = runtime / "fixtures"
@@ -263,9 +263,11 @@ def main():
     required.update("create.invalid-" + str(i) for i in range(5))
     required.add("create.error-completes-at-ready")
     required.update("preview-samples." + name for name in ("initial", "while-growing", "first-after-growth", "until-ready", "finished", "pixel-frame", "pixel-frame-empty"))
-    required.update({'places.full-title-no-tooltip', 'places.elided-title-has-tooltip'})
+    required.update({'places.elided-title-has-tooltip', 'places.full-title-no-tooltip', 'bar.checkbox-focus-box-only'})
     required.add("breadcrumbs.settings-ready")
     required.add("look.path-separators-muted")
+    required.update(("artwork.warning-on-icon-corner", "bar.name-takes-free-width",
+                     "bar.busy-keeps-action-geometry", "bar.busy-hides-and-disables-accept"))
     required.update(("place-layout.current-byte-location", "place-layout.recent-location-identity"))
     required.update(("places.unselected-keeps-text-family", "places.selected-keeps-text-family",
                      "look.panel-rounded-sidebar-and-outline", "look.place-headings-share-style",
@@ -308,6 +310,21 @@ def main():
     required.update(("queue.view-rename-started", "queue.view-editor-started",
                      "queue.viewport-restored", "queue.folder-editor-selected"))
     required.update(f"operations.destroy-settled-{i}" for i in range(8))
+    required.update("bar." + name for name in (
+        "focus-save-stem", "control-centerline", "control-no-overlap", "funnel-slot-padding",
+        "name-state", "options-wrap-contained", "options-values-fit", "checkbox-found",
+        "checkbox-elides-one-control", "checkbox-label-click", "checkbox-key-toggle",
+        "completion-upwards-contained", "dismiss-completion", "summary-selected-bytes",
+        "summary-slot-padding", "open-no-funnel", "focus-open-keeps-selection",
+        "folder-listing-only", "folder-current-display", "folder-label", "folder-type-hidden",
+        "folder-selected-display", "folder-no-early-reply", "saveFiles-readonly-folder", "saveFiles-no-completion"))
+    required.update("bar-omitted." + name for name in ("folder", "filtering", "files", "none"))
+    required.update("bar-summary." + name for name in (
+        "empty", "two-files", "zero-is-known", "missing-snapshot", "folder", "mixed-no-zero-folder"))
+    required.update("bar-grid." + name for name in (
+        "fills-row", "wide-artwork", "one-cell-contract", "no-empty-lane", "unlaid-out"))
+    required.update("bar-option." + name for name in ("fits", "long", "before-layout"))
+    required.update("bar-folder." + name for name in ("current", "root", "selected", "multiple", "leading-quote-roundtrip"))
     required.update("folder-browser." + case for case in ("start", "directory-activation", "location", "file-activation",
                     "view-mode", "reject-file-location", "navigation-clears-error", "presentation-starts", "instance-api"))
     required.update("folder-browser." + case for case in ("view-closed-geometry", "view-controls", "view-initial-focus",

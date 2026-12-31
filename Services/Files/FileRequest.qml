@@ -29,6 +29,8 @@ Scope {
   property string openName: ""
   property bool _openNameEdited: false
   readonly property string openDisplayName: _openNameEdited ? openName : Paths.quote(selection.selectedPaths.map(Paths.leaf))
+  readonly property bool folderMode: method === "saveFiles" || options.directory === true
+  readonly property string folderDisplayName: method === "open" && _openNameEdited ? openName : Paths.folderDisplayName(selection.selectedPaths, browser.currentPath)
   // The newest thing asked for by name, path, drop, selection or navigation.
   // Replacing this object ends every unfinished step of the older ones. A step
   // that waits for a folder records its navigation here, with a file to select
@@ -83,6 +85,7 @@ Scope {
     id: requestBrowser
     filterText: root.filterText
     nameFilter: root.currentFilter
+    foldersOnly: root.folderMode
     saveFilterText: root.method === "save" && root.saveFilterEnabled && root._saveNameEdited ? root.saveFilterStem : ""
     onNavigationRequested: (path, context) => {
       root._waitingMemory = false;

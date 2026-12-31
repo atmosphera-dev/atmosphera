@@ -3,6 +3,7 @@ import QtQuick.Layouts
 import Quickshell
 import Quickshell.Wayland
 import "../../Services/Files/FilePaths.js" as Paths
+import "FileChooserLayout.js" as ChooserLayout
 import qs.Commons
 import qs.Services.Files
 import qs.Services.Plugins
@@ -80,15 +81,10 @@ PanelWindow {
   function pathEntryState() {
     return {
       location: header.pathState(),
-      name: {
-        text: nameField.text,
-        suggestions: nameField.suggestions,
-        completionOpen: nameField.completionOpen,
-        completionRows: nameField.completionGeometry(root.contentItem)
-      }
+      name: footer.nameState(root.contentItem)
     };
   }
-  readonly property bool textEntryFocused: nameField.inputItem.activeFocus || header.editingText || request.browser.creatingFolder || operations.renaming
+  readonly property bool textEntryFocused: footer.nameFocused || header.editingText || request.browser.creatingFolder || operations.renaming
   readonly property string announcementError: request.errorText || request.browser.errorText || request.browser.createFolderError || operations.renameError || operations.errorText || FilePlaces.errorText || FileVolumes.errorText
   onAnnouncementErrorChanged: if (visible && announcementError)
                                 panel.Accessible.announce(announcementError, Accessible.Assertive)
@@ -119,15 +115,16 @@ PanelWindow {
     return quickLook.transportGeometry();
   }
   readonly property var columnGeometry: listing.columnGeometry
-  readonly property var nameSelection: [nameField.inputItem.selectionStart, nameField.inputItem.selectionEnd]
+  readonly property var nameSelection: footer.nameSelection
   readonly property bool selectionCountVisible: footer.selectionCountVisible
+  readonly property int omittedItemCount: ChooserLayout.omittedItemCount(request.folderMode, request.browser.filtering, request.browser.excludedCount)
   readonly property var previewMotion: ({
                                           duration: Style.animationNormal,
                                           running: quickLook.expanding,
                                           geometry: quickLook.geometry
                                         })
   readonly property string focusedControl: panel.Window.window && panel.Window.window.activeFocusItem ? (panel.Window.window.activeFocusItem.Accessible.name || panel.Window.window.activeFocusItem.objectName || "unnamed") : ""
-  readonly property string focusArea: nameField.inputItem.activeFocus ? "name" : header.editing ? "path" : listing.navigationFocused ? "listing" : quickLook.activeFocus ? "preview" : "control"
+  readonly property string focusArea: footer.nameFocused ? "name" : header.editing ? "path" : listing.navigationFocused ? "listing" : quickLook.activeFocus ? "preview" : "control"
   anchors {
     top: true
     bottom: true
@@ -199,6 +196,7 @@ PanelWindow {
       listing: rect(listing),
       entries: listing.controlGeometry(),
       footer: controls(footer, footer.controlGeometry()),
+      footerLabels: footer.labelState(),
       footerFrame: rect(footer),
       viewControls: header.viewControls(panel),
       band: appOptions.visible ? controls(appOptions, appOptions.controlGeometry()) : [],
@@ -240,9 +238,9 @@ PanelWindow {
     } else if (operations.renaming) {
       operations.cancelRename();
       listing.focusNavigation();
-    } else if (header.transientOpen || nameField.completionOpen) {
+    } else if (header.transientOpen || footer.completionOpen) {
       header.dismissTransient();
-      nameField.dismissCompletion();
+      footer.dismissCompletion();
     } else if (request.pendingReplace) {
       editAfterReplace();
     } else if (quickLook.opened) {
@@ -264,11 +262,9 @@ PanelWindow {
       function initialFocus() {
       if (!visible || request.settled)
       return;
-      if (request.method === "save") {
-      nameField.inputItem.forceActiveFocus();
-      var dot = request.saveName.lastIndexOf(".");
-      nameField.inputItem.select(0, dot > 0 ? dot : request.saveName.length);
-    } else
+      if (request.method === "save")
+      footer.focusName();
+      else
       listing.focusNavigation();
     }
       Component.onCompleted: calls.enqueue(initialFocus)
@@ -429,40 +425,6 @@ PanelWindow {
       createFolder: root.request.beginCreateFolder
       onListingFocusRequested: listing.focusNavigation()
     }
-      RowLayout {
-      visible: root.request.method === "save" || root.request.method === "open"
-      Layout.fillWidth: true
-      ChooserPathField {
-      id: nameField
-      Layout.fillWidth: true
-      label: I18n.tr("widgets.file-picker.file-name")
-      text: root.request.method === "save" ? root.request.saveName : root.request.openDisplayName
-      basePath: root.request.browser.currentPath
-      nameFilter: root.request.currentFilter
-      directoriesOnly: root.request.options.directory === true
-      showHidden: root.request.browser.showHidden
-      fontSize: Style.fontSizeL
-      onTextEdited: root.request.method === "save" ? root.request.editSaveName(text) : root.request.editOpenName(text)
-      onEditingStarted: root.request.beginNameEdit()
-      onAccepted: {
-      dismissCompletion();
-      root.request.accept();
-    }
-    }
-      ChooserButton {
-      Layout.alignment: Qt.AlignBottom
-      Layout.preferredWidth: nameField.inputItem.implicitHeight
-      Layout.preferredHeight: nameField.inputItem.implicitHeight
-      icon: Icon.filter
-      tooltipApi: feedback
-      visible: root.request.method === "save"
-      tooltipText: I18n.tr("widgets.file-picker.filter-by-name")
-      Accessible.checkable: true
-      Accessible.checked: root.request.saveFilterEnabled
-      textColor: root.request.saveFilterEnabled ? AtmoColor.mPrimary : AtmoColor.mOnSurface
-      onClicked: root.request.saveFilterEnabled = !root.request.saveFilterEnabled
-    }
-    }
     }
       Rectangle {
       Layout.fillWidth: true
@@ -502,6 +464,13 @@ PanelWindow {
       quickLook.openFrom(mapped);
     }
     }
+      NText {
+      Layout.fillWidth: true
+      visible: root.omittedItemCount > 0
+      text: I18n.trp("widgets.file-picker.items-not-shown", root.omittedItemCount)
+      pointSize: Style.fontSizeS
+      color: AtmoColor.mOnSurfaceVariant
+    }
     }
       FileQuickLook {
       id: quickLook
@@ -533,6 +502,7 @@ PanelWindow {
       Layout.fillWidth: true
       Layout.margins: Style.marginL
       request: root.request
+      completionBounds: panel
       enabled: !root.quickLookOpen && !root.request.pendingReplace
     }
     }
@@ -561,7 +531,7 @@ PanelWindow {
       NInputGuard {
       target: replaceOverlay
       focusTarget: changeNameButton
-      focusOwner: root.request.method === "save" ? nameField.inputItem : listing
+      focusOwner: root.request.method === "save" ? footer.nameFocusTarget : listing
       focusOnActivation: true
     }
       Rectangle {

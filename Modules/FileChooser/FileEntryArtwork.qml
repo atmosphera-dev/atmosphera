@@ -35,7 +35,19 @@ Item {
                                     width: width,
                                     height: height,
                                     opacity: opacity,
-                                    face: artwork.paints.face.toString()
+                                    face: artwork.paints.face.toString(),
+                                    iconFrame: {
+                                      x: artwork.x,
+                                      y: artwork.y,
+                                      width: artwork.width,
+                                      height: artwork.height
+                                    },
+                                    warning: {
+                                      x: warningBadge.x,
+                                      y: warningBadge.y,
+                                      width: warningBadge.width,
+                                      height: warningBadge.height
+                                    }
                                   })
   readonly property var thumbnailState: ({
                                            path: path,
@@ -104,14 +116,17 @@ Item {
   }
   FileIcon {
     id: artwork
-    anchors.fill: parent
+    anchors.centerIn: parent
+    width: Math.min(parent.width, parent.height)
+    height: width
     opacity: 1 - thumbnailArtwork.opacity
     compact: root.compact
     descriptor: root.descriptor
   }
   AtmoIcon {
-    anchors.right: parent.right
-    anchors.bottom: parent.bottom
+    id: warningBadge
+    anchors.right: artwork.right
+    anchors.bottom: artwork.bottom
     visible: root.previewUnavailable
     icon: Icon.warning
     pointSize: Math.min(Style.fontSizeM, root.width / 3)

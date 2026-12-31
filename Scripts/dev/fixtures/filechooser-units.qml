@@ -1,11 +1,13 @@
 import Fio
 import QtQuick
+import QtQuick.Layouts
 import QtTest
 import Quickshell
 import Quickshell.Io
 import "../../../Helpers/PortalPaths.js" as PortalPaths
 import "../../../Services/Files/FileOperationState.js" as OperationState
 import "../../../Services/Files/FilePaths.js" as LocalPaths
+import "filechooser-bar-layout.js" as BarLayoutCases
 import "filechooser-extensions.js" as ExtensionCases
 import "filechooser-icon-cases.js" as IconCases
 import "filechooser-listing.js" as ListingCases
@@ -50,6 +52,193 @@ ShellRoot {
     implicitHeight: 300
     minimumSize: Qt.size(implicitWidth, implicitHeight)
     maximumSize: minimumSize
+  }
+  Loader {
+    id: barSample
+    active: false
+    sourceComponent: FloatingWindow {
+      visible: true
+      implicitWidth: 1000
+      implicitHeight: 480
+      minimumSize: Qt.size(implicitWidth, implicitHeight)
+      maximumSize: minimumSize
+      property alias footer: sampleFooter
+      property alias optionsBand: sampleOptions
+      property alias input: barInput
+      ColumnLayout {
+        anchors.fill: parent
+        Item {
+          Layout.fillHeight: true
+        }
+        FileAppOptions {
+          id: sampleOptions
+          Layout.fillWidth: true
+          request: root.request
+          visible: root.request.choices.length > 0
+        }
+        FileChooserFooter {
+          id: sampleFooter
+          Layout.fillWidth: true
+          Layout.margins: Style.marginL
+          request: root.request
+          completionBounds: parent
+        }
+      }
+      Item {
+        TestEvent {
+          id: barInput
+        }
+      }
+    }
+  }
+  function buildBarTests() {
+    var sample, name, before;
+    var longLabel = "Keep " + "metadata ".repeat(40);
+    var choices = [["enabled", longLabel, [], "true"]].concat(Array.from({
+                                                                           length: 6
+                                                                         }, (_, i) => ["quality" + i, "Image quality " + i, [["one", "Original"], ["two", "Compact"]], "one"]));
+    step(() => Settings.isLoaded && I18n.isLoaded, function () {
+      createRequest("save", {
+                      current_folder: PortalPaths.encodeBytePath(base).bytes,
+                      current_name: "draft.txt",
+                      filters: [["Text", [[0, "*.txt"]]]],
+                      choices: choices
+                    });
+    });
+    step(requestReady, function () {
+      barSample.active = true;
+    });
+    step(() => barSample.item !== null && barSample.item.footer.width > 0, function () {
+      sample = barSample.item;
+      sample.footer.focusName();
+    });
+    step(() => sample.footer.nameFocused && sample.contentItem.Window.active, function () {
+      same("bar.focus-save-stem", sample.footer.nameSelection, [0, 5]);
+      var controls = sample.footer.controlGeometry();
+      report("bar.control-centerline", Math.max(...controls.map(c => c.center)) - Math.min(...controls.map(c => c.center)) < .5, controls);
+      report("bar.control-no-overlap", controls.every((c, i) => i === 0 || controls[i - 1].x + controls[i - 1].width <= c.x + .5), controls);
+      name = sample.footer.nameState(sample.contentItem);
+      report("bar.funnel-slot-padding", name.filter && name.field.trailingRight < name.field.x + name.field.width && name.field.textRight < name.field.trailingLeft, name);
+      same("bar.name-state", [name.text, name.summary, name.completionOpen], ["draft.txt", "", false]);
+      sample.implicitWidth = 620;
+    });
+    step(() => sample.optionsBand.width < 650 && sample.optionsBand.height > 0, function () {
+      var groups = sample.optionsBand.controlGeometry();
+      report("bar.options-wrap-contained", groups.length === 8 && new Set(groups.map(c => c.y)).size > 1 && groups.every(c => c.x >= 0 && c.x + c.width <= sample.optionsBand.width + .5), groups);
+      report("bar.options-values-fit", sample.optionsBand.choiceValuesFit(), groups);
+      // Locate a public control, never its label/checkbox internals.
+      var queue = [sample.optionsBand], toggle = null;
+      while (queue.length && !toggle) {
+        var item = queue.shift();
+        if (item.Accessible.role === Accessible.CheckBox && item.Accessible.name === longLabel)
+          toggle = item;
+        queue.push(...Array.from(item.children || []));
+      }
+      report("bar.checkbox-found", toggle !== null, {});
+      if (toggle) {
+        report("bar.checkbox-elides-one-control", toggle.labelElided && toggle.Accessible.name === longLabel, {});
+        before = root.request.choiceValues.enabled;
+        sample.input.mouseClick(toggle, 2, toggle.height / 2, Qt.LeftButton, Qt.NoModifier, 0);
+        same("bar.checkbox-label-click", root.request.choiceValues.enabled, before === "true" ? "false" : "true");
+        sample.input.keyClick(Qt.Key_Space, Qt.NoModifier, 0);
+        same("bar.checkbox-key-toggle", root.request.choiceValues.enabled, before);
+        checkCheckboxFocus("bar.checkbox-focus-box-only", toggle);
+      }
+      sample.footer.focusName();
+      sample.footer.nameFocusTarget.selectAll();
+      sample.input.keyClick(Qt.Key_I, Qt.NoModifier, 0);
+    });
+    step(() => sample.footer.completionOpen, function () {
+      name = sample.footer.nameState(sample.contentItem);
+      report("bar.completion-upwards-contained", name.completionRows.length > 0 && name.completionRows.every(row => row.y >= 0 && row.y + row.height <= name.field.y + .5), name);
+      sample.footer.dismissCompletion();
+      same("bar.dismiss-completion", sample.footer.completionOpen, false);
+      barSample.active = false;
+      gc();
+      request.cancel();
+      createRequest("open", {
+                      current_folder: PortalPaths.encodeBytePath(base).bytes,
+                      multiple: true
+                    });
+    });
+    step(requestReady, function () {
+      barSample.active = true;
+      request.selection.click(request.browser.indexOfPath(base + "/item2.txt"), Qt.NoModifier);
+      request.selection.click(request.browser.indexOfPath(base + "/Alpha.txt"), Qt.ControlModifier);
+    });
+    step(() => barSample.item !== null && barSample.item.footer.summary.count === 2, function () {
+      sample = barSample.item;
+      name = sample.footer.nameState(sample.contentItem);
+      same("bar.summary-selected-bytes", sample.footer.summary, {
+             count: 2,
+             bytes: 50
+           });
+      report("bar.summary-slot-padding", name.summary === sample.footer.selectionText() && name.summary !== "" && name.field.trailingRight < name.field.x + name.field.width && name.field.textRight < name.field.trailingLeft, name);
+      same("bar.open-no-funnel", name.filter, false);
+      var openControls = sample.footer.controlGeometry();
+      var openName = openControls.find(c => c.name === "File name");
+      var openCancel = openControls.find(c => c.name === "Cancel");
+      report("bar.name-takes-free-width", Math.abs(openCancel.x - openName.x - openName.width - Style.marginM) < 1, openControls);
+      before = openControls;
+      sample.footer.request = Object.assign({}, root.request, {
+                                              busy: true,
+                                              browser: root.request.browser,
+                                              selection: root.request.selection,
+                                              options: root.request.options,
+                                              method: "open",
+                                              acceptLabel: root.request.acceptLabel
+                                            });
+    });
+    step(() => true, function () {
+      same("bar.busy-keeps-action-geometry", sample.footer.controlGeometry(), before);
+      var busyLabels = sample.footer.labelState();
+      report("bar.busy-hides-and-disables-accept", !busyLabels.acceptVisible && !busyLabels.acceptEnabled, busyLabels);
+      sample.footer.request = root.request;
+      sample.footer.focusName();
+      same("bar.focus-open-keeps-selection", request.selection.selectedPaths.length, 2);
+      barSample.active = false;
+      gc();
+      request.cancel();
+      createRequest("open", {
+                      current_folder: PortalPaths.encodeBytePath(aux + "/listing").bytes,
+                      directory: true
+                    });
+    });
+    step(requestReady, function () {
+      request.browser.showHidden = false;
+      barSample.active = true;
+    });
+    step(() => requestReady() && barSample.item !== null && request.browser.excludedCount === 10, function () {
+      sample = barSample.item;
+      same("bar.folder-listing-only", Array.from({
+                                                   length: request.browser.count
+                                                 }, (_, i) => request.browser.entry(i).name), ["a", "alias", "b", "same-a"]);
+      same("bar.folder-current-display", sample.footer.nameState(sample.contentItem).text, "listing");
+      same("bar.folder-label", sample.footer.nameFocusTarget.Accessible.name, "Folder");
+      report("bar.folder-type-hidden", !sample.footer.controlGeometry().some(c => c.name === "File type"), sample.footer.controlGeometry());
+      request.selection.click(request.browser.indexOfPath(aux + "/listing/b"), Qt.NoModifier);
+      same("bar.folder-selected-display", sample.footer.nameState(sample.contentItem).text, "b");
+      same("bar.folder-no-early-reply", responses, []);
+      request.cancel();
+      barSample.active = false;
+      gc();
+      createRequest("saveFiles", {
+                      current_folder: PortalPaths.encodeBytePath(base).bytes,
+                      files: [PortalPaths.encodeBytePath("fresh-bar.txt").bytes]
+                    });
+    });
+    step(requestReady, function () {
+      barSample.active = true;
+    });
+    step(() => barSample.item !== null, function () {
+      sample = barSample.item;
+      report("bar.saveFiles-readonly-folder", request.folderMode && request.browser.foldersOnly && sample.footer.nameFocusTarget.readOnly && sample.footer.nameState(sample.contentItem).text === "fixtures", sample.footer.nameState(sample.contentItem));
+      sample.footer.focusName();
+      same("bar.saveFiles-no-completion", sample.footer.nameState(sample.contentItem).suggestions, []);
+      barSample.active = false;
+      gc();
+      request.cancel();
+    });
   }
   Loader {
     id: favoriteSample
@@ -146,17 +335,35 @@ ShellRoot {
       text: "Place typography"
     }
   }
+  Loader {
+    id: artworkBadgeSample
+    active: false
+    sourceComponent: FileEntryArtwork {
+      width: 240
+      height: 96
+      name: "badge.mp4"
+      path: "/unused-badge.mp4"
+      directory: false
+      modified: 0
+      descriptor: FileTypes.artwork(name, false, path)
+    }
+  }
   function buildLookReviewTests() {
     step(() => Settings.isLoaded && I18n.isLoaded, function () {
       placeStyleSample.active = true;
+      artworkBadgeSample.active = true;
     });
-    step(() => placeStyleSample.item !== null, function () {
+    step(() => placeStyleSample.item !== null && artworkBadgeSample.item !== null, function () {
       var place = placeStyleSample.item, style = place.textStyle;
       report("places.unselected-keeps-text-family", style.family === style.referenceFamily && style.weight === Style.fontWeightRegular, style);
       place.selected = true;
       style = place.textStyle;
       report("places.selected-keeps-text-family", style.family === style.referenceFamily && style.weight === Style.fontWeightSemiBold, style);
+      var frame = artworkBadgeSample.item.metrics;
+      report("artwork.warning-on-icon-corner", Math.abs(frame.warning.x + frame.warning.width - frame.iconFrame.x - frame.iconFrame.width) < .5 && Math.abs(frame.warning.y + frame.warning.height - frame.iconFrame.y - frame.iconFrame.height) < .5 && frame.iconFrame.width === 96 && frame.iconFrame.x === 72, frame);
       placeStyleSample.active = false;
+      gc();
+      artworkBadgeSample.active = false;
       gc();
     });
   }
@@ -273,6 +480,23 @@ ShellRoot {
         queue.push(item.contentItem);
     }
     return null;
+  }
+  function checkCheckboxFocus(name, control) {
+    var row = Array.from(control.children).find(item => item.spacing !== undefined);
+    var ring = Array.from(control.children).find(item => item.border !== undefined);
+    if (!ring) {
+      var checkbox = Array.from(row.children).find(item => item.checked !== undefined);
+      ring = Array.from(checkbox.children).find(item => item.border !== undefined);
+    }
+    var label = Array.from(row.children).find(item => item.text !== undefined);
+    var r = ring.mapToItem(control, 0, 0, ring.width, ring.height);
+    var t = label.mapToItem(control, 0, 0, label.width, label.height);
+    report(name, control.activeFocus && ring.border.width === Style.borderM && Math.abs(r.width - r.height) < .5 && r.x >= t.x + t.width && r.x + r.width <= control.width + .5, {
+             ring: r,
+             label: t,
+             name: control.Accessible.name,
+             checked: control.Accessible.checked
+           });
   }
   function buildPresentationTests() {
     var sample, feedback, input;
@@ -1288,6 +1512,8 @@ print(count)
                                                                                                                      status: "error",
                                                                                                                      listingSettled: true
                                                                                                                    })], [false, false, false, true, false]);
+    BarLayoutCases.build(root);
+    buildBarTests();
     buildFavoriteTests();
     PlaceCases.build(root, PortalPaths, FilePlaces);
     step(() => true, function () {
