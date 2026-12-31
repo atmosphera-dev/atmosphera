@@ -29,6 +29,24 @@ def queue_callback_errors(log):
     return [line for line in lines if not expected.search(line)], warnings
 
 
+def target_file_case(fixtures, overwrite, extensions):
+    """Report missing late-step files too, so an early stop still gets a report."""
+    name = "request.no-target-file-writes"
+    try:
+        untouched = all(not (fixtures / name).exists() for name in ("draft.txt", "new # résumé.txt", "brand-new.txt", "stale.txt", "folder/child.txt"))
+        untouched = untouched and (fixtures / "item2.txt").read_bytes() == b"x" * 30 and (fixtures / "item10.png").read_bytes() == b"x" * 10
+        untouched = untouched and (overwrite / "protected.txt").read_text() == "ORIGINAL protected\n" and (overwrite / "other.txt").read_text() == "ORIGINAL other\n"
+        untouched = untouched and (overwrite / "third.txt").read_text() == "ORIGINAL third\n"
+        untouched = untouched and (overwrite / "late-fourth.txt").read_text() == "APPEARED fourth\n"
+        untouched = untouched and not (overwrite / "new target.txt").exists() and not (overwrite / "A.txt").exists()
+        untouched = untouched and (extensions / "protected.png").read_text() == "protected extension target\n"
+        untouched = untouched and (extensions / "raw").read_text() == "raw existing target\n"
+        untouched = untouched and sorted(p.name for p in extensions.iterdir()) == ["directory", "protected.png", "raw"]
+    except OSError as error:
+        return {"case": name, "pass": False, "error": str(error)}
+    return {"case": name, "pass": untouched}
+
+
 def enter_with_operation_mounts():
     # Mount outside the private user namespace, then inherit those real drives.
     # The outer controller owns their lifetime even when a shell check fails.
@@ -442,6 +460,8 @@ def main():
         "preview-before", "preview-gone"))
     required.update("listing.outcome-" + name for name in ("pending", "settled", "retained"))
     required.update(("fixtures.reply-whole", "fixtures.socket-long-label", "fixtures.socket-restores-cwd"))
+    required.update("fixtures.runner-files-" + name for name in (
+        "early-stop", "report", "unchanged", "changed", "missing"))
     required.update("operations." + name for name in (
         "state-valid-name", "message-aliases", "message-trash-untouched", "message-trash-certain",
         "message-mounted-untouched", "message-mounted-uncertain", "message-mounted-no-item-promise",
@@ -511,17 +531,8 @@ def main():
     required_icons.update("icons.type." + t for t in ("image", "video", "audio", "text", "markdown", "pdf", "document", "spreadsheet", "presentation", "ebook", "web", "code", "data", "zip", "tar", "gzip", "xz", "bzip", "zstd", "sevenzip", "rar", "archive", "executable", "disk", "font", "unknown"))
     required_icons.update("icons." + kind + "." + scheme["name"] + "." + group for kind in ("tones", "ink") for scheme in schemes for group in ("media", "text", "rest", "archives"))
     missing += sorted(required_icons - {case["case"] for case in cases})
-    files_untouched = all(not (fixtures / name).exists() for name in ("draft.txt", "new # résumé.txt", "brand-new.txt", "stale.txt", "folder/child.txt"))
-    files_untouched = files_untouched and (fixtures / "item2.txt").read_bytes() == b"x" * 30 and (fixtures / "item10.png").read_bytes() == b"x" * 10
-    files_untouched = files_untouched and (overwrite / "protected.txt").read_text() == "ORIGINAL protected\n" and (overwrite / "other.txt").read_text() == "ORIGINAL other\n"
-    files_untouched = files_untouched and (overwrite / "third.txt").read_text() == "ORIGINAL third\n"
-    files_untouched = files_untouched and (overwrite / "late-fourth.txt").read_text() == "APPEARED fourth\n"
-    files_untouched = files_untouched and not (overwrite / "new target.txt").exists() and not (overwrite / "A.txt").exists()
-    files_untouched = files_untouched and (extensions / "protected.png").read_text() == "protected extension target\n"
-    files_untouched = files_untouched and (extensions / "raw").read_text() == "raw existing target\n"
-    files_untouched = files_untouched and sorted(p.name for p in extensions.iterdir()) == ["directory", "protected.png", "raw"]
-    cases.append(dict(case="request.no-target-file-writes", **{"pass": files_untouched}))
-    if not files_untouched:
+    cases.append(target_file_case(fixtures, overwrite, extensions))
+    if not cases[-1]["pass"]:
         failures.append(cases[-1])
     result = dict(exit=process.returncode, runs=[{k: v for k, v in run.items() if k != "log"} for run in runs], cases=cases, failures=failures, missing_cases=missing, error_lines=errors, known_on_main=known_on_main,
                   complete=complete, source=str(source), runtime=str(runtime))

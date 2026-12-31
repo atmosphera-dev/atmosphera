@@ -1,12 +1,51 @@
 #!/usr/bin/env python3
 """Fixture replies are published whole; socket names do not depend on labels."""
 import json
+import importlib.util
 from pathlib import Path
 import sys
 from unittest.mock import patch
 
 from filechooser_fixture import listing_socket
 from filechooser_operation_files import publish_reply
+
+
+def runner_file_checks(root):
+    """A stopped walk must leave a serializable failed case, not an exception."""
+    spec = importlib.util.spec_from_file_location("filechooser_units", Path(__file__).with_name("filechooser-units.py"))
+    runner = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(runner)
+    fixtures, overwrite, extensions = (root / name for name in ("fixtures", "overwrite", "extensions"))
+    for folder in (fixtures, overwrite, extensions):
+        folder.mkdir()
+    (fixtures / "item2.txt").write_bytes(b"x" * 30)
+    (fixtures / "item10.png").write_bytes(b"x" * 10)
+    for name in ("protected", "other", "third"):
+        (overwrite / (name + ".txt")).write_text("ORIGINAL " + name + "\n")
+    (extensions / "directory").mkdir()
+    (extensions / "protected.png").write_text("protected extension target\n")
+    (extensions / "raw").write_text("raw existing target\n")
+    early = runner.target_file_case(fixtures, overwrite, extensions)
+    result = {"status": "red", "complete": False, "cases": [early], "failures": [early]}
+    report = root / "result.json"
+    report.write_text(json.dumps(result))
+    saved = json.loads(report.read_text())
+    results = [
+        {"case": "fixtures.runner-files-early-stop", "pass": early["case"] == "request.no-target-file-writes"
+         and not early["pass"] and "late-fourth.txt" in early.get("error", "")},
+        {"case": "fixtures.runner-files-report", "pass": saved == result and not saved["failures"][0]["pass"]},
+    ]
+    (overwrite / "late-fourth.txt").write_text("APPEARED fourth\n")
+    results.append({"case": "fixtures.runner-files-unchanged",
+                    "pass": runner.target_file_case(fixtures, overwrite, extensions)["pass"]})
+    (overwrite / "third.txt").write_text("unexpected overwrite")
+    results.append({"case": "fixtures.runner-files-changed",
+                    "pass": not runner.target_file_case(fixtures, overwrite, extensions)["pass"]})
+    (overwrite / "third.txt").unlink()
+    missing = runner.target_file_case(fixtures, overwrite, extensions)
+    results.append({"case": "fixtures.runner-files-missing",
+                    "pass": not missing["pass"] and "third.txt" in missing.get("error", "")})
+    return results
 
 
 def checks(root):
@@ -41,6 +80,7 @@ def checks(root):
     else:
         passed = False
     results.append({"case": "fixtures.socket-restores-cwd", "pass": passed})
+    results.extend(runner_file_checks(root))
     return results
 
 

@@ -125,8 +125,7 @@ captures only the initial tree for diagnosis and is not a full verification.
 
 ## File operations
 
-The guest needs `wl-clipboard` and the Fio QML module with `kind`, `targetKind`,
-`arranging` and `remove(entries, {refuseMounts: true}, owner)`. The unit runner
+The guest needs `wl-clipboard` and `qt6-fioqml` 0.1.0 or later. The unit runner
 calls the chooser's real `FileOperations` against files and independently checks
 bytes, Trash metadata/collisions, permission errors, no-clobber rename,
 identity-checked deletion, symlink-safe recursion and whole-batch mount refusal.

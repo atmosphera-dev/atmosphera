@@ -3302,6 +3302,7 @@ ET.ElementTree(root).write(target, encoding='unicode')
                         status: fileBrowser.status,
                         error: fileBrowser.errorText,
                         requestError: root.request ? root.request.errorText : "",
+                        requestStatus: root.request ? root.request.browser.status : "",
                         names: root.names()
                       });
           Qt.exit(2);
