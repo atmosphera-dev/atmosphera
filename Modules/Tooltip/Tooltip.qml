@@ -39,6 +39,8 @@ PopupWindow {
 
   visible: false
   color: "transparent"
+  // Tooltips are display-only; pointer input belongs to the content below.
+  mask: Region {}
 
   anchor.item: targetItem
   anchor.rect.x: anchorX

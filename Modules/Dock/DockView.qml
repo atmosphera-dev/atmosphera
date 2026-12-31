@@ -43,7 +43,7 @@ Item {
   signal dockMenuRequested(Item item)
   signal backgroundPressed
   // `entry` was dragged to the place `target` has. Keeping is for an app dropped
-  // among the kept ones; the divider as its target is the place after them.
+  // among the kept items; the divider as its target is the place after them.
   signal moveRequested(var entry, var target)
   signal keepRequested(var entry, var target)
   // `entry` was dragged out of the dock.
@@ -53,9 +53,9 @@ Item {
   readonly property bool dragging: dragId !== ""
   readonly property DockItem hoveredItem: hovered && !dragging && !still ? itemFor(entries[pointedIndex]) : null
   readonly property DockItem namedItem: hoveredItem?.nameable ? hoveredItem : null
-  // The dragged app's icon while releasing it would remove the app.
+  // The dragged item while releasing it would remove it.
   readonly property DockItem removedItem: dragAction === "remove" ? itemFor(entries[dragFrom]) : null
-  readonly property string removalText: I18n.tr("actions.remove-from-dock")
+  readonly property string removalText: I18n.tr(entries[dragFrom]?.kind === "separator" ? "actions.remove-separator" : "actions.remove-from-dock")
 
   readonly property bool vertical: DockLayout.isVertical(position)
   readonly property int padding: Style.marginS
@@ -125,7 +125,7 @@ Item {
     Slide {}
   }
 
-  // The entry being dragged, and where on its icon it was taken, in icon sizes.
+  // The entry being dragged, and where it was taken, as parts of what is drawn.
   property string dragId: ""
   property real grab: 0
   property real grabDistance: 0
@@ -134,7 +134,9 @@ Item {
     if (dragFrom < 0)
       return -1;
     const range = DockModel.dragRange(entries, dragFrom);
-    return DockLayout.dropIndex(rest, cursor, range.first, range.last);
+    // Its middle counts, not the pointer: an icon taken at its end would start out
+    // nearer to a separator beside it than to its own place.
+    return DockLayout.dropIndex(rest, DockLayout.heldMiddle(cursor, grab, restingSize(dragFrom)), range.first, range.last);
   }
   readonly property bool fitsOutside: DockLayout.fitsOutside(iconSize, surfaceDepth - label.room - edgeGap - thickness)
   readonly property bool away: dragging && DockLayout.isAway(pointer, pointerDistance, restStart - padding, restLength, edgeGap + thickness, iconSize)
@@ -193,10 +195,17 @@ Item {
     return entries.findIndex(entry => entry.id === id);
   }
 
+  // How long the entry itself is, inside the cell of an icon.
+  function restingSize(index: int): real {
+    return kinds[index] === "separator" ? rest.cells[index].length : iconSize;
+  }
+
   function startDrag(id: string, pressedAt: real, pressedDistance: real): void {
-    const item = itemFor(entries[indexOf(id)]);
-    grab = (pressedAt - center - item.offset) / item.shownSize;
-    grabDistance = (pressedDistance - edgeGap - item.edgePadding) / item.shownSize;
+    const index = indexOf(id), item = itemFor(entries[index]);
+    // The magnified icons have followed the pointer since the press. At rest the same
+    // spot of the same icon was there.
+    grab = DockLayout.grabbed(rest, index, pressedAt - restStart, restingSize(index));
+    grabDistance = (pressedDistance - edgeGap - item.edgePadding) / item.shownDepth;
     dragId = id;
   }
 
@@ -251,12 +260,13 @@ Item {
                                  scale: rest.length > 0 ? shown.length / rest.length : 1
                                } : null;
       }
-      readonly property real targetLength: !cell ? root.iconSize : isDivider ? cell.length : cell.scale * root.iconSize
+      // A held line keeps its length while its cell is closed
+      readonly property real targetLength: !cell ? root.iconSize : isLine ? (lifted ? root.restingSize(root.dragFrom) : cell.length) : cell.scale * root.iconSize
       property real shownLength: targetLength
       // A dragged icon stays under the pointer where it was taken, inside this area
       // and clear of the room for the name.
       property real offset: lifted ? DockLayout.heldStart(root.pointer, root.grab, shownLength, root.extent) - root.center : cell ? root.settled(root.drawnStart + cell.start + (cell.length - targetLength) / 2) : 0
-      raise: lifted ? DockLayout.heldStart(root.pointerDistance, root.grabDistance, shownLength, root.surfaceDepth - label.room) - root.edgeGap - edgePadding : 0
+      raise: lifted ? DockLayout.heldStart(root.pointerDistance, root.grabDistance, shownDepth, root.surfaceDepth - label.room) - root.edgeGap - edgePadding : 0
       readonly property rect place: root.edgeRect(root.center + offset, shownLength, root.edgeGap + raise, root.thickness)
 
       Behavior on offset {
@@ -324,7 +334,11 @@ Item {
     anchors.fill: parent
     hoverEnabled: true
     acceptedButtons: Qt.LeftButton | Qt.MiddleButton | Qt.RightButton
-    cursorShape: root.pointedIndex >= 0 && root.kinds[root.pointedIndex] !== "divider" ? Qt.PointingHandCursor : Qt.ArrowCursor
+    cursorShape: ({
+                    app: Qt.PointingHandCursor,
+                    launcher: Qt.PointingHandCursor,
+                    separator: Qt.OpenHandCursor
+                  })[root.kinds[root.pointedIndex]] ?? Qt.ArrowCursor
 
     onEntered: {
       root.astray = false;
@@ -345,7 +359,7 @@ Item {
       const travelled = Math.max(Math.abs(root.pointer - pressedAt), Math.abs(root.pointerDistance - pressedDistance));
       if (!(pressedButtons & Qt.LeftButton) || spent || travelled < Application.styleHints.startDragDistance)
         return;
-      if (root.kinds[root.indexOf(pressedId)] === "app") {
+      if (DockModel.isMovable(root.entries[root.indexOf(pressedId)])) {
         spent = true;
         root.startDrag(pressedId, pressedAt, pressedDistance);
       }
@@ -375,13 +389,13 @@ Item {
       const entry = root.entries[root.pointedIndex];
       if ((entry?.id ?? "") !== pressedId)
         return;
-      if (!entry || entry.kind === "divider") {
-        if (mouse.button === Qt.RightButton)
+      if (mouse.button === Qt.RightButton) {
+        if (!entry || entry.kind === "divider")
           root.dockMenuRequested(root.itemFor(root.entries[DockLayout.cellAt(root.rest, root.cursor)]));
         else
-          root.backgroundPressed();
-      } else if (mouse.button === Qt.RightButton)
-        root.menuRequested(entry, root.itemFor(entry));
+          root.menuRequested(entry, root.itemFor(entry));
+      } else if (!entry || root.itemFor(entry).isLine)
+        root.backgroundPressed();
       else
         root.activated(entry, mouse.button, root.itemFor(entry));
     }

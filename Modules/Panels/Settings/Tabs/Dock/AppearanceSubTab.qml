@@ -99,13 +99,9 @@ ColumnLayout {
         {
           "key": "auto_hide",
           "name": I18n.tr("panels.dock.appearance-display-auto-hide")
-        },
-        {
-          "key": "exclusive",
-          "name": I18n.tr("panels.dock.appearance-display-exclusive")
         }
       ]
-      currentKey: Settings.data.dock.displayMode
+      currentKey: DockModel.hides(Settings.data.dock.displayMode) ? "auto_hide" : "always_visible"
       defaultValue: Settings.getDefaultValue("dock.displayMode")
       onSelected: key => {
         Settings.data.dock.displayMode = key;
@@ -260,6 +256,7 @@ ColumnLayout {
     }
 
     NValueSlider {
+      // The settings search reads this condition, and can't call DockModel.hides()
       visible: Settings.data.dock.dockType === "floating" && Settings.data.dock.displayMode === "auto_hide"
       Layout.fillWidth: true
       label: I18n.tr("panels.dock.appearance-hide-show-speed-label")

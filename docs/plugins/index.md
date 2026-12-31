@@ -983,6 +983,10 @@ by Quickshell IPC. A handler may have at most ten parameters, and its return typ
 must also be IPC-compatible (no annotation, `void`, `var`, `string`, `int`, `bool`,
 `real` or `color`). Do not declare helpers merely because they are callable.
 
+A function that can refuse a call replies with one line, `error: <reason>`. For
+every target, `atmosphera ipc` prints that reply and ends with exit code 1, so a
+script sees the failure. Any other reply, also one of several lines, ends with 0.
+
 A panel-only plugin does not need to add a Main entry point:
 
 ```json

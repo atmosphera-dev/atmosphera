@@ -244,6 +244,7 @@ Item {
 
     // Action buttons (overlay in top-right corner) - dynamically populated from provider
     Row {
+      id: gridActions
       visible: gridEntryContainer.isSelected && gridItemActions.length > 0
       anchors.top: parent.top
       anchors.right: parent.right
@@ -262,18 +263,21 @@ Item {
       }
 
       Repeater {
-        model: parent.gridItemActions
+        // By place, not by action: refreshed results bring new actions, and a press on
+        // a button that isn't laid out yet would reach the row and launch the app
+        model: gridActions.gridItemActions.length
         AtmoIconButton {
-          required property var modelData
-          icon: modelData.icon
+          required property int index
+          readonly property var action: gridActions.gridItemActions[index]
+          icon: action?.icon ?? ""
           baseSize: Style.baseWidgetSize * 0.75
           tooltipApi: gridEntryContainer.launcher.tooltipApi
-          tooltipText: modelData.tooltip
+          tooltipText: action?.tooltip ?? ""
           z: 11
           handleWheel: true
           onClicked: {
-            if (modelData.action) {
-              gridEntryContainer.launcher.invokeResultAction(gridEntryContainer.row, modelData.action);
+            if (action?.action) {
+              gridEntryContainer.launcher.invokeResultAction(gridEntryContainer.row, action.action);
             }
           }
         }

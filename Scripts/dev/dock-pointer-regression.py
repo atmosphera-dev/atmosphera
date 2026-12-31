@@ -38,11 +38,14 @@ DOCK = dict(enabled=True, displayMode='always_visible', dockType='floating', pos
             colorizeIcons=False, groupIndicatorStyle='dots', useSeparateOpacity=False,
             launcherIcon='')
 ICON, FLOATING_GAP = 36, 13
+# What a dock that doesn't hide takes from the windows: its background, a pixel for rounding on both sides, and the gap
+ROW = ICON * 1.5 + 2 + FLOATING_GAP
 # Its icon is in no theme
 NO_ICON = 'dock-test-bare'
 # Opens its window when the test says so
 SLOW, SLOW_COLOR = 'dock-test-slow', (20, 190, 190)
 POSITIONS = ('bottom', 'top', 'left', 'right')
+STAYING = ('always_visible', 'exclusive')
 
 PROBE = r'''
   property var testSeen: []
@@ -55,7 +58,7 @@ PROBE = r'''
   FrameAnimation {
     running: root.testRevealed && (dockWindowLoader.item?.backingWindowVisible ?? false)
     onTriggered: {
-      const pictures = root.dockView.entries.filter(entry => entry.kind !== "divider").map(entry => [entry.id, root.testFind(root.dockView.itemFor(entry), item => item.iconName !== undefined)]);
+      const pictures = root.dockView.entries.filter(entry => !root.dockView.itemFor(entry)?.isLine).map(entry => [entry.id, root.testFind(root.dockView.itemFor(entry), item => item.iconName !== undefined)]);
       root.testReveals = root.testReveals.concat([pictures.filter(([id, picture]) => !picture?.ready).map(([id]) => id)]);
       root.testRevealed = false;
     }
@@ -95,8 +98,23 @@ PROBE = r'''
     }
     return null;
   }
+  // The bar's window and its button, where they are on the screen
+  function testBar() {
+    const window = BarService._barOwners.find(owner => owner.screenName === root.modelData.name)?.window;
+    const button = root.testFind(window?.contentItem, item => item.leftClickExec !== undefined);
+    const at = button?.mapToItem(null, 0, 0, button.width, button.height);
+    return window ? {shown: window.visible, rect: [window.screenOrigin.x, window.screenOrigin.y, window.width, window.height],
+                     button: button ? [window.screenOrigin.x + at.x, window.screenOrigin.y + at.y, at.width, at.height] : null} : null;
+  }
   IpcHandler {
     target: "dockTest"
+    function turnBars(way: string) {
+      way === "on" ? BarService.show() : BarService.hide();
+    }
+    function barButton(command: string) {
+      Settings.data.bar.widgets.center = command ? [{id: "CustomButton", icon: "star", leftClickExec: command}] : [];
+      BarService.widgetsRevision++;
+    }
     function owner(): var {
       return root.isAttachedMode ? Array.from(root.getStaticDockPanel().data).find(child => child?.launchApp) : controller;
     }
@@ -110,7 +128,7 @@ PROBE = r'''
       if (root.dockView)
         root.testWatch(root.dockView);
       const result = {
-        ready: Settings.isLoaded, hidden: root.hidden, shown: root.dockShown, loaded: !!root.dockView, reveals: root.testReveals, requests: root.testRequests, open: attached ? panel.isPanelOpen : root.dockShown,
+        ready: Settings.isLoaded, hidden: root.hidden, shown: root.dockShown, loaded: !!root.dockView, settled: root.dockView?.picturesSettled ?? false, bar: root.testBar(), reveals: root.testReveals, requests: root.testRequests, open: attached ? panel.isPanelOpen : root.dockShown,
         held: attached ? panel.held : root.held, events: root.testEvents, owned: DockGeometryService.revealRect(root.modelData.name),
         settings: PanelService.getPanel("settingsPanel", root.modelData, false)?.isPanelOpen ?? false, zone: EdgeScrollService.activeZone?.edge ?? "", pins: Array.from(Settings.data.dock.pinnedApps), writes: root.testPinWrites,
         menu: menu.visible ? Array.from(menu.items).map(item => item.text ?? "") : null, view: null
@@ -126,7 +144,7 @@ PROBE = r'''
         surface: window ? [window.width, window.height, window.visible] : null, position: view.position, barDepth: root.barDepth
       };
       // Where the surface starts on the screen
-      const along = window && root.exclusive ? (view.vertical ? window.screenRect.y - view.restRect.y : window.screenRect.x - view.restRect.x) : 0;
+      const along = window && !root.autoHide ? (view.vertical ? window.screenRect.y - view.restRect.y : window.screenRect.x - view.restRect.x) : 0;
       const across = window ? root.barDepth - (window.overlap ? 1 : 0) : 0;
       const left = !window ? 0 : !view.vertical ? along : view.position === "left" ? across : root.modelData.width - across - window.width;
       const top = !window ? 0 : view.vertical ? along : view.position === "top" ? across : root.modelData.height - across - window.height;
@@ -150,9 +168,10 @@ PROBE = r'''
         icons: view.entries.map(entry => {
           const item = view.itemFor(entry);
           const mark = root.testFind(item, child => child.dotSize !== undefined);
-          return {id: entry.id, kind: entry.kind, app: item.appId, serial: root.testSerial(item), rect: whole(item.children[0]), jump: item.children[0].jump, opacity: item.children[0].opacity,
+          const drawn = item.isLine ? root.testFind(item, child => child.objectName === "dockLine") : item.children[0];
+          return {id: entry.id, kind: entry.kind, app: item.appId, serial: root.testSerial(item), rect: whole(drawn), jump: item.children[0].jump, opacity: drawn.opacity, seen: drawn.visible && drawn.width > 0 && drawn.height > 0,
                   mark: mark.style ? {style: mark.style, rect: whole(mark), windows: mark.windowCount, focused: mark.focusedIndex} : null};
-        }).filter(icon => icon.kind !== "divider"),
+        }).filter(icon => icon.id !== "divider"),
         ratio: view.pixelRatio, kinds: view.kinds, drawnKinds: view.drawnKinds, area: whole(view), starting: view.startingApps, back: placed(view, back.x, back.y, back.width, back.height),
         at: (view.vertical ? placed(view, 0, view.pointer, 0, 0)[1] : placed(view, view.pointer, 0, 0, 0)[0]),
         hovered: view.hovered, icon: view.hoveredItem?.appId ?? "", amount: view.amount, dragging: view.dragging,
@@ -193,11 +212,12 @@ STAND_IN = r'''
   }
 '''
 
-# Runs in a terminal: writes down every click the window gets.
+# Runs in a terminal of this color: writes down every click the window gets.
+WINDOW_COLOR = (10, 60, 90)
 CLICKS = r'''
 import os, sys, termios, tty
 tty.setraw(0)
-sys.stdout.write('\033[?1000h\033[?1006h'); sys.stdout.flush()
+sys.stdout.write('\033]11;#0a3c5a\033\\\033[?1000h\033[?1006h'); sys.stdout.flush()
 with open(sys.argv[1], 'ab', buffering=0) as log:
     while data := os.read(0, 4096):
         log.write(data)
@@ -350,6 +370,38 @@ class Session:
         except AssertionError:
             raise AssertionError(('drawn', self.last_extent, 'expected', icon['rect']))
 
+    def dock_surfaces(self):
+        return [layer for layer in self.niri('layers') if layer['namespace'] == f'atmosphera-dock-{self.output}']
+
+    def window_rect(self):
+        """Where the window that listens for clicks is drawn now."""
+        return [pixels / self.scale for pixels in self.shot('window').extent(WINDOW_COLOR)]
+
+    def settled_rect(self):
+        """The same once the bar, the compositor and its animation are done with it."""
+        looks = []
+
+        def same():
+            looks.append(self.window_rect())
+            time.sleep(.3)
+            return len(looks) > 2 and looks[-3:] == looks[-1:] * 3 and looks[-1][2] > 0
+        wait_for(same, 'a settled window')
+        return looks[-1]
+
+    def reveal(self, axis):
+        """The pointer at the middle of the edge, and all of a dock that hides shown."""
+        middle = (self.height if axis.vertical else self.width) / 2
+        self.move(*axis.point(middle, 0))
+        return self.still(lambda state: not state['hidden'] and state['view'])
+
+    def while_shown(self, axis, act):
+        """act() beside a dock that hides, which has to be there until that is done."""
+        def done():
+            self.reveal(axis)
+            act()
+            return not self.state()['hidden']
+        wait_for(done, 'the dock staying until this is done')
+
     def spawn(self, app, *command):
         log = (self.work / f'{app}.log').open('a')
         known = {window['id'] for window in self.niri('windows')}
@@ -481,6 +533,13 @@ class Along:
         across = self.last_pixel - distance if self.far else distance
         return (across, along) if self.vertical else (along, across)
 
+    def without_row(self, rect, row):
+        """The rectangle without a strip on this edge's side."""
+        x, y, width, height = rect
+        if self.vertical:
+            return [x if self.far else x + row, y, width - row, height]
+        return [x, y if self.far else y + row, width, height - row]
+
 
 def magnifying(session, position):
     """Sizes, growth away from the edge, the label, and all of it on the screen."""
@@ -578,14 +637,15 @@ def inside_area(state, icon):
 
 
 class Drag:
-    """One icon held by the pointer. Places are those of the resting dock."""
+    """One icon or separator held by the pointer, `beside` its middle. Places are those of the resting dock."""
 
-    def __init__(self, session, axis, app, resting=None):
+    def __init__(self, session, axis, app, resting=None, beside=0):
         self.session, self.axis, self.app = session, axis, app
         self.resting = resting or session.rest()
         self.back = self.resting['view']['back']
         self.writes = self.resting['writes']
-        session.move(*center(icon_of(self.resting, app)))
+        x, y = center(icon_of(self.resting, app))
+        session.move(*((x, y + beside) if axis.vertical else (x + beside, y)))
         session.button(1)
 
     def over(self, app):
@@ -684,10 +744,135 @@ def keeping_and_removing(session, position):
     session.configure()
 
 
-def check_removal(axis, state, icon, outside=True):
+def contrast(one, other):
+    """The contrast ratio of two colors, from 1 to 21."""
+    def luminance(color):
+        return sum(part * (value / 12.92 if value <= .04045 else ((value + .055) / 1.055) ** 2.4)
+                   for part, value in zip((.2126, .7152, .0722), (channel / 255 for channel in color)))
+    darker, lighter = sorted(map(luminance, (one, other)))
+    return (lighter + .05) / (darker + .05)
+
+
+def lines_seen(session, axis, places):
+    """How much the lines there stand out from the dock beside them, on the screen."""
+    picture = session.shot('lines')
+
+    def color(along, distance):
+        x, y = axis.point(along, distance)
+        return tuple(channel.getpixel((round(x), round(y))) for channel in picture.channels)
+    return [max(contrast(color(along + near, distance), color(along + 4, distance)) for near in (-1, 0, 1)) for along, distance in places]
+
+
+def separators(session, position):
+    """Lines the user puts among the kept apps: as easy to take as their cell is wide, and drags go past them."""
+    axis = Along(session, position)
+    one, two = 'separator:1', 'separator:2'
+    windows = [session.spawn(app) for app in APPS[3:]]
+    kept = [APPS[0], one, APPS[1], APPS[2]]
+    session.resting = state = session.configure(position, pinnedApps=kept, groupApps=True)
+    assert state['view']['kinds'] == ['app', 'separator', 'app', 'app', 'divider', 'app', 'app'], state['view']['kinds']
+    others = order(axis, state)[4:]
+    before, line, after = (icon_of(state, name) for name in kept[:3])
+    assert axis.length(line) == 1 and axis.depth(line) == ICON and axis.distance(line) == axis.distance(before), (line, before)
+    middle = (axis.start(before) + ICON + axis.start(after)) / 2
+    assert abs(axis.start(line) + .5 - middle) <= 1, (line, before, after)
+    # Both kinds of line can be seen, though they are thin
+    divider = (axis.start(icon_of(state, APPS[2])) + ICON + axis.start(icon_of(state, others[0]))) / 2
+    places = [(axis.start(line), axis.distance(line) + ICON / 2), (divider, axis.distance(line) + ICON / 2)]
+    for dark in (False, True):
+        session.ipc('configure', json.dumps(dict(colorSchemes=dict(darkMode=dark))))
+        try:
+            wait_for(lambda: min(lines_seen(session, axis, places)) >= 1.8, 'lines that stand out')
+        except AssertionError:
+            raise AssertionError(('lines are hard to see', 'dark' if dark else 'light', lines_seen(session, axis, places)))
+
+    # All of its cell is its own: a menu, no name, no start
+    starts, items = session.starts(), ['Remove separator', 'Turn hiding on', 'Turn magnification off', 'Dock settings']
+    for beside in (-6, 6):
+        place = axis.point(middle + beside, axis.distance(line) + ICON / 2)
+        session.rest()
+        session.move(*place)
+        view = session.still(lambda now: now['view']['amount'] == 1)['view']
+        assert view['label'] is None and view['icon'] == one, (view['label'], view['icon'])
+        session.click(*place)
+        session.rest()
+        state = session.open_menu(*place)
+        assert state['menu'] == items and state['choices']['at'] == one, (state['menu'], state['choices'])
+        session.click(*place)
+        session.until(lambda now: now['menu'] is None, 'a left click closing the menu')
+    assert session.starts() == starts, 'a click on a separator started something'
+
+    # Taken at the end of its cell, past an app and past the divider, where it stays with the kept items
+    drag = Drag(session, axis, one, beside=6)
+    drag.over(APPS[1])
+    wanted = [APPS[0], APPS[1], one, APPS[2]]
+    drag.held(lambda now: order(axis, now) == wanted + others)
+    drag.over(APPS[4])
+    wanted = [APPS[0], APPS[1], APPS[2], one]
+    state, held = drag.held(lambda now: order(axis, now)[:3] == wanted[:3] and 'closed' in now['view']['drawnKinds'])
+    assert inside_area(state, held) and state['view']['label'] is None, state['view']
+    state = drag.release(wanted)
+    assert order(axis, state) == wanted + others and state['view']['kinds'] == ['app'] * 3 + ['separator', 'closed', 'app', 'app'], state['view']
+
+    # Apps go past it both ways; the divider that isn't drawn is the place after it
+    # One taken at its end and hardly moved has not passed it
+    drag = Drag(session, axis, APPS[2], beside=ICON * .45)
+    session.move(*axis.point(axis.start(icon_of(drag.resting, APPS[2])) + ICON * .95, axis.distance(line) + ICON / 2 + 12))
+    drag.held(lambda now: order(axis, now) == wanted + others)
+    drag.release(wanted)
+    drag = Drag(session, axis, APPS[2])
+    drag.over(one)
+    wanted = [APPS[0], APPS[1], one, APPS[2]]
+    drag.held(lambda now: order(axis, now) == wanted + others and now['view']['drawnKinds'] == ['app', 'app', 'separator', 'app', 'divider', 'app', 'app'])
+    drag.release(wanted)
+    drag = Drag(session, axis, APPS[2])
+    drag.over(one)
+    drag.release([APPS[0], APPS[1], APPS[2], one])
+    drag = Drag(session, axis, others[0])
+    end = axis.start(icon_of(drag.resting, others[0])) - ICON * .1
+    session.move(*axis.point(end, axis.distance(line) + ICON / 2))
+    wanted = [APPS[0], APPS[1], APPS[2], one, others[0]]
+    drag.held(lambda now: now['view']['drawnKinds'] == ['app'] * 3 + ['separator', 'app', 'divider', 'app'])
+    drag.release(wanted)
+
+    # Out and back changes nothing; released outside it is gone
+    drag = Drag(session, axis, one)
+    drag.out()
+    state, held = drag.held(lambda now: now['view']['label'])
+    check_removal(axis, state, held, text='Remove separator')
+    assert state['view']['drawnKinds'].count('closed') == 1 and axis.depth(held['rect']) >= ICON, state['view']
+    drag.over(one)
+    drag.held(lambda now: now['view']['back'] == drag.back and now['view']['label'] is None)
+    drag.release(wanted)
+    drag = Drag(session, axis, one)
+    drag.out()
+    drag.held(lambda now: now['view']['label'])
+    wanted.remove(one)
+    assert order(axis, drag.release(wanted)) == wanted + others[1:]
+
+    # By menu, as many as wanted
+    for app, name in ((APPS[0], one), (APPS[1], two)):
+        session.rest()
+        session.open_menu(*center(icon_of(session.last, app)))
+        session.choose('Add separator')
+        wanted.insert(wanted.index(app) + 1, name)
+        session.until(lambda now: now['pins'] == wanted, 'the separator after its app')
+    state = session.rest()
+    assert order(axis, state) == wanted + others[1:], order(axis, state)
+    wait_for(lambda: session.stored('pinnedApps') == wanted, 'the separators being stored')
+    session.open_menu(*center(icon_of(state, one)))
+    session.choose('Remove separator')
+    wanted.remove(one)
+    session.until(lambda now: now['pins'] == wanted and one not in order(axis, now), 'the separator being gone')
+    for window in windows:
+        session.close(window)
+    session.configure()
+
+
+def check_removal(axis, state, icon, outside=True, text='Remove from Dock'):
     """The icon is whole, faded and beyond the dock, with the label beside it."""
     view = state['view']
-    assert view['label']['text'] == 'Remove from Dock' and icon['opacity'] == .5, (view['label'], icon)
+    assert view['label']['text'] == text and icon['opacity'] == .5 and icon['seen'], (view['label'], icon)
     assert inside_area(state, icon) and inside_area(state, view['label']), (view['area'], icon, view['label'])
     assert axis.distance(view['label']['rect']) >= axis.distance(icon['rect']) + axis.depth(icon['rect']), (icon, view['label'])
     if outside:
@@ -764,22 +949,34 @@ def starting(session, position):
     session.configure()
 
 
-def click_through(session, window):
-    """What isn't the dock belongs to the window underneath."""
+def click_through(session):
+    """What isn't the dock belongs to the window underneath. A dock lies over windows only while it is revealed."""
+    axis = Along(session, 'bottom')
+    # The same places, before the dock is slid out
     session.resting = state = session.configure()
     back, icon = state['view']['back'], icon_of(state, APPS[2])
     x, y = center(icon)
+    session.configure(displayMode='auto_hide')
+    wait_for(lambda: (lambda rect: rect[1] + rect[3] > y)(session.window_rect()), 'the window reaching under the dock')
+    made = []
 
     def reaches_window(px, py):
-        before = session.clicks.stat().st_size
-        session.click(px, py)
-        wait_for(lambda: session.clicks.stat().st_size > before, f'the click at {px},{py} reaching the window')
-        session.rest()
+        def click():
+            # Off the dock first, as the background is longer while the icons are magnified
+            session.move(session.width / 2, session.height / 2)
+            session.until(lambda now: now['view']['amount'] == 0, 'the resting icons')
+            before = session.clicks.stat().st_size
+            session.click(px, py)
+            made.append((px, py))
+            wait_for(lambda: session.clicks.stat().st_size > before, f'the click at {px},{py} reaching the window')
+        session.while_shown(axis, click)
     reaches_window(back[0] - 12, y)
     reaches_window(back[0] + back[2] + 12, y)
     reaches_window(x, back[1] - 4)
     # Once magnified, the same spot is the icon's. The window hears nothing.
     before = session.clicks.stat().st_size
+    made.clear()
+    session.reveal(axis)
     session.hover(APPS[2])
     session.move(x, back[1] - 4)
     session.still(lambda now: now['view']['icon'] == APPS[2] and now['view']['amount'] == 1)
@@ -787,7 +984,8 @@ def click_through(session, window):
     session.rest()
     reaches_window(x, back[1] - 4)
     text = session.clicks.read_bytes()[before:]
-    assert text.count(b'M') == 1 and text.count(b'm') == 1, text
+    assert text.count(b'M') == text.count(b'm') == len(made), (text, made)
+    session.configure()
 
 
 def surviving(session):
@@ -843,21 +1041,35 @@ def auto_hide(session):
     edge_click_hidden(session)
 
 
+def first_reveal(session):
+    """A dock that is loaded while it hides has its pictures the first time as well, a stand-in for a missing icon too."""
+    # In a size that nothing else has loaded it for
+    alone = dict(displayMode='auto_hide', pinnedApps=[NO_ICON], size=.9)
+    session.configure(monitors=['none'], **alone)
+    session.until(lambda state: not state['shown'] and not state['loaded'], 'no dock')
+    session.configure(**alone)
+    session.until(lambda state: state['settled'], 'the pictures of the hidden dock')
+    wait_for(lambda: not session.dock_surfaces(), 'the surface they were loaded on being gone')
+    session.reveal(Along(session, 'bottom'))
+    state = session.until(lambda now: now['reveals'], 'its first frame')
+    assert state['reveals'] == [[]], ('pictures missing at the first frame', state['reveals'])
+    session.configure(size=1)
+
+
 def coming_back(session, window, launcher):
     """Hidden, the dock has no surface and leaves its place to the window. Shown again, it has every picture at once."""
-    back = session.configure(showLauncherIcon=True, launcherIcon=launcher)['view']['back']
+    # One app is without an icon, and shows a stand-in
+    shown = dict(showLauncherIcon=True, launcherIcon=launcher, pinnedApps=APPS + [NO_ICON])
+    back = session.configure(**shown)['view']['back']
     x, y = center(back)
-    session.configure(displayMode='auto_hide', showLauncherIcon=True, launcherIcon=launcher)
-
-    def surfaces():
-        return [layer for layer in session.niri('layers') if layer['namespace'] == f'atmosphera-dock-{session.output}']
+    session.configure(displayMode='auto_hide', **shown)
 
     def hidden():
         session.move(session.width / 2, 200)
         session.until(lambda state: state['hidden'] and not state['shown'], 'the hidden dock')
-        wait_for(lambda: not surfaces(), 'its surface being gone')
+        wait_for(lambda: not session.dock_surfaces(), 'its surface being gone')
     hidden()
-    size = window_size(session, window)
+    size = settled_size(session, window)
     for _ in range(2):
         before = session.clicks.stat().st_size
         for place in (y, back[1] + 2):
@@ -868,7 +1080,7 @@ def coming_back(session, window, launcher):
         assert state['hidden'] and state['loaded'] and not state['view']['hovered'], state
         session.move(x, session.bottom)
         session.still(lambda now: not now['hidden'] and now['view']['hovered'])
-        assert len(surfaces()) == 1 and window_size(session, window) == size, (surfaces(), size)
+        assert len(session.dock_surfaces()) == 1 and window_size(session, window) == size, (session.dock_surfaces(), size)
         hidden()
     state = session.state()
     assert state['reveals'] == [[], []], ('pictures missing at the first frame', state['reveals'])
@@ -928,35 +1140,55 @@ def edge_click_hidden(session):
     session.until(lambda state: state['hidden'] and not state['shown'], 'the dock hiding')
 
 
-def exclusive(session, window):
-    def size():
-        return next(other for other in session.niri('windows') if other['id'] == window)['layout']['window_size']
-
-    def settled_size():
-        seen = [None]
-
-        def same():
-            now = size()
-            known, seen[0] = seen[0] == now, now
-            return known and now
-        return wait_for(same, 'a settled window')
-    # A framed bar takes a strip of the dock's edge as well
-    for bar in (dict(barType='simple'), dict(barType='framed')):
-        session.configure(bar=bar)
-        free = settled_size()
+def reserving(session, position, bar_types=('simple', 'framed', 'floating')):
+    """A dock that doesn't hide takes its row from a window and nothing else. One that hides takes nothing."""
+    axis = Along(session, position)
+    slack = 0 if session.scale == 1 else 1
+    along = 'top' if axis.vertical else 'left'
+    # The bar's shadow would fall on the window
+    general = dict(enableShadows=False)
+    for bar in [dict(barType=kind, position=place) for kind in bar_types for place in dict.fromkeys(('bottom' if position == 'top' else 'top', along, position))]:
         # As when the shell starts: first the bar, then the dock
-        session.configure(monitors=['none'], bar=bar)
-        session.resting = session.configure(displayMode='exclusive', bar=bar)
-        wait_for(lambda: size() != free, 'the window making room')
-        beside = settled_size()
-        # The background, a pixel for rounding on both of its sides, and the gap
-        room = ICON * 1.5 + 2 + FLOATING_GAP
-        assert free[0] == beside[0] and abs(free[1] - beside[1] - room) <= (0 if session.scale == 1 else 1), (bar, free, beside)
-        session.hover(APPS[2])
-        assert settled_size() == beside, 'magnifying resized a window'
-        session.drawn(session.view()['icons'], 2)
-        session.expect_start(APPS[2], lambda: session.click(center(icon_of(session.resting, APPS[2]))[0], session.bottom))
-        session.rest()
+        session.configure(position, monitors=['none'], bar=bar, general=general)
+        wait_for(lambda: not session.dock_surfaces(), 'a screen without a dock')
+        free = session.settled_rect()
+        beside = axis.without_row(free, ROW)
+
+        def takes(expected, what):
+            try:
+                wait_for(lambda: near(session.window_rect(), expected, slack), what)
+            except AssertionError:
+                raise AssertionError((what, position, bar, 'free', free, 'expected', expected, 'got', session.window_rect()))
+        for mode in STAYING:
+            session.resting = state = session.configure(position, bar=bar, general=general, displayMode=mode)
+            takes(beside, f'the row of a dock with {mode}')
+            session.hover(APPS[2])
+            session.drawn(session.view()['icons'], 2 + slack)
+            assert near(session.window_rect(), beside, slack), ('magnifying moved a window', position, bar, mode)
+            if bar['position'] != position:
+                place = axis.point(center(icon_of(session.resting, APPS[2]))[1 if axis.vertical else 0], 0)
+                session.expect_start(APPS[2], lambda: session.click(*place))
+        session.configure(position, bar=bar, general=general, displayMode='auto_hide')
+        takes(free, 'the row being given back')
+        shown = session.reveal(axis)
+        session.drawn(session.view()['icons'], 2 + slack)
+        assert near(session.window_rect(), free, slack), ('a revealed dock moved a window', position, bar)
+        if bar['barType'] == 'simple':
+            # Where the dock is along the edge doesn't depend on whether it hides
+            assert abs(axis.start(shown['view']['back']) + axis.length(shown['view']['back']) / 2 - axis.start(state['view']['back']) - axis.length(state['view']['back']) / 2) <= 1, (shown['view'], state['view'])
+    session.configure(general=dict(enableShadows=True))
+
+
+def empty(session):
+    """A dock without anything in it has no surface, so it reserves nothing. Its first app brings it."""
+    session.configure(pinnedApps=[])
+    wait_for(lambda: not session.dock_surfaces(), 'no surface for an empty dock')
+    window = session.spawn(APPS[0])
+    session.until(lambda state: state['view'] and len(state['view']['icons']) == 1, 'the dock of one app')
+    assert len(session.dock_surfaces()) == 1, session.dock_surfaces()
+    session.close(window)
+    wait_for(lambda: not session.dock_surfaces(), 'no surface for a dock that is empty again')
+    session.configure()
 
 
 def holding(session):
@@ -1116,7 +1348,7 @@ def edge_ownership(session):
 
 
 def beside_bar(session):
-    """On the bar's own edge the dock starts where the bar ends, and so does its input."""
+    """On the bar's own edge the dock starts where the bar ends, and so does its input, whether it hides or not."""
     axis = Along(session, 'top')
     free = axis.distance(session.configure('top')['view']['back'])
     session.resting = session.configure('top', bar=dict(position='top'))
@@ -1124,18 +1356,111 @@ def beside_bar(session):
     bar = axis.distance(session.resting['view']['back']) - free
     assert bar > 0, session.resting['view']['back']
     along = axis.start(icon) + ICON // 2
-    session.move(*axis.point(along, bar - 1))
-    assert not session.still()['view']['hovered'], 'the dock covers the bar'
-    session.move(*axis.point(along, bar))
-    session.still(lambda state: state['view']['icon'] == APPS[3] and state['view']['amount'] == 1)
+
+    def on_the_bar(place):
+        session.move(*axis.point(along, bar))
+        session.until(lambda state: state['view']['hovered'], 'the pointer on the dock')
+        session.move(*axis.point(along, place))
+        session.until(lambda state: not state['view']['hovered'], 'the pointer on the bar')
+    # A row begins a pixel under the bar, for the borders of windows
+    for mode, last in (('always_visible', bar - 2), ('auto_hide', bar - 1)):
+        # The bar's own row is new here, and has to be the one at the edge
+        session.configure('top', displayMode=mode)
+        session.configure('top', bar=dict(position='top'), displayMode=mode)
+        session.while_shown(axis, lambda: on_the_bar(last))
+        session.reveal(axis)
+        session.move(*axis.point(along, bar))
+        session.still(lambda state: state['view']['icon'] == APPS[3] and state['view']['amount'] == 1)
+        session.drawn(session.view()['icons'], 2)
     session.configure()
+
+
+def beside_unreserving_bar(session, position, stays='always_visible', bar_types=('simple', 'framed', 'floating'),
+                           modes=('non_exclusive', 'auto_hide', 'always_visible')):
+    """A dock that doesn't hide stays clear of a bar on its own edge, and windows of both, whether the bar reserves space or not."""
+    axis = Along(session, position)
+    middle = (session.height if axis.vertical else session.width) / 2
+    session.ipc('barButton', f'"{session.work}/start" bar-button')
+
+    def far(rect):
+        return axis.distance(rect) + axis.depth(rect)
+    for kind in bar_types:
+        def configure(mode, **dock):
+            # Shadows would color the window
+            bar = dict(barType=kind, position=position, displayMode=mode, hideOnOverview=True)
+            return session.configure(position, bar=bar, general=dict(enableShadows=False), **dock)
+
+        def placed(what, distance, reserved, slack=0):
+            """The dock is drawn this far from the edge, says so, and a window ends beside its row."""
+            state = session.still(lambda now: now['view'] and not now['held'])
+            back, owned = state['view']['back'], [state['owned'][key] for key in ('x', 'y', 'width', 'height')]
+            assert abs(axis.distance(back) - distance - FLOATING_GAP - 1) <= slack, (what, position, kind, 'dock', back, 'from', distance)
+            session.drawn(state['view']['icons'], slack)
+            assert far(owned) == far(back) and axis.distance(owned) == distance, (what, position, kind, 'published', owned, 'dock', back)
+            # On this side alone: a frame that reserves takes some of the others
+            seen = []
+
+            def ends_there():
+                seen[:] = [session.window_rect()]
+                return axis.distance(seen[0]) == free + reserved
+            try:
+                wait_for(ends_there, 'the window making room')
+            except AssertionError:
+                raise AssertionError((what, position, kind, 'window', seen[0], 'expected at', free, '+', reserved))
+            return state
+        # Where a window ends with neither
+        configure('non_exclusive', monitors=['none'])
+        session.ipc('turnBars', 'off')
+        wait_for(lambda: not session.dock_surfaces(), 'a screen without a dock')
+        session.until(lambda state: not state['bar']['shown'], 'a screen without a bar')
+        free = axis.distance(session.settled_rect())
+        session.ipc('turnBars', 'on')
+        # As the user switches them, with the same dock
+        for mode in modes:
+            configure(mode, displayMode=stays)
+            bar = far(session.state()['bar']['rect'])
+            # A row begins a pixel under a bar that has one too
+            inset = mode == 'always_visible'
+            state = placed(mode, bar, bar + ROW - inset, inset)
+            icon = icon_of(state, APPS[2])
+            if mode == 'auto_hide':
+                assert not state['bar']['shown'], state['bar']
+                # The last pixel is the bar's, below the dock as well
+                session.move(*axis.point(middle, 0))
+            # A bar that comes back has a new surface, which takes its size later
+            state = session.still(lambda now: now['bar']['shown'] and now['bar']['button'] and far(now['bar']['rect']) == bar)
+            assert far(state['bar']['rect']) <= axis.distance(state['view']['back']), ('the bar is over the dock', mode, state['bar'], state['view']['back'])
+            session.expect_start('bar-button', lambda: session.click(*center(state['bar']['button'])))
+            session.expect_start(APPS[2], lambda: session.click(*center(icon)))
+            session.rest()
+            placed(mode + ' again', bar, bar + ROW - inset, inset)
+            # The overview hides the bar, and nothing moves for that
+            session.action('open-overview')
+            session.until(lambda now: not now['bar']['shown'], 'the bar hidden by the overview')
+            session.drawn(session.still()['view']['icons'], inset)
+            session.action('close-overview')
+            session.until(lambda now: now['bar']['shown'] or mode == 'auto_hide', 'the bar back from the overview')
+            placed('after the overview', bar, bar + ROW - inset, inset)
+            session.ipc('turnBars', 'off')
+            session.until(lambda now: not now['bar']['shown'], 'the bar turned off')
+            if mode == 'auto_hide':
+                placed('hidden by command', bar, bar + ROW)
+            else:
+                placed('without the bar', 0, ROW)
+            session.ipc('turnBars', 'on')
+            placed('with the bar again', bar, bar + ROW - inset, inset)
+    session.ipc('barButton', '')
+    session.configure(general=dict(enableShadows=True), bar=dict(displayMode='always_visible', hideOnOverview=False))
 
 
 def own_menu(session, position):
     """The dock's menu opens beside the divider and the icons, and its switches work at once."""
     axis = Along(session, position)
     window = session.spawn('dock-test-other')
+    session.action('maximize-column')
     session.resting = state = session.configure(position)
+    beside = settled_size(session, window)
+    without_dock = [size + ROW * (index == (0 if axis.vertical else 1)) for index, size in enumerate(beside)]
     assert state['view']['kinds'] == ['app'] * 5 + ['divider', 'app'], state['view']['kinds']
     back, first, last = (state['view']['back'], icon_of(state, APPS[0]), icon_of(state, 'dock-test-other'))
     distance = axis.distance(back) + axis.depth(back) / 2
@@ -1181,6 +1506,7 @@ def own_menu(session, position):
     session.choose('Turn hiding on')
     session.until(lambda now: now['hidden'] and not now['shown'], 'the dock hiding by itself')
     wait_for(lambda: session.stored('displayMode') in (None, 'auto_hide'), 'the mode being stored')
+    wait_for(lambda: window_size(session, window) == without_dock, 'the window getting the row')
     session.move(*axis.point(axis.start(first) + ICON / 2, 0))
     session.still(lambda now: not now['hidden'] and now['view'] and now['view']['icon'] == APPS[0] and now['view']['amount'] == 1)
     # A menu holds it; after any choice it hides again, as the pointer isn't on it
@@ -1195,10 +1521,10 @@ def own_menu(session, position):
     back = state['view']['back']
     state = session.open_menu(*axis.point(axis.start(back) + 3, distance))
     assert state['menu'] == items('off', 'off'), state['menu']
-    free = window_size(session, window)
+    assert window_size(session, window) == without_dock, 'a revealed dock resized a window'
     session.choose('Turn hiding off')
-    wait_for(lambda: window_size(session, window) != free, 'the window making room')
-    wait_for(lambda: session.stored('displayMode') == 'exclusive', 'the mode being stored')
+    wait_for(lambda: window_size(session, window) == beside, 'the window making room')
+    wait_for(lambda: session.stored('displayMode') == 'always_visible', 'the mode being stored')
     time.sleep(1.5)
     state = session.state()
     assert not state['hidden'] and state['view'] and state['events'][-1] == 'shown', state['events']
@@ -1208,6 +1534,16 @@ def own_menu(session, position):
 
 def window_size(session, window):
     return next(other for other in session.niri('windows') if other['id'] == window)['layout']['window_size']
+
+
+def settled_size(session, window):
+    seen = [None]
+
+    def same():
+        now = window_size(session, window)
+        known, seen[0] = seen[0] == now, now
+        return known and now
+    return wait_for(same, 'a settled window')
 
 
 def icon_named(state, name):
@@ -1248,7 +1584,7 @@ def app_menu(session):
     wait_for(lambda: [found['id'] for found in session.niri('windows')] == [other], 'its windows closing')
     normal()
     # One that isn't running leaves with its icon, and the menu with it
-    assert session.open_menu(*center(icon_of(session.resting, APPS[1])))['menu'] == ['Remove from Dock']
+    assert session.open_menu(*center(icon_of(session.resting, APPS[1])))['menu'] == ['Remove from Dock', 'Add separator']
     session.choose('Remove from Dock')
     session.until(lambda now: now['pins'] == [APPS[0], APPS[2]] and len(now['view']['icons']) == 3, 'the icon leaving')
     normal()
@@ -1373,6 +1709,39 @@ def attached_drags(session, position):
     session.configure()
 
 
+def attached_separators(session, position):
+    """The same lines inside the panel."""
+    axis, line = Along(session, position), 'separator:1'
+    window = session.spawn(APPS[4])
+    session.ipc('configure', json.dumps(dict(dock=dict(DOCK, dockType='attached', position=position, pinnedApps=[APPS[0], line, APPS[1]]), bar=dict(barType='framed'))))
+    reveal_panel(session, axis)
+    drag = Drag(session, axis, line, session.still(), beside=-6)
+    drag.over(APPS[4])
+    wanted = [APPS[0], APPS[1], line]
+    state, held = drag.held(lambda now: now['view']['drawnKinds'] == ['app', 'app', 'separator', 'closed', 'app'])
+    assert inside_area(state, held), (state['view']['area'], held)
+    drag.release(wanted)
+    drag = Drag(session, axis, APPS[0], session.still())
+    drag.over(line)
+    wanted = [APPS[1], line, APPS[0]]
+    drag.held(lambda now: order(axis, now) == wanted + APPS[4:])
+    drag.release(wanted)
+    drag = Drag(session, axis, line, session.still())
+    drag.out()
+    state, held = drag.held(lambda now: now['view']['tip'] == 'Remove separator')
+    assert held['opacity'] == .5 and held['seen'] and inside_area(state, held) and state['open'], (held, state['view'])
+    drag.release([APPS[1], APPS[0]])
+    state = session.still()
+    session.open_menu(*center(icon_of(state, APPS[1])))
+    session.choose('Add separator')
+    state = session.still(lambda now: now['pins'] == [APPS[1], line, APPS[0]] and line in order(axis, now))
+    assert session.open_menu(*center(icon_of(state, line)))['menu'] == ['Remove separator', 'Dock settings']
+    session.choose('Remove separator')
+    session.until(lambda now: now['pins'] == [APPS[1], APPS[0]], 'the separator being gone')
+    session.close(window)
+    session.configure()
+
+
 def inside(shell, work):
     session = Session(shell, work)
     try:
@@ -1393,15 +1762,27 @@ def inside(shell, work):
         for position in ('bottom', 'left'):
             starting(session, position)
             session.passed(f'{position}: a started app bounces until its own window opens, and is started once')
+            separators(session, position)
+            session.passed(f'{position}: separators are added, dragged past apps and the divider, passed by apps, and removed')
             own_menu(session, position)
             session.passed(f'{position}: a right-click beside the icons opens the dock\'s menu, whose switches work at once')
+        empty(session)
+        session.passed('an empty dock takes nothing')
+        first_reveal(session)
+        session.passed('the first reveal has every picture, a stand-in too')
         window = session.spawn('dock-test-window', sys.executable, '-c', CLICKS, session.clicks)
         session.action('maximize-column')
         wait_for(session.clicks.exists, 'the window listening')
-        click_through(session, window)
-        session.passed('clicks beside the dock and above resting icons reach the window underneath')
-        exclusive(session, window)
-        session.passed('an exclusive dock takes the same room at rest and magnified')
+        click_through(session)
+        session.passed('clicks beside a revealed dock and above its resting icons reach the window underneath')
+        for position in POSITIONS:
+            reserving(session, position)
+            session.passed(f'{position}: a dock that doesn\'t hide takes its row at rest and magnified, beside every bar, and one that hides takes nothing')
+        for position in ('bottom', 'left'):
+            beside_unreserving_bar(session, position)
+            session.passed(f'{position}: it stays clear of a bar that reserves nothing, and each gets its clicks')
+        beside_unreserving_bar(session, 'bottom', 'exclusive', ('simple',))
+        session.passed('a stored exclusive does as well')
         for scale in (1, 1.5, 2):
             session.set_scale(scale)
             for launcher in ('', 'star'):
@@ -1410,9 +1791,8 @@ def inside(shell, work):
         session.passed('a hidden dock is out of the way, and comes back with every picture, at scale 1.5 and 2 too')
         session.configure()
         session.set_scale(1.5)
-        click_through(session, window)
-        exclusive(session, window)
-        session.configure()
+        click_through(session)
+        reserving(session, 'bottom', ('simple', 'framed'))
         session.set_scale(1)
         session.passed('and all of that on a screen at scale 1.5')
         session.close(window)
@@ -1428,12 +1808,14 @@ def inside(shell, work):
                            ('and along a short edge', lambda session: fitting(session, 'left')),
                            ('animations off and magnification off end in the right state', without_animations),
                            ('edge scrolling keeps the rest of the edge', edge_ownership),
-                           ('a bar on the same edge keeps its own room', beside_bar),
+                           ('a bar on the same edge keeps its own room, beside a dock that hides as well', beside_bar),
                            ('both docks are as translucent as the bar, in both of its modes and themes', as_the_bar),
                            ('the attached dock names, clicks, drags and closes', attached),
                            ('its own menu has the settings alone', attached_menu),
                            ('attached at the bottom, a drag keeps and removes', lambda session: attached_drags(session, 'bottom')),
-                           ('attached on the left too', lambda session: attached_drags(session, 'left'))):
+                           ('attached on the left too', lambda session: attached_drags(session, 'left')),
+                           ('attached at the bottom, separators move and leave', lambda session: attached_separators(session, 'bottom')),
+                           ('and on the left', lambda session: attached_separators(session, 'left'))):
             case(session)
             session.passed(name)
         print('DOCK_POINTER: PASS', flush=True)
@@ -1481,8 +1863,25 @@ def own_niri_config(named, env):
     return config.absolute()
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+def restore(scales, config, run=run):
+    """Gives niri each output's scale and its own configuration back.
+
+    Each is attempted, whatever happened to the others. Returns what failed.
+    """
+    commands = [['niri', 'msg', 'output', name, 'scale', str(scale)] for name, scale in scales.items()]
+    commands.append(['niri', 'msg', 'action', 'load-config-file', '--path', str(config)])
+    failures = []
+    for command in commands:
+        try:
+            run(command)
+        except (subprocess.SubprocessError, OSError) as error:
+            failures.append(f"{' '.join(command)}: {(getattr(error, 'stderr', None) or str(error)).strip()}")
+    return failures
+
+
+def main(description=__doc__, script=Path(__file__), inside=inside, name='DOCK_POINTER', probe=''):
+    """Runs inside(shell, work) of that script in a session of its own. It ends by printing "<name>: PASS"."""
+    parser = argparse.ArgumentParser(description=description)
     parser.add_argument('--source', type=Path, default=Path(__file__).resolve().parents[2])
     parser.add_argument('--workspace', type=Path)
     parser.add_argument('--niri-config', type=Path, help='what niri runs with and gets back; default: $NIRI_CONFIG, then $XDG_CONFIG_HOME/niri/config.kdl')
@@ -1511,7 +1910,7 @@ def main():
     shell = work / 'shell'
     shutil.copytree(source, shell, ignore=shutil.ignore_patterns('.git', '.envrc', '__pycache__'))
     dock = shell / 'Modules/Dock/Dock.qml'
-    dock.write_text('import Quickshell.Io\n' + inject_probe(dock.read_text(), PROBE, root_id='root'))
+    dock.write_text('import Quickshell.Io\n' + inject_probe(dock.read_text(), PROBE + probe, root_id='root'))
     icon = shell / 'Modules/Dock/DockIcon.qml'
     icon.write_text(inject_probe(icon.read_text(), STAND_IN, root_id='root'))
     controller = shell / 'Modules/Dock/DockController.qml'
@@ -1527,12 +1926,13 @@ def main():
     edge_scroll.build_pointer(source, work)
     scales = {name: output['logical']['scale'] for name, output in json.loads(run(['niri', 'msg', '-j', 'outputs'])).items()}
     try:
-        execution = run_harness(['dbus-run-session', '--', sys.executable, '-B', Path(__file__).resolve(), '--inside', shell, work],
+        execution = run_harness(['dbus-run-session', '--', sys.executable, '-B', script.resolve(), '--inside', shell, work],
                                 work, env, args.budget)
     finally:
-        for name, scale in scales.items():
-            run(['niri', 'msg', 'output', name, 'scale', str(scale)])
-        run(['niri', 'msg', 'action', 'load-config-file', '--path', own_config])
+        # Said here as well, for a run that ends with an exception
+        not_restored = restore(scales, own_config)
+        for failure in not_restored:
+            print('NOT RESTORED ' + failure, flush=True)
     text = (work / 'shell.log').read_text(errors='replace')
     errors = Counter(line for line in text.splitlines()
                      if any(kind in line for kind in ('TypeError:', 'ReferenceError:', 'SyntaxError:', 'Failed to load configuration',
@@ -1540,9 +1940,10 @@ def main():
     stand_ins = {line.split('STAND_IN ')[1] for line in text.splitlines() if 'STAND_IN ' in line}
     if stand_ins & set(APPS):
         errors['the stand-in flashed for ' + ', '.join(sorted(stand_ins & set(APPS)))] += 1
-    receipt = dict(passed='DOCK_POINTER: PASS' in text and not errors, qml_errors=errors, stand_ins=sorted(stand_ins))
+    receipt = dict(passed=f'{name}: PASS' in text and not errors and not not_restored, qml_errors=errors, stand_ins=sorted(stand_ins),
+                   not_restored=not_restored)
     write_receipt(work, receipt, execution)
-    print('\n'.join(line for line in text.splitlines() if line.startswith(('PASS ', 'NOTE ', 'DOCK_POINTER', 'AssertionError'))))
+    print('\n'.join(line for line in text.splitlines() if line.startswith(('PASS ', 'NOTE ', name, 'AssertionError'))))
     for line, count in errors.items():
         print(f'ERROR {count}x {line}')
     if not receipt['passed']:

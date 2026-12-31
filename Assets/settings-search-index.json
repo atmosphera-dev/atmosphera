@@ -1358,6 +1358,15 @@
     ]
   },
   {
+    "labelKey": "panels.dock.apps-label",
+    "descriptionKey": "panels.dock.apps-description",
+    "widget": "NLabel",
+    "tab": 9,
+    "tabLabel": "panels.dock.title",
+    "subTab": 2,
+    "subTabLabel": "panels.dock.apps-title"
+  },
+  {
     "labelKey": "panels.general.profile-picture-label",
     "descriptionKey": "panels.general.profile-picture-description",
     "widget": "NTextInputButton",

@@ -1128,7 +1128,6 @@
       "appearance-desc": "自定义 Dock 栏的行为和外观。",
       "appearance-display-auto-hide": "自动隐藏",
       "appearance-display-description": "选择 Dock 栏的行为方式。",
-      "appearance-display-exclusive": "独占",
       "appearance-dock-indicator-description": "当 Dock 隐藏时，显示一个小指示器。",
       "appearance-dock-indicator-label": "Dock 指示器",
       "appearance-floating-distance-description": "调整距离屏幕边缘的浮动距离。",

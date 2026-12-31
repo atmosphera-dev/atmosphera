@@ -57,6 +57,13 @@ def prepare_dock(work, shell, env):
     session.write_text(text.replace("          Dock {}\n", ""))
 
 
+def prepare_dock_items(work, shell, env):
+    prepare_dock(work, shell, env)
+    for name in ("One", "Two", "Three"):
+        (work / f"data/applications/surface-{name.lower()}.desktop").write_text(
+            f"[Desktop Entry]\nType=Application\nName=Surface {name}\nExec=true\n")
+
+
 def prepare_nothing(work, shell, env):
     pass
 
@@ -86,11 +93,18 @@ DOCK = {"enabled": True, "dockType": "floating", "displayMode": "always_visible"
         "groupApps": False, "groupIndicatorStyle": "dots", "deadOpacity": 0.6}
 CASES = {
     "dock": dict(probe="dock.qml.in", prepare=prepare_dock,
-                 imports={"import qs.Modules.Dock"},
+                 imports={"import qs.Modules.Dock", "import qs.Modules.Panels.Settings.Tabs.Dock",
+                          "import qs.Modules.Panels.SetupWizard"},
                  settings={"bar": {"position": "top"}, "dock": DOCK}),
     "dock-without-bar": dict(probe="dock-without-bar.qml.in", prepare=prepare_dock,
                              imports={"import qs.Modules.Dock"},
                              settings={"bar": {"position": "none"}, "dock": dict(DOCK, showLauncherIcon=True)}),
+    # The settings page of the kept items, beside the dock that shows them
+    "dock-items": dict(probe="dock-items.qml.in", prepare=prepare_dock_items,
+                       imports={"import qs.Modules.Dock", "import qs.Modules.Panels.Settings.Tabs.Dock",
+                                "import qs.Modules.Panels.Launcher.Providers",
+                                "import QtQuick.Window", "import Quickshell.Wayland"},
+                       settings={"bar": {"position": "top"}, "dock": dict(DOCK, pinnedStatic=True)}),
     # Nothing is stored yet: what a new user gets
     "dock-new-user": dict(probe="dock-new-user.qml.in", prepare=prepare_dock,
                           imports={"import qs.Modules.Dock"}, settings=None),

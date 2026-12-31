@@ -157,6 +157,115 @@ TestCase {
     compare(rows[0].appId, "x");
   }
 
+  readonly property var separated: ["separator:2", "files", "separator:1", "zen-browser-bin"]
+
+  function test_separator_rows_data() {
+    return [
+          {
+            tag: "pins first",
+            pinnedStatic: true,
+            expected: ["separator:2", "files", "separator:1", "zen-browser-bin", "other"]
+          },
+          {
+            tag: "running first",
+            pinnedStatic: false,
+            expected: ["other", "zen-browser-bin", "separator:2", "files", "separator:1"]
+          }
+        ];
+  }
+
+  // A row of its own in its place, that no window belongs to and no name is looked up for.
+  function test_separator_rows(data) {
+    const asked = [], windows = [windowOf("other", "Other"), windowOf("zen", "Page")];
+    const lookup = appId => {
+      asked.push(appId);
+      return resolve(appId);
+    };
+    const rows = Dock.buildRows(windows, separated, data.pinnedStatic, lookup, lookup);
+    compare(rows.map(row => row.appId), data.expected);
+    const line = rows.find(row => row.appId === "separator:1");
+    compare([line.type, line.title, line.toplevel, line.toplevels], ["separator", "", null, []]);
+    verify(!asked.some(appId => appId.startsWith("separator")), String(asked));
+    const grouped = Dock.groupRows(rows, []);
+    compare(grouped.map(row => row.type), rows.map(row => row.type));
+    compare(grouped.map(row => Dock.rowId(row, true, null)).filter(id => id.startsWith("separator")), ["separator:2", "separator:1"]);
+    compare(Dock.rowId(line, false, null), "separator:1");
+    compare(Dock.rowKey(line, false), "separator:1");
+  }
+
+  function test_repeated_separator_has_one_row() {
+    compare(build([], ["separator:1", "files", "separator:1"], true, true).length, 2);
+  }
+
+  // Where running apps stand among the kept ones, a new separator follows the item before it.
+  function test_place_separators() {
+    const place = (shown, items, order) => Dock.placeSeparators(shown.map(name => ({
+      type: name.startsWith("separator") ? "separator" : "pinned",
+      appId: name
+    })), items, order).map(row => row.appId);
+    const items = ["a", "separator:1", "separator:2", "b"];
+    compare(place(["b", "x", "a", "separator:1", "separator:2"], items, ["b", "x", "a"]), ["b", "x", "a", "separator:1", "separator:2"]);
+    compare(place(["b", "a", "x", "separator:1", "separator:2"], items, null), ["b", "a", "separator:1", "separator:2", "x"]);
+    // After every window of its app
+    compare(place(["a", "a", "b", "separator:1"], ["a", "separator:1", "b"], []), ["a", "a", "separator:1", "b"]);
+    compare(place(["a", "separator:1"], ["separator:1", "a"], ["a"]), ["separator:1", "a"]);
+    // One with a place keeps it
+    compare(place(["separator:1", "b", "a", "separator:2"], items, ["separator:1", "b", "a"]), ["separator:1", "separator:2", "b", "a"]);
+  }
+
+  // The places of the kept rows get them in their items' new order; the others stay.
+  function test_follow_items() {
+    const follow = (shown, known, items) => Dock.followItems(shown.map(name => ({
+      type: name === "x" ? "running" : "pinned",
+      appId: name
+    })), known, items).map(row => row.appId);
+    compare(follow(["b", "x", "a", "c"], ["a", "b", "c"], ["c", "a", "b"]), ["c", "x", "a", "b"]);
+    // Only a new order does that, not another app or one less
+    compare(follow(["b", "x", "a"], ["a", "b"], ["a", "b"]), ["b", "x", "a"]);
+    compare(follow(["b", "x", "a", "c"], ["a", "b"], ["a", "b", "c"]), ["b", "x", "a", "c"]);
+    compare(follow(["b", "x", "a"], ["a", "c", "b"], ["a", "b"]), ["b", "x", "a"]);
+    compare(follow(["b", "x", "a"], [], ["a", "b"]), ["b", "x", "a"]);
+  }
+
+  function test_new_items_show_at_their_place() {
+    // "x" and "y" run and aren't kept, "n" and "m" are new. "n" runs where it is shown already.
+    const follow = (shown, known, items) => Dock.followItems(shown.split("").map(name => ({
+      type: "xy".includes(name) ? "running" : name === "=" ? "separator" : "pinned",
+      appId: name
+    })), known.split(""), items.split("")).map(row => row.appId).join("");
+    for (const [shown, known, items, expected, what] of [["xabn", "ab", "anb", "xanb", "one that doesn't run"], ["nxab", "ab", "anb", "xanb", "one that runs"], ["xaybn", "ab", "anb", "xanyb", "right after the one before it"], ["xabn", "ab", "nab", "nxab", "the first one"], ["xab=", "ab", "a=b", "xa=b", "a separator"], ["xabnm", "ab", "anmb", "xanmb",
+                                                                                                                                                                                                                                                                                                                                 "two at once"], ["xabnm", "ab", "nabm",
+                                                                                                                                                                                                                                                                                                                                                  "nxabm", "one at a place and one at the end"],
+                                                         // Only added at the end
+                                                         ["nxab", "ab", "abn", "nxab", "a running app that is simply kept"], ["xabn", "ab", "abn", "xabn", "one that doesn't run"], ["xab", "", "ab", "xab", "the first look"], ["nxab", "", "nab", "nxab", "the first look at three"],
+                                                         // Its neighbours are shown the other way round, so the list decides
+                                                         ["bxan", "ab", "anb", "axnb", "between neighbours in another order"], ["bxa=", "ab", "a=b", "ax=b", "a separator there"], ["bxan", "ab", "bna", "bnxa", "the list's own order is that"]])
+      compare(follow(shown, known, items), expected, what);
+  }
+
+  function test_windows_of_an_app_keep_their_order() {
+    const rows = [].concat(...["a", "b", "c"].map(app => [1, 2, 3, 4].map(number => ({
+      type: "pinned-running",
+      appId: app,
+      title: app + number
+    }))));
+    const wanted = ["c", "a", "b"].map(app => [1, 2, 3, 4].map(number => app + number).join(" ")).join(" ");
+    compare(Dock.followItems(rows, ["a", "b", "c"], ["c", "a", "b"]).map(row => row.title).join(" "), wanted);
+    compare(Dock.orderSections(rows, ["c", "a", "b"], true).map(row => row.title).join(" "), wanted);
+  }
+
+  // Whatever the app is called while it runs, and for all of its windows.
+  function test_an_app_kept_while_it_runs_stays() {
+    const windows = [windowOf("zen", "1"), windowOf("other", ""), windowOf("zen", "2")];
+    for (const grouped of [true, false]) {
+      const show = (pins, order) => Dock.sortRows(build(windows, pins, false, true), order, grouped);
+      const order = Dock.reconcileOrder([], show([], []), grouped);
+      const kept = show(["files", "zen-browser-bin"], order);
+      compare(kept.map(row => row.appId), ["zen-browser-bin", "zen-browser-bin", "other", "files"], "grouped " + grouped);
+      compare(show(["files", "zen-browser-bin"], Dock.reconcileOrder([], kept, grouped)).map(row => row.title), kept.map(row => row.title));
+    }
+  }
+
   function test_row_keys_tell_unpinned_windows_apart() {
     const rows = build([windowOf("app", "1"), windowOf("app", "2")], ["files"], false, true);
     compare(Dock.rowKey(rows[0], false), rows[0].toplevel);
@@ -217,6 +326,21 @@ TestCase {
                      }), ["launcher"]);
   }
 
+  function test_entries_with_separators() {
+    const entries = (types, pinnedStatic) => Dock.entries(types.map((type, index) => ({
+      id: type + index,
+      type: type
+    })), {
+      pinnedStatic: pinnedStatic
+    }).map(entry => entry.kind);
+    compare(entries(["separator", "pinned", "running"], true), ["separator", "app", "divider", "app"]);
+    // Never two lines side by side there
+    compare(entries(["pinned", "separator", "running"], true), ["app", "separator", "closed", "app"]);
+    compare(entries(["separator", "separator", "running"], true), ["separator", "separator", "closed", "app"]);
+    compare(entries(["pinned", "separator"], true), ["app", "separator"]);
+    compare(entries(["running", "separator", "running"], false), ["app", "separator", "app"]);
+  }
+
   function test_entries_carry_their_row() {
     const row = {
       id: "app:one",
@@ -230,20 +354,29 @@ TestCase {
     compare(list[1].row, null);
   }
 
-  // "L" is the launcher, "|" the divider, a capital a kept app and a small letter
-  // another running one.
+  // "L" is the launcher, "|" the divider and "-" a closed one, "=" and "+" are
+  // separators, a capital is a kept app and a small letter another running one.
   function row(text) {
+    const kinds = {
+      "L": "launcher",
+      "|": "divider",
+      "-": "closed",
+      "=": "separator",
+      "+": "separator"
+    };
     return text.split("").map(id => ({
-      id: id,
-      kind: id === "L" ? "launcher" : id === "|" ? "divider" : "app",
-      row: id === "L" || id === "|" ? null : {
-                                        type: id === id.toLowerCase() ? "running" : id < "D" ? "pinned" : "pinned-running"
-                                      }
+      id: "|-".includes(id) ? "divider" : id,
+      kind: kinds[id] ?? "app",
+      row: "L|-".includes(id) ? null : {
+                                  type: kinds[id] ?? (id === id.toLowerCase() ? "running" : id < "D" ? "pinned" : "pinned-running")
+                                }
     }));
   }
 
     function test_drag_range() {
-    for (const [text, index, first, last] of [["LAB|c", 1, 1, 2], ["LAB|c", 2, 1, 2], ["LAB|c", 4, 1, 4], ["A|bcL", 2, 0, 3], ["abcL", 1, 0, 2], ["ABL", 0, 0, 1]])
+    for (const [text, index, first, last] of [["LAB|c", 1, 1, 2], ["LAB|c", 2, 1, 2], ["LAB|c", 4, 1, 4], ["A|bcL", 2, 0, 3], ["abcL", 1, 0, 2], ["ABL", 0, 0, 1],
+    // A separator moves like an app, among the kept ones only
+    ["LA=B|c", 1, 1, 3], ["LA=B|c", 2, 1, 3], ["LA=B|c", 5, 1, 5], ["A=-bc", 1, 0, 1], ["A=-bc", 3, 0, 4], ["=+", 0, 0, 1]])
     compare(Dock.dragRange(row(text), index), {
     first: first,
     last: last
@@ -259,13 +392,16 @@ TestCase {
     for (const to of [from, 1, 5])
     compare(Dock.dropAction(row(text), from, to, true), action, from + " away at " + to);
   }
+    // A separator is moved and removed like a kept app, past apps and other separators
+    for (const [from, to, away, action] of [[0, 1, false, "move"], [1, 3, false, "move"], [3, 0, false, "move"], [1, 1, false, ""], [1, 1, true, "remove"], [5, 1, false, "keep"], [5, 3, false, "keep"], [5, 4, false, "keep"], [5, 5, false, ""], [5, 6, false, "move"]])
+    compare(Dock.dropAction(row("A=B+-cd"), from, to, away), action, from + " to " + to + " " + away);
     // One mixed row has nothing to drop to keep
     compare(Dock.dropAction(row("abC"), 0, 2, false), "move");
   }
 
     // As text again, "-" for what takes no room.
     function preview(text, from, to, action, keepGap) {
-    return Dock.dragPreview(row(text), from, to, action, keepGap).map(entry => entry.kind === "closed" ? "-" : entry.id).join("");
+    return Dock.dragPreview(row(text), from, to, action, keepGap).map(entry => entry.kind === "closed" ? "-" : entry.id === "divider" ? "|" : entry.id).join("");
   }
 
     function test_drag_preview() {
@@ -273,11 +409,14 @@ TestCase {
     // The last one of a group takes the divider with it
     ["LAB|c", 4, 3, "keep", "LABc-"], ["LAB|c", 1, 1, "remove", "L-B|c"], ["LA|c", 1, 1, "remove", "L--c"], ["A|cL", 0, 0, "remove", "--cL"], ["ABL", 1, 1, "remove", "A-L"], ["A|b", 2, 0, "", "A|b"]])
     compare(preview(text, from, to, action), expected, text + " " + action + " " + from + " to " + to);
+    // Whether there is a divider depends on what the drop would put before it
+    for (const [text, from, to, action, expected] of [["A=-c", 1, 0, "move", "=A|c"], ["=A|c", 0, 1, "move", "A=-c"], ["A=-c", 1, 1, "remove", "A-|c"], ["A=-cd", 3, 2, "keep", "A=c|d"], ["A=-cd", 3, 1, "keep", "Ac=-d"], ["A=B|c", 2, 2, "remove", "A=--c"], ["=-c", 0, 0, "remove", "--c"], ["A=-c", 3, 3, "", "A=-c"], ["A=+-c", 0, 2, "move", "=+A|c"]])
+    compare(preview(text, from, to, action), expected, text + " " + action + " " + from + " to " + to);
     // Where the icon has no other place its gap stays, under the pointer
     for (const [text, from, to, expected] of [["LAB|c", 1, 1, "LAB|c"], ["LAB|c", 1, 2, "LBA|c"], ["LA|c", 1, 1, "LA|c"]])
     compare(preview(text, from, to, "remove", true), expected, text + " kept open from " + from + " to " + to);
     const list = row("A|b");
-    compare(Dock.dragPreview(list, 0, 0, "remove").map(entry => entry.id), ["A", "|", "b"]);
+    compare(Dock.dragPreview(list, 0, 0, "remove").map(entry => entry.id), ["A", "divider", "b"]);
     compare(list.map(entry => entry.kind), ["app", "divider", "app"]);
   }
 
@@ -294,7 +433,7 @@ TestCase {
     kept: true,
     grouped: true
   },
-    "remove"], [one,
+    "remove add-separator"], [one,
     {},
     "focus keep close"], [one,
     {
@@ -302,7 +441,7 @@ TestCase {
     grouped: true,
     style: "list"
   },
-    "focus remove close"], [two,
+    "focus remove add-separator close"], [two,
     {
     grouped: true
   },
@@ -312,7 +451,7 @@ TestCase {
     grouped: true,
     style: "extended"
   },
-    "show show separator focus remove close-all"], [two,
+    "show show separator focus remove add-separator close-all"], [two,
     {
     grouped: true,
     style: "list"
@@ -344,8 +483,8 @@ TestCase {
     kept: true,
     shortcuts: shortcuts
   });
-    compare(does(items), "remove shortcut shortcut");
-    verify(items[1].shortcut === shortcuts[0] && items[2].shortcut === shortcuts[1]);
+    compare(does(items), "remove add-separator shortcut shortcut");
+    verify(items[2].shortcut === shortcuts[0] && items[3].shortcut === shortcuts[1]);
     compare(does(Dock.appMenu(windows, {
     grouped: true,
     shortcuts: shortcuts
@@ -357,6 +496,12 @@ TestCase {
   })), "show show");
   }
 
+    // Only one mode hides. What was stored for another one, or is unknown, stays.
+    function test_hides() {
+    for (const [displayMode, hides] of [["auto_hide", true], ["always_visible", false], ["exclusive", false], ["something", false], [undefined, false]])
+    compare(Dock.hides(displayMode), hides, String(displayMode));
+  }
+
     // Each item says what the click will do
     function test_dock_menu() {
     for (const [dockType, displayMode, magnification, expected] of [["floating", "auto_hide", true, "hiding-off magnification-off dock-settings"], ["floating", "exclusive", false, "hiding-on magnification-on dock-settings"], ["floating", "always_visible", true, "hiding-on magnification-off dock-settings"], ["attached", "auto_hide", true, "dock-settings"]])
@@ -365,6 +510,17 @@ TestCase {
     displayMode: displayMode,
     magnification: magnification
   })), expected, [dockType, displayMode, magnification].join(" "));
+  }
+
+    function test_separator_menu() {
+    compare(does(Dock.separatorMenu({
+    dockType: "floating",
+    displayMode: "auto_hide",
+    magnification: true
+  })), "remove-separator hiding-off magnification-off dock-settings");
+    compare(does(Dock.separatorMenu({
+    dockType: "attached"
+  })), "remove-separator dock-settings");
   }
 
     function starting(counts) {

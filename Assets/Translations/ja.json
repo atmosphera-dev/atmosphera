@@ -1128,7 +1128,6 @@
       "appearance-desc": "ドックの動作と外観をカスタマイズします。",
       "appearance-display-auto-hide": "自動的に隠す",
       "appearance-display-description": "ドックの表示方法を選択します。",
-      "appearance-display-exclusive": "領域を確保",
       "appearance-dock-indicator-description": "ドックが非表示のときに小さなインジケーターを表示します。",
       "appearance-dock-indicator-label": "ドックインジケーター",
       "appearance-floating-distance-description": "画面端からドックまでの距離を設定します。",

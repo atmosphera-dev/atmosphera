@@ -138,6 +138,7 @@ case "$SUBCMD" in
     # diagnostics, as well as the process status, define the reply contract.
     # Pad a short call to the reported arity and retry once; never replay a
     # completed call or retry other errors. Keep handler output unchanged.
+    # A handler refuses with a reply of its own, see IPCService._result.
     ipc_reply_diagnostic() {
       local reply=$1
       # Quickshell merges Qt startup logs into this stream. Strip only the
@@ -175,6 +176,8 @@ case "$SUBCMD" in
           ;;
         *)
           echo "$output"
+          # One line that starts with "error: " is how a handler of any target refuses
+          [[ "$diagnostic" == "error: "* && "$diagnostic" != *$'\n'* ]] && exit 1
           ((status == 0)) && exit 0
           exit 1
           ;;

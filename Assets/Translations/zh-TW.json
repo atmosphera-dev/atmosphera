@@ -1128,7 +1128,6 @@
       "appearance-desc": "自訂 Dock 的外觀及行為",
       "appearance-display-auto-hide": "自動隱藏",
       "appearance-display-description": "選擇 Dock 的行為",
-      "appearance-display-exclusive": "獨占空間",
       "appearance-dock-indicator-description": "當 Dock 隱藏時，顯示一個小指示器。",
       "appearance-dock-indicator-label": "Dock 指示器",
       "appearance-floating-distance-description": "設定 Dock 與螢幕邊緣相隔的距離",

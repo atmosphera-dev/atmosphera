@@ -5,8 +5,8 @@ import "../../Helpers/DockLayout.js" as DockLayout
 import "../../Helpers/DockModel.js" as DockModel
 import qs.Commons
 
-// One entry of a dock: an app, the launcher or the divider. It is as long as its
-// icon is shown and as deep as the dock's background; a magnified icon grows out
+// One entry of a dock: an app, the launcher, a separator or the divider. It is as
+// long as its icon or cell is shown and as deep as the dock's background; a magnified icon grows out
 // of it, away from the screen edge.
 Item {
   id: root
@@ -26,7 +26,7 @@ Item {
   property real screenScale: pixelRatio
   property bool highlighted: false
   property bool lifted: false
-  // Faded, because its app is about to leave the dock.
+  // Faded, because it is about to leave the dock.
   property bool leaving: false
   // Whether it bounces. Only the picture does; the item stays in its place.
   property bool starting: false
@@ -40,7 +40,9 @@ Item {
 
   readonly property bool isApp: entry?.kind === "app"
   readonly property bool isLauncher: entry?.kind === "launcher"
-  readonly property bool isDivider: entry?.kind === "divider"
+  readonly property bool isSeparator: entry?.kind === "separator"
+  // The divider is still itself while it is closed.
+  readonly property bool isLine: isSeparator || entry?.id === "divider"
   readonly property string appId: entry?.row?.appId ?? ""
   // What tooltips and menus that hang on this item stay valid for.
   readonly property var presentationIdentity: isApp ? appId : entry?.id
@@ -51,15 +53,17 @@ Item {
   readonly property string title: isApp ? DockModel.windowTitle(entry.row, recentWindows) : name
 
   // Whether its pictures have been loaded, or can't be.
-  readonly property bool settled: isDivider || (resting.settled && (!large.active || (large.item?.settled ?? false)))
+  readonly property bool settled: isLine || (resting.settled && (!large.active || (large.item?.settled ?? false)))
 
   // Whether its name can be shown beside it: a bouncing icon needs that room.
   readonly property bool nameable: name !== "" && !starting && holder.jump === 0
 
   readonly property bool vertical: DockLayout.isVertical(position)
   readonly property int edgePadding: DockLayout.edgePadding(iconSize)
-  // How far the icon, not bouncing, reaches from the background's screen-edge side.
-  readonly property real farSide: raise + edgePadding + shownSize * (lifted ? (1 + DockLayout.LIFTED) / 2 : 1)
+  // How deep it is drawn, away from the screen edge. A line doesn't grow with its cell.
+  readonly property real shownDepth: isLine ? iconSize : shownSize
+  // How far it, not bouncing, reaches from the background's screen-edge side.
+  readonly property real farSide: raise + edgePadding + shownDepth * (lifted ? (1 + DockLayout.LIFTED) / 2 : 1)
 
   // Where something `length` x `depth` belongs: centered along the dock, at
   // `distance` from the screen-edge side.
@@ -68,10 +72,13 @@ Item {
     return Qt.rect(place.x, place.y, place.width, place.height);
   }
 
-  Accessible.role: isDivider ? Accessible.Separator : Accessible.Button
+  Accessible.role: isLine ? Accessible.Separator : Accessible.Button
   Accessible.name: name
   Accessible.description: title !== name ? title : ""
-  Accessible.onPressAction: root.pressed()
+  Accessible.onPressAction: {
+    if (!root.isLine)
+      root.pressed();
+  }
 
   // Always runs to the end of its fall, so the icon stops where it rests.
   SequentialAnimation {
@@ -105,7 +112,7 @@ Item {
     y: magnified || jump > 0 ? place.y : onPixel(root.y, place.y)
     width: place.width
     height: place.height
-    visible: !root.isDivider
+    visible: !root.isLine
     opacity: root.leaving ? 0.5 : 1
     Behavior on opacity {
       NumberAnimation {
@@ -191,12 +198,17 @@ Item {
   }
 
   Rectangle {
-    readonly property rect place: root.placed(Style.borderS, root.edgePadding, root.iconSize)
+    objectName: "dockLine"
+    // One that is held has to be found under the pointer
+    readonly property rect place: root.placed(root.lifted ? Style.borderL : Style.borderS, root.edgePadding, root.iconSize)
     x: Math.round(place.x)
     y: Math.round(place.y)
     width: place.width
     height: place.height
-    visible: root.isDivider && root.shownSize > 0
-    color: Qt.alpha(AtmoColor.mOutline, 0.7)
+    visible: root.isLine && root.shownSize > 0
+    scale: root.lifted ? DockLayout.LIFTED : 1
+    // The text's color, as the outline's is lost on a translucent dock
+    color: Qt.alpha(AtmoColor.mOnSurface, root.lifted ? 1 : 0.5)
+    opacity: root.leaving ? 0.5 : 1
   }
 }

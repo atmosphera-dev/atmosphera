@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Wayland
 import "../../Helpers/DockLayout.js" as DockLayout
+import "../../Helpers/DockModel.js" as DockModel
 import qs.Commons
 import qs.Services.Compositor
 import qs.Services.UI
@@ -33,9 +34,8 @@ Loader {
       }
 
       // Shared properties between peek and dock windows
-      readonly property string displayMode: Settings.data.dock.displayMode
-      readonly property bool autoHide: displayMode === "auto_hide"
-      readonly property bool exclusive: displayMode === "exclusive"
+      // A dock that doesn't hide reserves its row
+      readonly property bool autoHide: DockModel.hides(Settings.data.dock.displayMode)
       readonly property bool isAttachedMode: Settings.data.dock.dockType === "attached"
       readonly property int hideDelay: 500
       readonly property int showDelay: 100
@@ -70,8 +70,12 @@ Loader {
       readonly property real barMarginH: barFloating ? Math.ceil(Settings.data.bar.marginHorizontal) : 0
       readonly property real barMarginV: barFloating ? Math.ceil(Settings.data.bar.marginVertical) : 0
       readonly property int barHeight: Style.getBarHeightForScreen(modelData?.name)
-      // How far a bar on the dock's own edge keeps it from the edge of the screen.
-      readonly property real barDepth: barAtSameEdge ? barHeight + (barFloating ? (isVertical ? Settings.data.bar.marginHorizontal : Settings.data.bar.marginVertical) : 0) : 0
+      // How far a bar on the dock's own edge keeps it from the edge of the screen. One
+      // that is turned off leaves its place to a dock with a row of its own.
+      readonly property real barDepth: barAtSameEdge && (autoHide || BarService.isBarTurnedOn(modelData.name)) ? BarService.barDepth(modelData.name) : 0
+      // Whether the compositor places the dock clear of that bar. It does so for two
+      // rows, and a bar that reserves none would lie over the dock.
+      readonly property bool besideBarRow: !autoHide && BarService.reservesSpace(modelData?.name ?? "")
       readonly property bool staticPanelOpen: {
         if (!isAttachedMode)
           return false;
@@ -239,6 +243,25 @@ Loader {
         }
       }
 
+      // The compositor hands out rows in the order of the surfaces, from the edge on.
+      // After a new one of the bar the dock needs a new surface too, or it would take
+      // the bar's place.
+      property bool replacing: false
+      Connections {
+        target: BarService
+        function onRowPlaced(screenName) {
+          if (!autoHide && screenName === modelData?.name) {
+            replacing = true;
+            replaceTimer.restart();
+          }
+        }
+      }
+      Timer {
+        id: replaceTimer
+        interval: 0
+        onTriggered: replacing = false
+      }
+
       // PEEK WINDOW — only needed when dock can auto-hide or is in attached mode
       Loader {
         id: stripLoader
@@ -362,7 +385,7 @@ Loader {
           screen: modelData
           // Pictures load only on a surface. While some are missing a hidden dock has
           // one too: its content is slid out and it takes no input.
-          visible: dockShown || !dockView.picturesSettled
+          visible: !replacing && (dockShown || !dockView.picturesSettled)
 
           focusable: false
           color: "transparent"
@@ -370,14 +393,14 @@ Loader {
           WlrLayershell.namespace: "atmosphera-dock-" + (screen?.name || "unknown")
           // -1 ignores what other surfaces reserve. Don't bind exclusionMode as
           // well: setting the zone also sets the mode.
-          exclusiveZone: exclusive ? reservedDepth + overlap : -1
+          exclusiveZone: autoHide ? -1 : reservedDepth + overlap
 
           // How far the surface reaches over the edge it is placed at, so that the
-          // screen's last pixels are the dock's. A framed bar keeps an exclusive dock
-          // off the edge by its frame, and at a fractional scale the screen is a part
-          // of a pixel longer than any surface.
-          readonly property int overlap: barAtSameEdge ? 0 : 1 + (exclusive && barIsFramed ? Settings.data.bar.frameThickness : 0)
-          readonly property int edgeMargin: (exclusive ? 0 : barDepth) - overlap
+          // screen's last pixels are the dock's. A framed bar keeps a dock with a row
+          // of its own off the edge by its frame, and at a fractional scale the screen
+          // is a part of a pixel longer than any surface.
+          readonly property int overlap: barAtSameEdge ? 0 : 1 + (!autoHide && barIsFramed ? Settings.data.bar.frameThickness : 0)
+          readonly property int edgeMargin: (besideBarRow ? 0 : barDepth) - overlap
 
           anchors.top: isVertical || dockPosition === "top"
           anchors.bottom: isVertical || dockPosition === "bottom"
@@ -409,7 +432,7 @@ Loader {
           readonly property rect screenRect: {
             const rest = dockView.restRect, frame = barIsFramed ? Settings.data.bar.frameThickness : 0;
             const screenLength = isVertical ? screen.height : screen.width, length = isVertical ? height : width;
-            const offset = exclusive ? DockLayout.reservedStart(dockPosition, barAtSameEdge ? "" : hasBar ? barPosition : "", screenLength, length, frame) : 0;
+            const offset = autoHide ? 0 : DockLayout.reservedStart(dockPosition, barAtSameEdge ? "" : hasBar ? barPosition : "", screenLength, length, frame);
             const place = DockLayout.edgeRect(dockPosition, screen.width, screen.height, offset + (isVertical ? rest.y : rest.x), isVertical ? rest.height : rest.width, barDepth - overlap, isVertical ? rest.width : rest.height);
             return Qt.rect(place.x, place.y, place.width, place.height);
           }
@@ -459,8 +482,9 @@ Loader {
             anchors.fill: parent
 
             // A bar across the end of the edge shortens the span the dock is
-            // centered in. An exclusive dock's surface already leaves it out.
-            readonly property int barInset: hasBar && !barFloating && !exclusive && isVertical !== barIsVertical ? barHeight : 0
+            // centered in. The surface of a dock with a row of its own already leaves
+            // it out.
+            readonly property int barInset: autoHide && hasBar && !barFloating && isVertical !== barIsVertical ? barHeight : 0
             startInset: barPosition === "top" || barPosition === "left" ? barInset : 0
             endInset: barPosition === "bottom" || barPosition === "right" ? barInset : 0
 

@@ -1,17 +1,24 @@
 .pragma library
 .import "DesktopIdentity.js" as DesktopIdentity
+.import "DockItems.js" as DockItems
 
-// Rows of one dock on one output. A row has a type ("pinned", "running" or
-// "pinned-running"), an appId, a title and the windows it stands for. The appId
-// of a pinned row is the stored pin.
+// Whether a dock with this display mode hides. With any other one it keeps its row
+// free of windows.
+function hides(displayMode) {
+  return displayMode === "auto_hide";
+}
+
+// Rows of one dock on one output. A row has a type ("pinned", "running",
+// "pinned-running" or "separator"), an appId, a title and the windows it stands
+// for. The appId of a kept row is the stored item, also for a separator.
 
 // Whether this dock shows the window.
 function showsWindow(toplevel, onlySameOutput, screen) {
   return !!toplevel && (!onlySameOutput || !toplevel.screens || toplevel.screens.includes(screen));
 }
 
-// `windows` are the windows this dock shows. A pin without one of them gets a
-// launcher row, even when the app runs on another output.
+// `windows` are the windows this dock shows, `pins` the kept items. An app without
+// one of them gets a launcher row, even when it runs on another output.
 function buildRows(windows, pins, pinnedStatic, resolveId, nameFor) {
   const rows = [], placed = new Set(), launchers = new Set();
 
@@ -24,13 +31,23 @@ function buildRows(windows, pins, pinnedStatic, resolveId, nameFor) {
 
   function addWindows() {
     for (const toplevel of windows) {
-      const pin = DesktopIdentity.findPin(pins, toplevel.appId, resolveId);
+      const pin = DockItems.findApp(pins, toplevel.appId, resolveId);
       addWindow(pin ? "pinned-running" : "running", pin || toplevel.appId, toplevel);
     }
   }
 
+  function addSeparator(name) {
+    if (!launchers.has(name))
+      rows.push({type: "separator", appId: name, title: "", toplevel: null, toplevels: []});
+    launchers.add(name);
+  }
+
   function addPins() {
     for (const pin of pins) {
+      if (DockItems.isSeparator(pin)) {
+        addSeparator(pin);
+        continue;
+      }
       const running = windows.filter(toplevel => DesktopIdentity.sameApp(toplevel.appId, pin, resolveId));
       running.forEach(toplevel => addWindow("pinned-running", pin, toplevel));
       if (running.length || launchers.has(pin))
@@ -78,6 +95,8 @@ function numberWindows(numbers, open) {
 
 // Names a row within one dock for as long as the app or window is shown.
 function rowId(row, grouped, windowId) {
+  if (row.type === "separator")
+    return row.appId;
   return grouped || !row.toplevel ? "app:" + row.appId : "window:" + windowId(row.toplevel);
 }
 
@@ -96,6 +115,8 @@ function groupRows(rows, recency) {
   }
   return Array.from(groups.values(), group => {
     group.toplevel = recentWindow(group.toplevels, recency);
+    if (group.type === "separator")
+      return group;
     group.type = !group.toplevels.length ? "pinned" : group.isPinned ? "pinned-running" : "running";
     if (group.toplevel?.title?.trim())
       group.title = group.toplevel.title;
@@ -115,7 +136,10 @@ function sortRows(rows, order, grouped) {
   if (!order || !order.length)
     return rows;
   const remaining = rows.slice(), sorted = [];
-  for (const key of order) {
+  for (const known of order) {
+    // An app that is kept while it runs goes by its item from then on, and stays there
+    const kept = remaining.find(row => row.type !== "running" && row.toplevel && (row.toplevel === known || row.toplevel.appId === known));
+    const key = kept ? kept.appId : known;
     for (let i = 0; i < remaining.length; ) {
       if (rowKey(remaining[i], grouped) === key)
         sorted.push(remaining.splice(i, 1)[0]);
@@ -126,12 +150,53 @@ function sortRows(rows, order, grouped) {
   return sorted.concat(remaining);
 }
 
-// With pinnedStatic the kept apps come first, in the order of their pins.
+// The kept rows in the order of their items. Several windows of one app keep theirs,
+// which QML's sort() doesn't promise.
+function keptRows(rows, items) {
+  return [].concat(...Array.from(new Set(items), item => rows.filter(row => row.type !== "running" && row.appId === item)));
+}
+
+// Puts the rows of a kept item right after those of the item before it, or first.
+function placeAfterPrevious(rows, items, item) {
+  const isOf = (row, name) => row.type !== "running" && row.appId === name;
+  const previous = items[items.indexOf(item) - 1], others = rows.filter(row => !isOf(row, item));
+  const place = others.reduce((after, row, index) => isOf(row, previous) ? index + 1 : after, 0);
+  return others.slice(0, place).concat(rows.filter(row => isOf(row, item)), others.slice(place));
+}
+
+// Puts each separator the order doesn't know yet right after the item before it.
+function placeSeparators(rows, items, order) {
+  return rows.filter(row => row.type === "separator" && !(order || []).includes(row.appId)).reduce((placed, row) => placeAfterPrevious(placed, items, row.appId), rows);
+}
+
+// Without pinnedStatic the kept rows have places among the others, and follow their
+// items when those change. `known` are the items these rows were built from the last
+// time. A new item that has a known one after it was put at that place, and shows
+// between its neighbours. Any other one was only added at the end: that leaves a
+// running app where it is. Where items were put in another order, or the rows beside a
+// new one contradict its place, the kept rows' places get them in their items' order.
+function followItems(rows, known, items) {
+  const common = list => list.filter(item => known.includes(item) && items.includes(item));
+  let placed = rows, agrees = JSON.stringify(common(known)) === JSON.stringify(common(items));
+  items.forEach((item, index) => {
+    const next = known.includes(item) ? undefined : items.slice(index + 1).find(other => known.includes(other));
+    if (next === undefined)
+      return;
+    placed = placeAfterPrevious(placed, items, item);
+    const placeOf = name => placed.findIndex(row => row.type !== "running" && row.appId === name);
+    agrees = agrees && placeOf(item) < placeOf(next);
+  });
+  if (agrees)
+    return placed;
+  const kept = keptRows(placed, items);
+  return placed.map(row => row.type === "running" ? row : kept.shift());
+}
+
+// With pinnedStatic the kept items come first, in their stored order.
 function orderSections(rows, pins, pinnedStatic) {
   if (!pinnedStatic)
     return rows;
-  const kept = rows.filter(row => row.type !== "running").sort((a, b) => pins.indexOf(a.appId) - pins.indexOf(b.appId));
-  return kept.concat(rows.filter(row => row.type === "running"));
+  return keptRows(rows, pins).concat(rows.filter(row => row.type === "running"));
 }
 
 // Known keys that are still shown keep their order; new ones go to the end.
@@ -148,32 +213,42 @@ function moveRow(rows, from, to) {
   return moved;
 }
 
-// What the dock draws, in order. The divider stands only between kept apps and
-// other running ones, which are apart only with pinnedStatic.
+// What the dock draws, in order. The divider stands only between kept items and
+// other running apps, which are apart only with pinnedStatic. Right after a
+// separator it is "closed": it takes no room, but its place is still one to drop at.
 function entries(rows, options) {
-  const list = rows.map(row => ({id: row.id, kind: "app", row: row}));
+  const list = rows.map(row => ({id: row.id, kind: row.type === "separator" ? "separator" : "app", row: row}));
   const others = options.pinnedStatic ? rows.findIndex(row => row.type === "running") : -1;
   if (others > 0)
-    list.splice(others, 0, {id: "divider", kind: "divider", row: null});
+    list.splice(others, 0, {id: "divider", kind: list[others - 1].kind === "separator" ? "closed" : "divider", row: null});
   if (options.showLauncher)
     list.splice(options.launcherPosition === "start" ? 0 : list.length, 0, {id: "launcher", kind: "launcher", row: null});
   return list;
 }
 
-// The slots an app can be dragged to: its own group, and for a running app also
+function isDivider(entry) {
+  return entry?.id === "divider";
+}
+
+// Whether the user can drag the entry: an app or a separator.
+function isMovable(entry) {
+  return entry?.kind === "app" || entry?.kind === "separator";
+}
+
+// The slots an entry can be dragged to: its own group, and for a running app also
 // the kept ones before the divider, up to the divider's own slot.
 function dragRange(list, index) {
   let first = index, last = index;
-  while (first > 0 && list[first - 1].kind === "app")
+  while (isMovable(list[first - 1]))
     first--;
-  while (last < list.length - 1 && list[last + 1].kind === "app")
+  while (isMovable(list[last + 1]))
     last++;
-  if (list[first - 1]?.kind === "divider")
+  if (isDivider(list[first - 1]))
     first = dragRange(list, first - 2).first;
   return {first: first, last: last};
 }
 
-// What releasing the app from slot `from` at slot `to` does: "move", "keep",
+// What releasing the entry from slot `from` at slot `to` does: "move", "keep",
 // "remove" or "" for nothing. `away` is a release away from the dock.
 function dropAction(list, from, to, away) {
   const row = list[from]?.row;
@@ -183,20 +258,20 @@ function dropAction(list, from, to, away) {
     return row.type === "running" ? "" : "remove";
   if (to < 0 || to === from)
     return "";
-  const divider = list.findIndex(entry => entry.kind === "divider");
+  const divider = list.findIndex(isDivider);
   return to <= divider && divider < from ? "keep" : "move";
 }
 
 // The entries as {id, kind}, the way that release would leave them. The kind is
-// "closed" for an app being removed and for a divider without apps on both sides.
-// With `keepGap` the app being removed has its gap until the release, for a dock
-// that can't show the icon anywhere else.
+// "closed" for an entry being removed and for a divider without apps on both sides.
+// With `keepGap` the entry being removed has its gap until the release, for a dock
+// that can't show it anywhere else.
 function dragPreview(list, from, to, action, keepGap) {
   const closing = action === "remove" && !keepGap;
   const moved = action === "" || closing ? list : moveRow(list, from, to);
-  const row = moved.map(entry => ({id: entry.id, kind: closing && entry === list[from] ? "closed" : entry.kind}));
+  const row = moved.map(entry => ({id: entry.id, kind: closing && entry === list[from] ? "closed" : isDivider(entry) ? "divider" : entry.kind}));
   const open = row.filter(entry => entry.kind !== "closed");
-  const divider = open.findIndex(entry => entry.kind === "divider");
+  const divider = open.findIndex(isDivider);
   if (divider >= 0 && (open[divider - 1]?.kind !== "app" || open[divider + 1]?.kind !== "app"))
     open[divider].kind = "closed";
   return row;
@@ -217,6 +292,8 @@ function appMenu(windows, options) {
   if (windows.length)
     items.push({does: "focus"});
   items.push({does: options.kept ? "remove" : "keep"});
+  if (options.kept)
+    items.push({does: "add-separator"});
   if (windows.length)
     items.push({does: listed ? "close-all" : "close"});
   return items.concat((options.shortcuts || []).map(shortcut => ({does: "shortcut", shortcut: shortcut})));
@@ -224,8 +301,13 @@ function appMenu(windows, options) {
 
 // The dock's own menu. The attached dock neither hides by a mode nor magnifies.
 function dockMenu(dock) {
-  const items = dock.dockType === "attached" ? [] : [dock.displayMode === "auto_hide" ? "hiding-off" : "hiding-on", dock.magnification ? "magnification-off" : "magnification-on"];
+  const items = dock.dockType === "attached" ? [] : [hides(dock.displayMode) ? "hiding-off" : "hiding-on", dock.magnification ? "magnification-off" : "magnification-on"];
   return items.concat("dock-settings").map(does => ({does: does}));
+}
+
+// The menu of a separator goes on with the dock's own.
+function separatorMenu(dock) {
+  return [{does: "remove-separator"}].concat(dockMenu(dock));
 }
 
 // Starting apps are {appId, windows}: how many windows the app had, on every

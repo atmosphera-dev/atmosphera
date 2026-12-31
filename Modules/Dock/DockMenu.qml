@@ -4,7 +4,6 @@ import QtQuick.Layouts
 import Quickshell
 import Quickshell.Wayland
 import Quickshell.Widgets
-import "../../Helpers/DesktopIdentity.js" as DesktopIdentity
 import "../../Helpers/DockModel.js" as DockModel
 import qs.Commons
 import qs.Modules.Panels.Settings
@@ -21,7 +20,7 @@ PopupWindow {
   // Open windows, the last used one first.
   property var recentWindows: []
 
-  property string menuMode: "app" // "app", "launcher" or "dock"
+  property string menuMode: "app" // "app", "separator", "launcher" or "dock"
   property string launcherWidgetSection: ""
   property int launcherWidgetIndex: -1
   property var launcherWidgetSettings: ({})
@@ -188,10 +187,12 @@ PopupWindow {
           ];
     case "dock":
       return DockModel.dockMenu(dock);
+    case "separator":
+      return DockModel.separatorMenu(dock);
     default:
       const appId = getCurrentAppId();
       return DockModel.appMenu(getValidToplevels(), {
-                                 "kept": isAppPinned(appId),
+                                 "kept": DockItemsService.isAppKept(appId),
                                  "grouped": dock.groupApps,
                                  "style": forcedGroupMenuMode || dock.groupContextMenuMode,
                                  "shortcuts": appShortcuts(appId)
@@ -229,13 +230,25 @@ PopupWindow {
       return {
         "icon": "pin",
         "text": I18n.tr("actions.keep-in-dock"),
-        "action": () => handlePin(appId)
+        "action": () => handleKeep(appId)
       };
     case "remove":
       return {
         "icon": "unpin",
         "text": I18n.tr("actions.remove-from-dock"),
-        "action": () => handlePin(appId)
+        "action": () => handleRemove(appId)
+      };
+    case "add-separator":
+      return {
+        "icon": "separator-vertical",
+        "text": I18n.tr("actions.add-separator"),
+        "action": () => handleAddSeparator(appId)
+      };
+    case "remove-separator":
+      return {
+        "icon": "unpin",
+        "text": I18n.tr("actions.remove-separator"),
+        "action": () => handleRemove(appId)
       };
     case "close":
       return {
@@ -289,16 +302,6 @@ PopupWindow {
         "action": () => handleLauncherSettings()
       };
     }
-  }
-
-  // The menu's label and its action resolve the app the same way.
-  function isAppPinned(appId) {
-    return DesktopIdentity.isPinned(Settings.data.dock.pinnedApps, appId, DesktopIdentity.resolver(DesktopEntries));
-  }
-
-  function toggleAppPin(appId) {
-    if (appId)
-      Settings.data.dock.pinnedApps = DesktopIdentity.togglePin(Settings.data.dock.pinnedApps, appId, DesktopIdentity.resolver(DesktopEntries));
   }
 
   // Dock position for context menu placement
@@ -454,10 +457,19 @@ PopupWindow {
     closeAndReset();
   }
 
-  function handlePin(appId) {
-    if (appId) {
-      root.toggleAppPin(appId);
-    }
+  function handleKeep(appId) {
+    DockItemsService.keepApp(appId);
+    pinCloseTimer.restart();
+  }
+
+  function handleAddSeparator(appId) {
+    DockItemsService.addSeparatorAfter(appId);
+    pinCloseTimer.restart();
+  }
+
+  // An app or a separator
+  function handleRemove(name) {
+    DockItemsService.remove(name);
     pinCloseTimer.restart();
   }
 
@@ -514,7 +526,7 @@ PopupWindow {
   }
 
   function handleHiding(on) {
-    Settings.data.dock.displayMode = on ? "auto_hide" : "exclusive";
+    Settings.data.dock.displayMode = on ? "auto_hide" : "always_visible";
     closeAndReset();
   }
 

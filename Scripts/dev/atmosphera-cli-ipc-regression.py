@@ -146,9 +146,14 @@ def main():
         error = 'No running instances for "/home/tester/.config/quickshell/atmosphera/shell.qml"\n'
         check(f'no-instance-{rc}', ['ipc', 'test', 'call'], [(['test', 'call'], error, rc)], error, False)
     check('other-nonzero', ['ipc', 'test', 'call'], [(['test', 'call'], 'transport failed\n', 42)], 'transport failed\n', False)
-    for i, output in enumerate(('ok\n', '\n', 'line one\nline two\n', 'error: unknown input method keyboard-fr\n',
-                                'The message said Too few arguments, but this is handler output.\n')):
+    # An answer of several lines is no refusal, whatever its first one says
+    for i, output in enumerate(('ok\n', '\n', 'line one\nline two\n', 'error: is how this text starts\nand it goes on\n',
+                                'no error: here\n', 'The message said Too few arguments, but this is handler output.\n')):
         check(f'success-{i}', ['ipc', 'test', 'call'], [(['test', 'call'], output, 0)], output)
+    refusal = 'error: unknown input method keyboard-fr\n'
+    check('refused-by-the-handler', ['ipc', 'test', 'call'], [(['test', 'call'], refusal, 0)], refusal, False)
+    check('refused-after-qt-locale-warning', ['ipc', 'test', 'call'], [(['test', 'call'], locale_warning + refusal, 0)], locale_warning + refusal, False)
+    check('refused-after-padding', ['ipc', *short_args], [(short_args, SHORT, 0), (short_args + [''], refusal, 0)], refusal, False)
     check('padded-parse-failure', ['ipc', *short_args],
           [(short_args, SHORT, 0), (short_args + [''], ERRORS[1], 0)], ERRORS[1], False)
     check('repeated-short-does-not-loop', ['ipc', *short_args],
