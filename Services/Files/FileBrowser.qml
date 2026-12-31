@@ -36,6 +36,15 @@ Scope {
   readonly property bool canBack: _publication !== null && _publication.index > 0
   readonly property bool canForward: _publication !== null && _publication.index < _publication.history.length - 1
   readonly property bool hasHidden: directoryModel.hiddenCount > 0
+  readonly property int hiddenCount: directoryModel.hiddenCount
+  readonly property bool folderUnavailable: State.folderUnavailable(status, currentPath, directoryModel.refreshError.code, count, _errorOwner)
+  readonly property var folderIssue: currentPath ? directoryModel.refreshError : directoryModel.error
+  readonly property string unavailablePath: folderIssue.location && folderIssue.location.valid ? pathString(folderIssue.location) : currentPath
+  readonly property string unavailableReason: State.folderReason(folderIssue.code)
+  readonly property string recoveryPath: {
+    var error = folderIssue;
+    return error.nearestExisting && error.nearestExisting.valid ? pathString(error.nearestExisting) : "";
+  }
   readonly property var pathParts: breadcrumbParts(currentPath, FilePlaces.home)
   readonly property var breadcrumbs: Paths.breadcrumbs(currentPath, FilePlaces.home)
   readonly property var operations: fileOperations
@@ -235,7 +244,7 @@ Scope {
     if (ready)
       _status = "ready";
     else
-      _reportFolder("navigation", error.location && error.location.valid ? pathString(error.location) : navigation.target, error.code);
+      _reportFolder(navigation.refresh ? "health" : "navigation", error.location && error.location.valid ? pathString(error.location) : navigation.target, error.code);
     _flushListing();
     if (ready && navigation.restore !== null)
       historyRestored(navigation.restore);

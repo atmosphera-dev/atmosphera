@@ -1,5 +1,11 @@
 .pragma library
 
+// A covered preview retains only the active view's model and scroll position.
+// Other hidden surfaces still release their delegate graphs as before.
+function retainsView(visible, retained, mode, currentMode) {
+    return visible || (retained && mode === currentMode);
+}
+
 // Only selected snapshots are reduced, never the directory's listing.
 // Missing facts and folders are not zero-byte files.
 function selectionSummary(entries) {

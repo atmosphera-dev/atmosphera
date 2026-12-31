@@ -59,6 +59,7 @@ ColumnLayout {
     leftPadding: root.icon !== "" ? height : Style.marginL
     rightPadding: root.trailingWidth > 0 ? root.trailingWidth + Style.margin2L : Style.marginL
     selectByMouse: true
+    persistentSelection: true
     Accessible.name: root.accessibleName
     onAccepted: root.accepted()
     onTextEdited: root.textEdited()

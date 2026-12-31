@@ -147,6 +147,8 @@ function build(root, Paths, State) {
     root.step(() => ready() && (!ops || ops.pendingDelete.length > 0), function() {
         if (!ops) return;
         root.report("operations.delete-awaits-confirmation", root.request.browser.indexOfPath(folder + "/directory") >= 0, ops.pendingDelete);
+        root.same("operations.delete-question-items", ops.pendingDeleteItems.map(item => ({path: item.path, name: item.name, directory: item.directory})),
+                  [{path: folder + "/directory", name: "directory", directory: true}]);
         ops.declineDelete();
         root.same("operations.delete-decline-retains", [ops.pendingDelete, root.request.settled], [[], false]);
         ops.requestDelete();

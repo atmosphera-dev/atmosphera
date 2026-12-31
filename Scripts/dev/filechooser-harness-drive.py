@@ -61,6 +61,14 @@ def tab_cycle(key, state):
         controls.append(control)
 
 
+def reduced_motion_at_final_frame(snapshot):
+    motion = snapshot["motion"]
+    geometry, frame = motion["geometry"], snapshot["previewFrame"]["frame"]
+    return (motion["duration"] == 0 and not motion["running"]
+            and geometry["x"] == geometry["y"] == 0
+            and geometry["width"] == frame["width"] and geometry["height"] == frame["height"])
+
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -112,7 +120,7 @@ def main():
         return s
 
     def key(name, modifier=None, settle=.15):
-        code = {"Home": 102, "End": 107, "Left": 105, "Right": 106, "Up": 103, "Down": 108, "Return": 28, "space": 57, "Escape": 1, "BackSpace": 14, "Tab": 15, "a": 30, "h": 35, "l": 38}[name]
+        code = {"Home": 102, "End": 107, "Left": 105, "Right": 106, "Up": 103, "Down": 108, "Return": 28, "space": 57, "Escape": 1, "BackSpace": 14, "Tab": 15, "a": 30, "f": 33, "h": 35, "l": 38}[name]
         mod = {"shift": 42, "ctrl": 29, "alt": 56}.get(modifier)
         run(["ydotool", "key", *([f"{mod}:1"] if mod else []), f"{code}:1", f"{code}:0", *([f"{mod}:0"] if mod else [])])
         time.sleep(settle)
@@ -190,11 +198,31 @@ def main():
         capture("open")
         for prefix, kind, scene in [("co", "image", "quick-look-image"), ("mo", "animatedImage", "quick-look-webp"), ("ti", "video", "quick-look-video"), ("fi", "text", "quick-look-text"), ("pl", "pdf", "quick-look-pdf"), ("wa", "audio", "quick-look-audio")]:
             choose(prefix)
+            listing_before = state()["scroll"]
             key("space", settle=0)
             snapshot = wait(lambda s: s["preview"] and s["kind"] == kind and not s["motion"]["running"]
                             and (s["rendered"] == "ready" or kind == "pdf" and not s["pdfAvailable"] and s["rendered"] == "info")
                             and (kind != "image" or any(not sample["growing"] for sample in s["imagePresentationSamples"])))
             check(scene, lambda s: s["rendered"] == "ready" or kind == "pdf" and not s["pdfAvailable"] and s["rendered"] == "info", snapshot)
+            def frame_contains_only_content(s):
+                frame = s["previewFrame"]["frame"]
+                footer = s["layoutGeometry"]["footerFrame"]
+                rail = s["layoutGeometry"]["rail"]
+                return (frame["x"] >= rail["x"] + rail["width"]
+                        and frame["y"] >= max(c["y"] + c["height"] for c in s["layoutGeometry"]["header"])
+                        and frame["y"] + frame["height"] <= footer["y"]
+                        and "file" in s["previewFrame"]["details"])
+            check(scene + "-content-frame-keeps-chrome", frame_contains_only_content, snapshot)
+            def same_frame_alignment(s):
+                frame = s["previewFrame"]
+                content = frame["mediaFrame"]
+                controls = [c for c in frame["controls"] if c["name"] in ("Previous", "Next")]
+                transport = frame["transportFrame"]
+                return (all(abs(c["y"] + c["height"] / 2 - content["y"] - content["height"] / 2) < .5 for c in controls)
+                        and (transport is None or transport["y"] + transport["height"] <= frame["detailsFrame"]["y"]))
+            check(scene + "-structural-centerline-and-transport", same_frame_alignment, snapshot)
+            check(scene + "-covered-listing-retained", lambda s: s["scroll"]["contentHeight"] == listing_before["contentHeight"]
+                  and s["scroll"]["y"] == listing_before["y"], snapshot)
             if kind == "image":
                 check("quick-look-image-stable-presentation-during-growth", stable_image_presentation, snapshot)
             if kind == "animatedImage":
@@ -211,6 +239,7 @@ def main():
             capture(scene)
             key("Escape")
             check(scene + "-escape", lambda s: not s["preview"] and not s["settled"] and s["focus"] == "listing")
+            check(scene + "-list-position-returned", lambda s: s["scroll"]["y"] == listing_before["y"])
         choose("co")
         key("space")
         wait(lambda s: s["rendered"] == "ready" and not s["motion"]["running"])
@@ -219,6 +248,56 @@ def main():
         check("preview-arrows", lambda s: s["kind"] == "text")
         key("space")
         check("space-closes-preview", lambda s: not s["preview"] and not s["settled"])
+        choose("co"); key("space")
+        wait(lambda s: s["rendered"] == "ready" and not s["motion"]["running"])
+        focus("File name")
+        cursor = state()["cursor"]
+        key("Left")
+        check("preview-name-field-usable", lambda s: s["preview"] and s["cursor"] == cursor and s["focus"] == "name")
+        focus("Back to list"); key("Return")
+        check("preview-back-to-list", lambda s: not s["preview"] and s["focus"] == "listing" and not s["settled"])
+        choose("co"); key("space")
+        wait(lambda s: s["rendered"] == "ready")
+        key("f", "ctrl"); text("Field")
+        wait(lambda s: not s["preview"] and s["filterText"] == "Field")
+        check("preview-filter-closes", lambda s: not s["settled"] and s["previewStatus"] == "idle")
+        key("Escape")
+        choose("co"); key("space")
+        wait(lambda s: s["rendered"] == "ready")
+        ipc("failFolder")
+        wait(lambda s: not s["preview"] and bool(s["error"]))
+        check("preview-refused-navigation-keeps-list", lambda s: s["count"] == 11 and not s["settled"])
+        open_mode(); choose("co"); key("space")
+        wait(lambda s: s["rendered"] == "ready")
+        base = state()["path"]
+        key("Up", "alt")
+        wait(lambda s: not s["preview"] and s["ready"] and s["path"] != base)
+        check("preview-navigation-closes", lambda s: s["path"] == str(Path(base).parent) and not s["settled"])
+        open_mode(); choose("co"); key("space")
+        wait(lambda s: s["rendered"] == "ready")
+        focus("New folder"); key("Return")
+        wait(lambda s: not s["preview"] and s["creatingFolder"])
+        check("preview-new-folder-returns-to-editor", lambda s: not s["settled"])
+        key("Escape")
+        wait(lambda s: not s["creatingFolder"])
+        open_mode(); choose("co"); key("space")
+        wait(lambda s: s["rendered"] == "ready")
+        focus("File type"); key("Return"); key("Down"); key("Return")
+        wait(lambda s: not s["preview"])
+        check("preview-type-control-closes", lambda s: not s["settled"])
+        open_mode(); choose("co"); key("space")
+        wait(lambda s: s["rendered"] == "ready")
+        chosen = state()["selected"]
+        focus("Upload"); key("Return")
+        wait(lambda s: s["settled"])
+        check("preview-accept-returns-selection", lambda s: s["replies"][0]["response"] == 0
+              and s["replies"][0]["results"]["uris"] == [Path(path).as_uri() for path in chosen])
+        open_mode(); choose("co"); key("space")
+        wait(lambda s: s["rendered"] == "ready")
+        focus("Cancel"); key("Return")
+        wait(lambda s: s["settled"])
+        check("preview-Cancel-works", lambda s: s["replies"][0]["response"] == 1)
+        open_mode()
         base = state()["path"]
         key("l", "ctrl")
         check("ctrl-l", lambda s: s["pathEditing"])
@@ -278,13 +357,34 @@ def main():
         ipc("failFolder")
         wait(lambda s: bool(s["error"]))
         check("inline-error-keeps-list", lambda s: s["path"] == base and s["count"] == 11 and not s["settled"])
+        check("refused-navigation-does-not-replace-list", lambda s: s["emptyState"]["kind"] == "")
         capture("error")
         open_mode("empty")
         wait(lambda s: s["count"] == 0)
+        check("empty-hidden-files-explained", lambda s: s["emptyState"]["kind"] == "hidden"
+              and s["emptyState"]["explanation"] == "It has 1 hidden file."
+              and s["emptyState"]["action"]["name"] == "Show hidden files")
+        check("empty-state-centered-by-layout", lambda s: all(abs(
+              s["emptyState"]["frame"][axis] + s["emptyState"]["frame"][size] / 2
+              - s["emptyState"]["viewport"][axis] - s["emptyState"]["viewport"][size] / 2) < .5
+              for axis, size in (("x", "width"), ("y", "height"))))
         capture("empty")
+        focus("Show hidden files"); key("Return")
+        wait(lambda s: s["count"] == 1)
+        check("empty-action-shows-hidden-files", lambda s: s["hidden"] and s["focus"] == "listing")
+        key("h", "ctrl")
+        wait(lambda s: s["count"] == 0)
         key("h", "ctrl")
         wait(lambda s: s["count"] == 1)
         check("empty-show-hidden", lambda s: s["hidden"])
+        open_mode()
+        key("f", "ctrl"); text("no-such-name")
+        wait(lambda s: s["count"] == 0)
+        check("no-matches-names-filter-and-clear-action", lambda s: s["emptyState"]["kind"] == "filtered"
+              and "no-such-name" in s["emptyState"]["sentence"] and s["emptyState"]["action"]["name"] == "Clear filter")
+        focus("Clear filter"); key("Return")
+        wait(lambda s: s["count"] == 11)
+        check("clear-filter-restores-list-and-focus", lambda s: s["filterText"] == "" and s["focus"] == "listing")
         open_mode("save")
         check("initial-save-focus", lambda s: s["focus"] == "name" and s["nameSelection"] == [0, 11])
         check("save-count-hidden", lambda s: not s["selectionCountVisible"])
@@ -360,7 +460,7 @@ def main():
         choose("co")
         key("space")
         snapshot = wait(lambda s: s["rendered"] == "ready" and not s["motion"]["running"])
-        check("reduced-motion", lambda s: s["motion"]["duration"] == 0 and not s["motion"]["running"] and s["motion"]["geometry"]["x"] == 18, snapshot)
+        check("reduced-motion", reduced_motion_at_final_frame, snapshot)
         key("Escape")
         ipc("reducedMotion", "false")
         key("Escape")

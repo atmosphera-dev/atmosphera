@@ -66,7 +66,7 @@ def main():
     probe = shell / "filechooser-units.qml"
     probe_text = (source / "Scripts/dev/fixtures/filechooser-units.qml").read_text().replace('"../../../Helpers/', '"Helpers/').replace('"../../../Services/', '"Services/')
     probe_text = probe_text.replace('"filechooser-preview-samples.js"', '"Scripts/dev/fixtures/filechooser-preview-samples.js"')
-    for name in ("filechooser-icon-cases.js", "filechooser-listing.js", "filechooser-locations.js", "filechooser-extensions.js", "filechooser-navigation.js", "filechooser-paths.js", "filechooser-path-layout.js", "filechooser-bar-layout.js", "filechooser-operations.js", "filechooser-operation-files.js", "filechooser-views.js", "filechooser-places.js"):
+    for name in ("filechooser-icon-cases.js", "filechooser-listing.js", "filechooser-locations.js", "filechooser-extensions.js", "filechooser-navigation.js", "filechooser-paths.js", "filechooser-path-layout.js", "filechooser-bar-layout.js", "filechooser-questions.js", "filechooser-preview-layout.js", "filechooser-empty-menu.js", "filechooser-operations.js", "filechooser-operation-files.js", "filechooser-views.js", "filechooser-places.js"):
         probe_text = probe_text.replace('"' + name + '"', '"Scripts/dev/fixtures/' + name + '"')
     probe.write_text(probe_text)
     fixtures = runtime / "fixtures"
@@ -98,6 +98,7 @@ def main():
     (extensions / "raw").write_text("raw existing target\n")
     (overwrite / "protected.txt").write_text("ORIGINAL protected\n")
     (overwrite / "other.txt").write_text("ORIGINAL other\n")
+    (overwrite / "third.txt").write_text("ORIGINAL third\n")
     (overwrite / "a.txt").write_text("case-sensitive\n")
     (overwrite / "unwritable.txt").write_text("read only\n")
     (overwrite / "unwritable.txt").chmod(0o444)
@@ -208,6 +209,9 @@ def main():
     fixture_tests = subprocess.run([sys.executable, "-B", str(source / "Scripts/dev/filechooser-fixture-test.py"), str(runtime / "fixture-files")],
                                    env=env, capture_output=True, text=True, timeout=30)
     (output / "fixture-filesystem.log").write_text(fixture_tests.stdout + fixture_tests.stderr)
+    save_check = subprocess.run([sys.executable, "-B", str(source / "Scripts/dev/filechooser-save-check-test.py"), str(source)],
+                                env=env, capture_output=True, text=True, timeout=30)
+    (output / "save-check.log").write_text(save_check.stdout + save_check.stderr)
     runs = []
     for mode in ("main", "reload"):
         try:
@@ -239,6 +243,7 @@ def main():
     cases += decoder_cases(source, location_cases)
     if any(row.get("case") == "locations.complete" for row in cases):
         cases += disk_cases(location_cases, profile / "data")
+    cases += json.loads(save_check.stdout) if save_check.returncode == 0 else [dict(case="overwrite.worker", **{"pass": False})]
     complete = sum(row.get("complete") is True for row in rows) == 2
     failures = [row for row in cases if not row["pass"]]
     required = {"browser.navigate", "browser.failure-keeps-folder", "browser.failure-keeps-listing", "browser.natural-name",
@@ -263,7 +268,7 @@ def main():
     required.update("create.invalid-" + str(i) for i in range(5))
     required.add("create.error-completes-at-ready")
     required.update("preview-samples." + name for name in ("initial", "while-growing", "first-after-growth", "until-ready", "finished", "pixel-frame", "pixel-frame-empty"))
-    required.update({'places.elided-title-has-tooltip', 'places.full-title-no-tooltip', 'bar.checkbox-focus-box-only'})
+    required.update({'bar.checkbox-focus-box-only', 'places.full-title-no-tooltip', 'places.elided-title-has-tooltip', 'questions.checkbox-focus-box-only'})
     required.add("breadcrumbs.settings-ready")
     required.add("look.path-separators-muted")
     required.update(("artwork.warning-on-icon-corner", "bar.name-takes-free-width",
@@ -340,6 +345,33 @@ def main():
     required.add("selection.revalidation-noop")
     required.update("overwrite." + name for name in ("appears-before-return", "decline-keeps-request", "decline-keeps-name", "name-invalidates", "final-target", "case-sensitive", "regular-link", "request-scope", "batch-no-partial", "batch-decline-clears-all", "batch-all-approved", "filter-clears-approval", "folder-clears-approval"))
     required.update("overwrite.refuse-" + name for name in ("directory", "unwritable.txt", "fifo", "dangling", "directory-link"))
+    required.update("overwrite." + name for name in ("three-no-early-return", "three-manual-result", "apply-all-count",
+                    "apply-all-result", "apply-all-new-path-asked", "apply-all-Back-forgets", "apply-all-late-result", "facts-without-listing"))
+    required.update("questions." + name for name in (
+        "delete-one-title", "delete-many-title", "replace-location", "replace-root",
+        "title-two-lines-elided",
+        "approve-one", "remaining-order", "approve-known-all", "late-path-asks", "path-not-leaf", "literal-paths",
+        "approval-dedup", "inputs-unchanged", "empty-approval", "first-three-and-count", "no-extra-count",
+        "empty-summary", "details", "folder-no-size", "unknown-no-invented-facts", "item-exact-path", "item-absent",
+        "safe-default", "a11y-keeps-path", "card-over-light-veil", "file-facts-visible", "buttons-share-row", "Tab-contained", "Enter-safe-and-exact-return",
+        "Escape-safe-and-button-return", "batch-off-default", "batch-toggle-reachable", "batch-toggle-on",
+        "reopen-forgets-toggle", "new-target-forgets-toggle", "confirm-callback"))
+    required.update("overwrite.worker-" + name for name in ("vanished-not-replacement", "dangling-refused", "stable-error-key"))
+    required.update("preview-layout." + name for name in (
+        "close-intents", "keep-live-row", "close-missing", "ends", "single", "type", "folder-type",
+        "no-extension", "absent", "details", "no-type-details", "unknown-facts", "folder-details", "retain-active-view"))
+    required.update("preview-frame." + name for name in (
+        "idle-before-open", "details-and-ends", "Tab-leaves-preview", "outside-arrows-not-navigation",
+        "filter-keeps-outside-focus", "close-releases-text", "last-end", "live-row-retained",
+        "explicit-close-returns", "navigation-closes", "details-follow-name", "long-name-yields-to-details"))
+    required.update("empty." + name for name in ("states", "filters", "recovery-label", "folder-availability", "reason-starts-sentence"))
+    required.update({"look.empty-icon-mock-size", "preview-frame.short-name-not-elided",
+                     "preview-frame.other-short-name-not-elided", "preview-frame.spaced-name-not-elided",
+                     "preview-frame.first-height-exact-centerline", "preview-frame.opposite-parity-exact-centerline",
+                     "questions.replace-uri", "questions.replace-empty",
+                     "overwrite.worker-exact-location-facts", "overwrite.worker-text-location-facts"})
+    required.update("listing." + name for name in ("refused-navigation-not-unavailable", "first-error-nearest-recovery", "nearest-recovery-opens-existing"))
+    required.update("menu." + name for name in ("file-order", "multiple", "busy", "no-target", "background", "no-folder", "sort-and-layout-checks"))
     required.update("extensions." + name for name in ("default-on", "append-and-display", "dotfile", "compound", "suppression",
         "existing-raw-confirm", "existing-raw", "no-guess", "allowed-alternative", "type-change-compound", "type-change-result", "type-change-selected",
         "final-target-confirm", "directory-not-retargeted", "opt-out", "opt-out-remembered", "bracket-glob", "no-wildcard-invention", "mime-suffix"))
@@ -356,6 +388,7 @@ def main():
     required.add("operations.rename-filtered-out-finishes")
     required.add("operations.rename-event-order")
     required.add("operations.rename-noop")
+    required.add("operations.delete-question-items")
     required.update("operations.missing-row-" + kind for kind in ("rename", "inspect", "trash"))
     required.update("operations.fs-" + name for name in OPERATION_FILE_CASES)
     required.update(("operations.fs-partial-result-retained", "operations.fs-partial-result-items",
@@ -430,6 +463,8 @@ def main():
     files_untouched = all(not (fixtures / name).exists() for name in ("draft.txt", "new # résumé.txt", "brand-new.txt", "stale.txt", "folder/child.txt"))
     files_untouched = files_untouched and (fixtures / "item2.txt").read_bytes() == b"x" * 30 and (fixtures / "item10.png").read_bytes() == b"x" * 10
     files_untouched = files_untouched and (overwrite / "protected.txt").read_text() == "ORIGINAL protected\n" and (overwrite / "other.txt").read_text() == "ORIGINAL other\n"
+    files_untouched = files_untouched and (overwrite / "third.txt").read_text() == "ORIGINAL third\n"
+    files_untouched = files_untouched and (overwrite / "late-fourth.txt").read_text() == "APPEARED fourth\n"
     files_untouched = files_untouched and not (overwrite / "new target.txt").exists() and not (overwrite / "A.txt").exists()
     files_untouched = files_untouched and (extensions / "protected.png").read_text() == "protected extension target\n"
     files_untouched = files_untouched and (extensions / "raw").read_text() == "raw existing target\n"

@@ -23,6 +23,7 @@ Scope {
   property string renameError: ""
   property string errorText: ""
   readonly property var pendingDelete: _pendingDelete ? _pendingDelete.paths : []
+  readonly property var pendingDeleteItems: _pendingDelete ? _pendingDelete.items : []
   property var _pendingDelete: null
   property var _reconcile: null
   property var _renameNotice: null
@@ -82,6 +83,8 @@ Scope {
                            paths: paths.slice(),
                            generation: _generation
                          }, extra || {});
+    if (kind === "inspect")
+      _job.items = rows;
     if (kind === "create")
       _operation = Fio.Files.makeFolder(browser.directory.loadedPath, extra.name, root);
     else if (kind === "rename")
@@ -228,7 +231,8 @@ Scope {
       if (entries)
         _pendingDelete = {
           paths: job.paths,
-          entries: entries
+          entries: entries,
+          items: job.items
         };
       else
       errorText = _message(State.inspectionError(result));

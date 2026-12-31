@@ -20,6 +20,11 @@ function folderReason(code) {
     return ["missing", "permission", "link-loop", "name-too-long"].includes(code) ? code : "unavailable";
 }
 
+function folderUnavailable(status, path, healthCode, count, errorOwner) {
+    return status === "error" && (!path
+        || (errorOwner === "health" && !!healthCode && count === 0));
+}
+
 // A refused navigation isn't the loaded folder's error to clear.
 function healthAction(code, nearest, path, broken) {
     if (code)

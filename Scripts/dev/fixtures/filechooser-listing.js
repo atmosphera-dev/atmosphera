@@ -18,7 +18,7 @@ function build(root, browser, selection, Files, Paths, Types, Places) {
     var folder = root.aux + "/listing";
     var events = [], finished = [], watch = false, view;
     var viewSnapshots = [];
-    var beforeRevision, navigation, coalesced;
+    var beforeRevision, navigation, coalesced, unavailableBrowser;
     function settled() {
         return browser.status === "ready" && browser.listingSettled && !browser.refreshing && !browser._navigation;
     }
@@ -249,6 +249,7 @@ function build(root, browser, selection, Files, Paths, Types, Places) {
     root.step(() => browser.status === "error" && browser.listingSettled, function() {
         root.same("listing.outcome-retained", browser.listingOutcome, "settled");
         root.report("listing.refused-navigation-keeps-rows", rows().map(row => row.name).join() === "child,needle.txt" && browser.currentPath === folder + "/a", rows().map(row => ({name: row.name, path: row.path})));
+        root.same("listing.refused-navigation-not-unavailable", browser.folderUnavailable, false);
         beforeRevision = browser.listingRevision;
         mutate("from pathlib import Path; import sys; Path(sys.argv[1]).write_text('live after refused navigation')", [folder + "/a/live.txt"]);
     });
@@ -404,5 +405,19 @@ function build(root, browser, selection, Files, Paths, Types, Places) {
         root.same("listing.exact-image-pdf-alias", rows().map(row => row.name), ["document.pdf"]);
         browser.nameFilter = null;
         browser.navigate(root.base);
+    });
+    root.step(settled, function() {
+        unavailableBrowser = Qt.createQmlObject('import qs.Services.Files; FileBrowser {}', root);
+        unavailableBrowser.navigate(folder + "/absent/child");
+    });
+    root.step(() => unavailableBrowser.status === "error", function() {
+        root.same("listing.first-error-nearest-recovery", [unavailableBrowser.currentPath, unavailableBrowser.count,
+            unavailableBrowser.folderUnavailable, unavailableBrowser.recoveryPath], ["", 0, true, folder]);
+        unavailableBrowser.navigate(unavailableBrowser.recoveryPath);
+    });
+    root.step(() => unavailableBrowser.status === "ready" && unavailableBrowser.listingSettled, function() {
+        root.same("listing.nearest-recovery-opens-existing", [unavailableBrowser.currentPath, unavailableBrowser.folderUnavailable],
+            [folder, false]);
+        unavailableBrowser.destroy();
     });
 }

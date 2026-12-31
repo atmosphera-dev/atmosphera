@@ -4,6 +4,7 @@ import Quickshell
 import Quickshell.Wayland
 import "../../Services/Files/FilePaths.js" as Paths
 import "FileChooserLayout.js" as ChooserLayout
+import "FileQuestionState.js" as QuestionState
 import qs.Commons
 import qs.Services.Files
 import qs.Services.Plugins
@@ -27,6 +28,12 @@ PanelWindow {
   }
   readonly property var operations: request.browser.operations
   readonly property bool deleteConfirmOpen: operations.pendingDelete.length > 0
+  function questionState() {
+    return request.pendingReplace ? replaceOverlay.snapshot(root.contentItem) : deleteConfirmOpen ? deleteOverlay.snapshot(root.contentItem) : null;
+  }
+  function emptyState() {
+    return listing.emptyStateSnapshot(panel);
+  }
   function operationState() {
     var focused = root.contentItem.Window.activeFocusItem;
     return {
@@ -110,6 +117,9 @@ PanelWindow {
   }
   readonly property var breadcrumbText: header.breadcrumbItems.filter(part => part.kind === "segment").map(part => part.text)
   readonly property var previewRenderer: quickLook.renderer
+  function previewState() {
+    return quickLook.snapshot(panel);
+  }
   readonly property var playbackState: quickLook.playbackState
   function transportGeometry() {
     return quickLook.transportGeometry();
@@ -145,6 +155,10 @@ PanelWindow {
 
   function focusListing() {
     listing.focusNavigation();
+  }
+  function createFolderFromView() {
+    quickLook.updateContext("create");
+    request.beginCreateFolder();
   }
   function scrollState() {
     return listing.scrollState();
@@ -244,7 +258,7 @@ PanelWindow {
     } else if (request.pendingReplace) {
       editAfterReplace();
     } else if (quickLook.opened) {
-      quickLook.opened = false;
+      quickLook.close(true);
     } else if (header.editing)
       header.leavePathEditing();
       else if (request.browser.creatingFolder) {
@@ -257,7 +271,8 @@ PanelWindow {
     }
       function editAfterReplace() {
       request.declineReplace();
-      calls.enqueue(root.initialFocus);
+      if (request.method === "save")
+      calls.enqueue(footer.focusName);
     }
       function initialFocus() {
       if (!visible || request.settled)
@@ -276,56 +291,75 @@ PanelWindow {
     }
       Connections {
       target: root.request.browser
+      function onNavigationRequested(path, context) {
+      quickLook.updateContext("navigation");
+    }
+      function onFilterTextChanged() {
+      quickLook.updateContext("filter");
+    }
+      function onSaveFilterTextChanged() {
+      quickLook.updateContext("filter");
+    }
+      function onNameFilterChanged() {
+      quickLook.updateContext("filter");
+    }
       function onStatusChanged() {
       if (root.request.browser.status === "ready" && !root.quickLookOpen && !root.pathEditing && root.focusArea === "name")
       root.initialFocus();
     }
     }
+      Connections {
+      target: listing
+      function onCursorItemChanged() {
+      quickLook.updateContext("listing");
+    }
+    }
       NScopedShortcut {
       scope: root.contentItem
       sequence: "Escape"
+      enabled: !root.request.pendingReplace && !root.deleteConfirmOpen
       onActivated: root.dismissLayer()
     }
       NScopedShortcut {
       scope: root.contentItem
       sequence: "Ctrl+L"
-      enabled: !root.quickLookOpen && !root.request.pendingReplace && !root.deleteConfirmOpen
+      enabled: !root.request.pendingReplace && !root.deleteConfirmOpen
       onActivated: header.editPath()
     }
       NScopedShortcut {
       scope: root.contentItem
       sequence: "Ctrl+F"
-      enabled: !root.quickLookOpen && !root.request.pendingReplace && !root.deleteConfirmOpen
+      enabled: !root.request.pendingReplace && !root.deleteConfirmOpen
       onActivated: header.focusFilter()
     }
       NScopedShortcut {
       scope: root.contentItem
       sequence: "Ctrl+Shift+N"
-      enabled: !root.quickLookOpen && !root.request.pendingReplace && !root.deleteConfirmOpen && !root.operations.busy
-      onActivated: root.request.beginCreateFolder()
+      enabled: !root.request.pendingReplace && !root.deleteConfirmOpen && !root.operations.busy
+      onActivated: root.createFolderFromView()
     }
       NScopedShortcut {
       scope: root.contentItem
       sequence: "Alt+Left"
-      enabled: !root.quickLookOpen && !root.request.pendingReplace && !root.deleteConfirmOpen
+      enabled: !root.request.pendingReplace && !root.deleteConfirmOpen
       onActivated: root.request.browser.back()
     }
       NScopedShortcut {
       scope: root.contentItem
       sequence: "Alt+Right"
-      enabled: !root.quickLookOpen && !root.request.pendingReplace && !root.deleteConfirmOpen
+      enabled: !root.request.pendingReplace && !root.deleteConfirmOpen
       onActivated: root.request.browser.forward()
     }
       NScopedShortcut {
       scope: root.contentItem
       sequence: "Alt+Up"
-      enabled: !root.quickLookOpen && !root.request.pendingReplace && !root.deleteConfirmOpen
+      enabled: !root.request.pendingReplace && !root.deleteConfirmOpen
       onActivated: root.request.browser.up()
     }
       NScopedShortcut {
       scope: root.contentItem
       sequence: "F5"
-      enabled: !root.quickLookOpen && !root.request.pendingReplace && !root.deleteConfirmOpen
+      enabled: !root.request.pendingReplace && !root.deleteConfirmOpen
       onActivated: root.request.browser.refresh()
     }
       NScopedShortcut {
@@ -349,7 +383,7 @@ PanelWindow {
       NScopedShortcut {
       scope: root.contentItem
       sequence: "Ctrl+H"
-      enabled: !root.quickLookOpen && !root.request.pendingReplace && !root.deleteConfirmOpen && !root.textEntryFocused
+      enabled: !root.request.pendingReplace && !root.deleteConfirmOpen && !root.textEntryFocused
       onActivated: root.request.browser.showHidden = !root.request.browser.showHidden
     }
 
@@ -367,7 +401,7 @@ PanelWindow {
       clip: true
       DropArea {
       anchors.fill: parent
-      enabled: !root.quickLookOpen && !root.request.pendingReplace && !root.deleteConfirmOpen
+      enabled: !root.request.pendingReplace && !root.deleteConfirmOpen
       // Native offers transfer their payload on drop, not on enter. Inspect
       // the advertised MIME here; the request validates URLs before acting.
       onEntered: drag => {
@@ -422,8 +456,16 @@ PanelWindow {
       request: root.request
       homePath: FilePlaces.home
       editFilter: query => root.request.filterText = query
-      createFolder: root.request.beginCreateFolder
+      createFolder: root.createFolderFromView
       onListingFocusRequested: listing.focusNavigation()
+    }
+      NText {
+      Layout.fillWidth: true
+      visible: text !== ""
+      text: root.request.errorText || (!root.request.browser.folderUnavailable ? root.request.browser.errorText : "") || root.operations.renameError || root.operations.errorText
+      color: AtmoColor.mError
+      wrapMode: Text.Wrap
+      pointSize: Style.fontSizeS
     }
     }
       Rectangle {
@@ -435,21 +477,14 @@ PanelWindow {
       id: browserArea
       Layout.fillWidth: true
       Layout.fillHeight: true
-      Layout.minimumWidth: listingColumn.Layout.minimumWidth + Style.marginM * 2
-      Layout.minimumHeight: listingColumn.Layout.minimumHeight + Style.marginM * 2
+      Layout.minimumWidth: listing.Layout.minimumWidth + Style.marginM * 2
+      Layout.minimumHeight: listing.Layout.minimumHeight + Style.marginM * 2
       ColumnLayout {
       id: listingColumn
       anchors.fill: parent
       anchors.margins: Style.marginM
+      visible: !root.quickLookOpen
       spacing: Style.marginM
-      NText {
-      Layout.fillWidth: true
-      visible: text !== ""
-      text: root.request.errorText || root.request.browser.errorText || root.operations.renameError || root.operations.errorText
-      color: AtmoColor.mError
-      wrapMode: Text.Wrap
-      pointSize: Style.fontSizeS
-    }
       FileListing {
       id: listing
       tooltipApi: feedback
@@ -457,6 +492,8 @@ PanelWindow {
       Layout.fillHeight: true
       request: root.request
       fileActions: root.request.browser.operations
+      retainViewModel: !root.request.settled
+      clearFilter: root.request.clearFilters
       onEditPathRequested: initial => header.editPath(initial)
       onFilterRequested: initial => header.focusFilter(initial)
       onQuickLookRequested: tile => {
@@ -478,7 +515,9 @@ PanelWindow {
       keyFocusOwner: listing
       anchors.fill: parent
       preview: filePreview
-      onCloseRequested: root.dismissLayer()
+      cursor: root.request.selection.cursor
+      count: root.request.browser.count
+      onCloseRequested: quickLook.close(true)
       onMoveRequested: delta => root.request.selection.move(delta, false)
     }
     }
@@ -494,7 +533,7 @@ PanelWindow {
       Layout.fillWidth: true
       visible: root.request.choices.length > 0
       request: root.request
-      enabled: !root.quickLookOpen && !root.request.pendingReplace
+      enabled: !root.request.pendingReplace
     }
       FileChooserFooter {
       id: footer
@@ -503,7 +542,7 @@ PanelWindow {
       Layout.margins: Style.marginL
       request: root.request
       completionBounds: panel
-      enabled: !root.quickLookOpen && !root.request.pendingReplace
+      enabled: !root.request.pendingReplace
     }
     }
       FileDialogResizeGrip {
@@ -512,82 +551,38 @@ PanelWindow {
       anchors.bottom: parent.bottom
       width: Style.marginL
       height: width
-      visible: !root.quickLookOpen && !root.request.pendingReplace && !root.deleteConfirmOpen
+      visible: !root.request.pendingReplace && !root.deleteConfirmOpen
       onResizeRequested: (dx, dy) => root.resizePanel(dx, dy)
     }
       FileDeleteConfirmation {
       id: deleteOverlay
       anchors.fill: parent
+      anchors.margins: panel.border.width
       operations: root.operations
       returnFocus: listing
     }
-      ChooserFocusScope {
+      FileQuestion {
       id: replaceOverlay
       anchors.fill: parent
+      anchors.margins: panel.border.width
       visible: root.request.pendingReplace !== ""
-      Accessible.role: Accessible.Dialog
-      Accessible.name: I18n.tr("widgets.file-picker.overwrite-title")
-      Accessible.description: root.request.pendingReplace
-      NInputGuard {
-      target: replaceOverlay
-      focusTarget: changeNameButton
-      focusOwner: root.request.method === "save" ? footer.nameFocusTarget : listing
-      focusOnActivation: true
-    }
-      Rectangle {
-      anchors.fill: parent
-      radius: panel.radius
-      color: Qt.alpha(AtmoColor.mSurface, 0.95)
-    }
-      MouseArea {
-      anchors.fill: parent
-    }
-      ColumnLayout {
-      anchors.centerIn: parent
-      width: Math.min(parent.width - Style.margin2XL, 480 * Style.uiScaleRatio)
-      spacing: Style.marginL
-      AtmoIcon {
-      Layout.alignment: Qt.AlignHCenter
-      icon: Icon.filepickerFile
-      pointSize: Style.fontSizeXXXL * 2
-      color: AtmoColor.mOnSurfaceVariant
-    }
-      NText {
-      Layout.fillWidth: true
-      text: I18n.tr("widgets.file-picker.overwrite-title")
-      horizontalAlignment: Text.AlignHCenter
-      pointSize: Style.fontSizeL
-    }
-      NText {
-      Layout.fillWidth: true
-      text: Paths.leaf(root.request.pendingReplace)
-      horizontalAlignment: Text.AlignHCenter
-      pointSize: Style.fontSizeL
-    }
-      NText {
-      Layout.fillWidth: true
-      text: I18n.tr("widgets.file-picker.overwrite-description")
-      wrapMode: Text.Wrap
-      horizontalAlignment: Text.AlignHCenter
-    }
-      RowLayout {
-      Layout.alignment: Qt.AlignHCenter
-      spacing: Style.marginM
-      ChooserButton {
-      id: changeNameButton
-      focus: replaceOverlay.visible
-      text: I18n.tr(root.request.method === "saveFiles" ? "widgets.file-picker.back" : "widgets.file-picker.change-name")
-      primary: true
-      onClicked: root.editAfterReplace()
-    }
-      ChooserButton {
-      id: replaceButton
-      text: I18n.tr("widgets.file-picker.replace")
-      visible: !root.request.busy
-      onClicked: root.request.confirmReplace()
-    }
-    }
-    }
+      readonly property var location: QuestionState.replacementLocation(root.request.pendingReplace)
+      title: I18n.tr("widgets.file-picker.overwrite-file-title", {
+      name: location.name
+    })
+      description: I18n.tr("widgets.file-picker.overwrite-folder-description", {
+      folder: location.folder
+    })
+      questionIdentity: root.request.pendingReplace
+      items: root.request.pendingReplaceItem ? [root.request.pendingReplaceItem] : []
+      safeLabel: I18n.tr(root.request.method === "saveFiles" ? "widgets.file-picker.back" : "widgets.file-picker.change-name")
+      confirmLabel: I18n.tr("widgets.file-picker.replace")
+      canConfirm: !root.request.busy
+      applyAllLabel: root.request.method === "saveFiles" && root.request.pendingReplaceCount > 1 ? I18n.trp("widgets.file-picker.apply-all", root.request.pendingReplaceCount) : ""
+      returnFocus: root.request.method === "save" ? footer.nameFocusTarget : listing
+      safeFocusTarget: root.request.method === "save" ? footer.nameFocusTarget : null
+      onSafeAnswer: root.editAfterReplace()
+      onConfirmed: applyAll => root.request.confirmReplace(applyAll)
     }
     }
     }

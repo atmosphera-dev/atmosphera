@@ -5,19 +5,24 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import "../../Services/Files/FilePaths.js" as Paths
+import "FilePreviewLayout.js" as PreviewLayout
 import qs.Commons
 import qs.Services.Files
 import qs.Widgets
 
-ChooserFocusScope {
+FocusScope {
   id: root
   property var tooltipApi: null
   required property var preview
   property bool opened: false
   property Item keyFocusOwner: null
+  property int cursor: -1
+  property int count: 0
+  property bool _returnFocus: true
+  readonly property var neighbors: PreviewLayout.neighbors(cursor, count)
   NInputGuard {
     target: root
-    focusOwner: root.keyFocusOwner
+    focusOwner: root._returnFocus ? root.keyFocusOwner : null
     focusOnActivation: true
   }
   property rect origin: Qt.rect(0, 0, 1, 1)
@@ -33,15 +38,16 @@ ChooserFocusScope {
   readonly property bool expanding: grow.running
   readonly property bool audio: decodable && preview.kind === "audio"
   readonly property bool media: decodable && (audio || preview.kind === "video")
-  readonly property size targetSize: Qt.size(Math.max(1, audio ? Math.min(width - Style.margin2XL, 620 * Style.uiScaleRatio) : width - Style.margin2XL), Math.max(1, audio ? Math.min(height - Style.margin2XL, sheetContent.implicitHeight + Style.marginL * 2) : height - Style.margin2XL))
+  readonly property size targetSize: Qt.size(Math.max(1, width), Math.max(1, height))
   readonly property rect geometry: Qt.rect(sheet.x, sheet.y, sheet.width, sheet.height)
-  readonly property real targetX: (width - targetSize.width) / 2
-  readonly property real targetY: (height - targetSize.height) / 2
+  readonly property real targetX: 0
+  readonly property real targetY: 0
+  readonly property string details: PreviewLayout.details(item, PreviewLayout.typeLabel(item, FileTypes.extension, I18n.tr), renderer && renderer.dimensions !== undefined ? renderer.dimensions : null, FileTypes.formatSize, FileTypes.formatDate)
   signal closeRequested
   signal moveRequested(int delta)
   visible: opened
   clip: true
-  Accessible.role: Accessible.Dialog
+  Accessible.role: Accessible.Pane
   Accessible.name: root.item ? root.item.name : I18n.tr("widgets.file-picker.title")
 
   FilePlayback {
@@ -54,69 +60,106 @@ ChooserFocusScope {
   NScopedShortcut {
     scope: root
     sequence: "Space"
-    enabled: root.opened
+    enabled: root.opened && root.activeFocus
     onActivated: root.closeRequested()
   }
   NScopedShortcut {
     scope: root
     sequence: "Left"
-    enabled: root.opened && (!transport.item || !transport.item.adjusting)
+    enabled: root.opened && root.activeFocus && (!transport.item || !transport.item.adjusting)
     onActivated: root.moveRequested(-1)
   }
   NScopedShortcut {
     scope: root
     sequence: "Right"
-    enabled: root.opened && (!transport.item || !transport.item.adjusting)
+    enabled: root.opened && root.activeFocus && (!transport.item || !transport.item.adjusting)
     onActivated: root.moveRequested(1)
   }
   NScopedShortcut {
     scope: root
     sequence: "Up"
-    enabled: root.opened && (!transport.item || !transport.item.adjusting)
+    enabled: root.opened && root.activeFocus && (!transport.item || !transport.item.adjusting)
     onActivated: root.moveRequested(-1)
   }
   NScopedShortcut {
     scope: root
     sequence: "Down"
-    enabled: root.opened && (!transport.item || !transport.item.adjusting)
+    enabled: root.opened && root.activeFocus && (!transport.item || !transport.item.adjusting)
     onActivated: root.moveRequested(1)
   }
   NScopedShortcut {
     scope: root
     sequence: "Ctrl+P"
-    enabled: root.opened && root.media
+    enabled: root.opened && root.activeFocus && root.media
     onActivated: playback.toggle()
   }
   NScopedShortcut {
     scope: root
     sequence: "Ctrl+Left"
-    enabled: root.opened && root.media
+    enabled: root.opened && root.activeFocus && root.media
     onActivated: playback.seekBy(-5000)
   }
   NScopedShortcut {
     scope: root
     sequence: "Ctrl+Right"
-    enabled: root.opened && root.media
+    enabled: root.opened && root.activeFocus && root.media
     onActivated: playback.seekBy(5000)
   }
   NScopedShortcut {
     scope: root
     sequence: "Ctrl+Up"
-    enabled: root.opened && root.media
+    enabled: root.opened && root.activeFocus && root.media
     onActivated: playback.volumeBy(0.05)
   }
   NScopedShortcut {
     scope: root
     sequence: "Ctrl+Down"
-    enabled: root.opened && root.media
+    enabled: root.opened && root.activeFocus && root.media
     onActivated: playback.volumeBy(-0.05)
   }
 
   function openFrom(tile) {
+    _returnFocus = true;
     origin = tile;
     opened = true;
     forceActiveFocus();
     grow.restart();
+  }
+  function close(restoreFocus) {
+    _returnFocus = restoreFocus;
+    grow.stop();
+    opened = false;
+  }
+  function updateContext(reason) {
+    if (opened && PreviewLayout.closesFor(reason, item))
+      close(false);
+  }
+  function snapshot(target) {
+    function rect(item) {
+      var r = item.mapToItem(target, 0, 0, item.width, item.height);
+      return {
+        x: r.x,
+        y: r.y,
+        width: r.width,
+        height: r.height
+      };
+    }
+    return {
+      frame: rect(root),
+      details: details,
+      detailsFrame: rect(detailsRow),
+      nameFrame: rect(fileName),
+      factsFrame: rect(fileFacts),
+      nameTruncated: fileName.truncated,
+      nameNaturalWidth: fileName.implicitWidth,
+      mediaFrame: rect(mediaLoader),
+      transportFrame: transport.active ? rect(transport) : null,
+      previous: previousButton.visible,
+      next: nextButton.visible,
+      controls: [previousButton, nextButton, backButton].filter(button => button.visible).map(button => Object.assign({
+                                                                                                                        name: button.Accessible.name
+                                                                                                                      }, rect(button)))
+    };
   }
   Keys.onPressed: event => {
     if (event.modifiers !== Qt.NoModifier) {
@@ -134,24 +177,12 @@ ChooserFocusScope {
       event.accepted = false;
   }
   Rectangle {
-    anchors.fill: parent
-    color: AtmoColor.mSurface
-    opacity: 0.85
-  }
-  MouseArea {
-    anchors.fill: parent
-    onClicked: root.closeRequested()
-  }
-  Rectangle {
     id: sheet
     x: root.targetX
     y: root.targetY
     width: root.targetSize.width
     height: root.targetSize.height
-    color: AtmoColor.mSurfaceVariant
-    radius: Style.radiusM
-    border.width: Style.borderS
-    border.color: AtmoColor.mOutline
+    color: AtmoColor.mSurface
     MouseArea {
       anchors.fill: parent
     }
@@ -197,34 +228,52 @@ ChooserFocusScope {
       spacing: Style.marginM
       RowLayout {
         Layout.fillWidth: true
-        NText {
+        Layout.fillHeight: true
+        spacing: Style.marginM
+        Item {
+          Layout.preferredWidth: previousButton.implicitHeight
+          Layout.fillHeight: true
+          anchors.alignWhenCentered: false
+          ChooserButton {
+            id: previousButton
+            anchors.centerIn: parent
+            anchors.alignWhenCentered: false
+            tooltipApi: root.tooltipApi
+            icon: Icon.chevronLeft
+            tooltipText: I18n.tr("common.previous")
+            visible: root.neighbors.previous
+            onClicked: root.moveRequested(-1)
+          }
+        }
+        Loader {
+          id: mediaLoader
           Layout.fillWidth: true
-          Layout.minimumWidth: 0
-          text: root.item ? root.item.name : ""
-          pointSize: Style.fontSizeL
-          elide: Text.ElideMiddle
+          Layout.fillHeight: true
+          active: root.opened
+          sourceComponent: root.preview.status === "error" || (!root.decodable && root.preview.kind !== "text") ? information : ({
+                                                                                                                                   image: imagePreview,
+                                                                                                                                   animatedImage: imagePreview,
+                                                                                                                                   video: movingImage,
+                                                                                                                                   audio: sound,
+                                                                                                                                   text: textPreview,
+                                                                                                                                   pdf: root.preview.pdfAvailable ? pdfPreview : information
+                                                                                                                                 })[root.preview.kind] || information
         }
-        ChooserButton {
-          tooltipApi: root.tooltipApi
-          icon: Icon.close
-          tooltipText: I18n.tr("common.close")
-          onClicked: root.closeRequested()
+        Item {
+          Layout.preferredWidth: nextButton.implicitHeight
+          Layout.fillHeight: true
+          anchors.alignWhenCentered: false
+          ChooserButton {
+            id: nextButton
+            anchors.centerIn: parent
+            anchors.alignWhenCentered: false
+            tooltipApi: root.tooltipApi
+            icon: Icon.chevronRight
+            tooltipText: I18n.tr("common.next")
+            visible: root.neighbors.next
+            onClicked: root.moveRequested(1)
+          }
         }
-      }
-      Loader {
-        id: mediaLoader
-        Layout.fillWidth: true
-        Layout.fillHeight: !root.audio
-        Layout.preferredHeight: root.audio ? implicitHeight : -1
-        active: root.opened
-        sourceComponent: root.preview.status === "error" || (!root.decodable && root.preview.kind !== "text") ? information : ({
-                                                                                                                                 image: imagePreview,
-                                                                                                                                 animatedImage: imagePreview,
-                                                                                                                                 video: movingImage,
-                                                                                                                                 audio: sound,
-                                                                                                                                 text: textPreview,
-                                                                                                                                 pdf: root.preview.pdfAvailable ? pdfPreview : information
-                                                                                                                               })[root.preview.kind] || information
       }
       Loader {
         id: transport
@@ -237,25 +286,36 @@ ChooserFocusScope {
         }
       }
       RowLayout {
+        id: detailsRow
         Layout.fillWidth: true
+        spacing: Style.marginM
         NText {
-          text: root.item && !root.item.directory ? FileTypes.formatSize(root.item.size) : I18n.tr("widgets.file-picker.folder")
-          pointSize: Style.fontSizeS
-          features: ({
-                       tnum: 1
-                     })
-          color: AtmoColor.mOnSurfaceVariant
-        }
-        Item {
+          id: fileName
+          Layout.minimumWidth: 0
           Layout.fillWidth: true
+          Layout.preferredWidth: Math.ceil(implicitWidth)
+          Layout.maximumWidth: Math.ceil(implicitWidth)
+          text: root.item ? root.item.name : ""
+          elide: Text.ElideMiddle
+          font.weight: Style.fontWeightSemiBold
+          Accessible.name: text
         }
         NText {
-          text: root.item ? FileTypes.formatDate(root.item.modified) : ""
+          id: fileFacts
+          Layout.minimumWidth: 0
+          Layout.fillWidth: true
+          Layout.preferredWidth: implicitWidth
+          text: root.details
           pointSize: Style.fontSizeS
           features: ({
                        tnum: 1
                      })
           color: AtmoColor.mOnSurfaceVariant
+        }
+        ChooserButton {
+          id: backButton
+          text: I18n.tr("widgets.file-picker.back-to-list")
+          onClicked: root.closeRequested()
         }
       }
     }
@@ -267,6 +327,7 @@ ChooserFocusScope {
       readonly property bool playing: image.playing
       readonly property int frames: image.frameCount
       readonly property string errorReason: image.errorReason
+      readonly property size dimensions: image.decodedSize
       AtmoImage {
         id: image
         anchors.fill: parent
@@ -293,6 +354,7 @@ ChooserFocusScope {
       readonly property string previewState: playback.status === "error" ? "error" : video.sourceRect.width > 0 ? "ready" : "loading"
       readonly property real position: playback.position
       readonly property var videoOutput: video
+      readonly property size dimensions: Qt.size(video.sourceRect.width, video.sourceRect.height)
       VideoOutput {
         id: video
         anchors.fill: parent
@@ -413,8 +475,12 @@ ChooserFocusScope {
       }
       NText {
         Layout.alignment: Qt.AlignHCenter
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
         text: root.item ? root.item.name : ""
         pointSize: Style.fontSizeL
+        horizontalAlignment: Text.AlignHCenter
+        elide: Text.ElideMiddle
       }
       NText {
         Layout.alignment: Qt.AlignHCenter

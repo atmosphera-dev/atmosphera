@@ -67,6 +67,18 @@ class PresentationTest(unittest.TestCase):
         self.assertEqual(commands, [["grim", "-g", "70,77 696x447"]] * 2)
         self.assertEqual(first, second)
 
+    def test_reduced_motion_finishes_at_the_content_frame(self):
+        value = {"motion": dict(duration=0, running=False, geometry=dict(x=0, y=0, width=908, height=544)),
+                 "previewFrame": {"frame": dict(x=191, y=62, width=908, height=544)}}
+        self.assertTrue(driver["reduced_motion_at_final_frame"](value))
+        for key, wrong in (("x", 18), ("width", 800), ("height", 500)):
+            changed = deepcopy(value)
+            changed["motion"]["geometry"][key] = wrong
+            self.assertFalse(driver["reduced_motion_at_final_frame"](changed))
+        for key, wrong in (("duration", 300), ("running", True)):
+            changed = deepcopy(value)
+            changed["motion"][key] = wrong
+            self.assertFalse(driver["reduced_motion_at_final_frame"](changed))
 
     def test_tab_cycle_reaches_controls_after_many_places_and_ancestors(self):
         names = [f"Place {index}" for index in range(40)] + ["View", "File type", "Upload", "Place 0"]

@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell
 import "../../Helpers/PortalPaths.js" as PortalPaths
 import "FilePaths.js" as Paths
+import "FileReplaceState.js" as ReplaceState
 import "FileSaveNames.js" as SaveNames
 import qs.Commons
 
@@ -55,6 +56,8 @@ Scope {
   property var choiceValues: ({})
   property var currentFilter: null
   readonly property string pendingReplace: _pendingReplace
+  readonly property int pendingReplaceCount: _replacements.length
+  readonly property var pendingReplaceItem: ReplaceState.itemForPath(_replacementItems, _pendingReplace)
   readonly property string errorText: _errorText
   readonly property bool settled: _settled
   readonly property bool busy: _checking || _nameChecking || typedPaths.busy || droppedPath.busy || browser.status === "loading" || browser.operations.busy || browser.operations.renaming || browser.operations.pendingDelete.length > 0
@@ -72,6 +75,7 @@ Scope {
   property string _errorText: ""
   property var _saveFilesNames: []
   property var _replacements: []
+  property var _replacementItems: []
   property var _approved: []
   property var _snapshot: null
 
@@ -322,6 +326,8 @@ Scope {
     selectionCheck.stop();
     _checking = false;
     _pendingReplace = "";
+    _replacements = [];
+    _replacementItems = [];
     _errorText = "";
     _approved = [];
     _snapshot = null;
@@ -569,6 +575,7 @@ try:
     if not os.access(folder, os.R_OK | os.X_OK):
         raise ValueError('folder-unreadable')
     replacements = []
+    replacement_items = []
     writable = True
     for value in paths:
         path = path_bytes(value)
@@ -583,9 +590,21 @@ try:
                 raise ValueError('folder-unwritable')
             if os.path.lexists(path):
                 if not os.path.isfile(path) or not os.access(path, os.W_OK):
+                    if not os.path.lexists(path):
+                        continue
+                    raise ValueError('cannot-replace')
+                try:
+                    facts = os.stat(path)
+                except FileNotFoundError:
+                    if not os.path.lexists(path):
+                        continue
+                    raise ValueError('cannot-replace')
+                except OSError:
                     raise ValueError('cannot-replace')
                 replacements.append(value)
-    print(json.dumps({'ok': True, 'replacements': replacements, 'writable': writable}))
+                replacement_items.append({'path': value, 'name': os.path.basename(path).decode('utf-8', 'replace'), 'size': facts.st_size,
+                                          'modified': facts.st_mtime * 1000, 'directory': False})
+    print(json.dumps({'ok': True, 'replacements': replacements, 'replacementItems': replacement_items, 'writable': writable}))
 except (ValueError, OSError) as e:
     print(json.dumps({'ok': False, 'error': str(e)}))
 `)
@@ -621,10 +640,8 @@ except (ValueError, OSError) as e:
       _errorText = I18n.tr("widgets.file-picker." + result.error);
       return;
     }
-    var approved = Object.create(null);
-    for (var path of _approved)
-      approved[path] = true;
-    _replacements = result.replacements.filter(path => !approved[path]);
+    _replacementItems = result.replacementItems;
+    _replacements = ReplaceState.remaining(result.replacements, _approved);
     if (_replacements.length) {
       _pendingReplace = _replacements[0];
       return;
@@ -656,10 +673,10 @@ except (ValueError, OSError) as e:
     FileChooserMemory.remember(appId, folder, prefs);
   }
 
-  function confirmReplace() {
+  function confirmReplace(applyAll) {
     if (_settled || !_pendingReplace || busy)
       return;
-    _approved = _approved.concat([_pendingReplace]);
+    _approved = ReplaceState.approve(_approved, _replacements, method === "saveFiles" && applyAll === true);
     _pendingReplace = "";
     _validate();
   }
