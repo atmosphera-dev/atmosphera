@@ -3,9 +3,6 @@
     active: Settings.isLoaded
     sourceComponent: Dock {}
   }
-  DockMenu {
-    id: surfacePinMenu
-  }
   Component {
     id: surfaceWindow
     QtObject {
@@ -146,6 +143,22 @@
     };
     Array.from(floatingDock().data).filter(child => child?.item?.slideDistance !== undefined).forEach(child => collect(child.item.contentItem));
     return found.sort((a, b) => a.x - b.x);
+  }
+
+  // The floating dock's kinds with every separator's name and whether its line is
+  // drawn, "divider" for a divider that is.
+  function dockLines() {
+    const view = dockView();
+    return view.entries.map(entry => {
+      const item = view.itemFor(entry);
+      return !item.isLine ? entry.kind : _find(item, child => child.objectName === "dockLine").visible ? entry.id : "nothing";
+    });
+  }
+
+  // Pulls from one entry's place to another's, and lets go there.
+  function dragTo(from, to) {
+    dragIcon(from, to);
+    dropIcon(to);
   }
 
   function dockIconApps() {
@@ -409,19 +422,19 @@
       },
       {
         name: "the menu knows the kept app by its alias",
-        actual: () => surfacePinMenu.isAppPinned("zen"),
+        actual: () => DockItemsService.isAppKept("zen"),
         expected: true
       },
       {
         name: "removing the alias removes the pin",
-        act: () => surfacePinMenu.toggleAppPin("zen"),
-        actual: () => [pins(), surfacePinMenu.isAppPinned("zen")],
+        act: () => DockItemsService.toggleApp("zen"),
+        actual: () => [pins(), DockItemsService.isAppKept("zen")],
         expected: [[], false]
       },
       {
         name: "keeping the alias stores the desktop file name",
-        act: () => surfacePinMenu.toggleAppPin("zen"),
-        actual: () => [pins(), surfacePinMenu.isAppPinned("zen")],
+        act: () => DockItemsService.toggleApp("zen"),
+        actual: () => [pins(), DockItemsService.isAppKept("zen")],
         expected: [[pin], true]
       },
       {
@@ -646,6 +659,119 @@
         expected: [false, null, ["two", pin], 4]
       },
       {
+        name: "separators stand where they are kept, and the divider isn't drawn after one",
+        act: () => lineUp(["one", "separator:1", "two", "separator:2"], ["app", "separator"]),
+        settle: 3,
+        actual: () => [dockLines(), dockIconApps(), dockController().startingApps],
+        expected: [["app", "separator:1", "app", "separator:2", "nothing", "app", "app"], ["one", "two", "app", "separator"], []]
+      },
+      {
+        name: "they have no name, no windows and no picture to look for, and are separators for a screen reader",
+        actual: () => ["separator:1", "separator:2"].map(id => dockView().itemFor(dockView().entries.find(entry => entry.id === id))).map(item => [item.name, item.nameable, item.toplevels.length, pictures(item).map(picture => picture.iconName).join(""), item.Accessible.role === Accessible.Separator, item.settled]),
+        expected: Array(2).fill(["", false, 0, "", true, true])
+      },
+      {
+        name: "a click on one starts nothing",
+        act: () => {
+          surfaceLaunches = LauncherActionService.pending.length;
+          clickIcon(1);
+        },
+        settle: 3,
+        actual: () => [LauncherActionService.pending.length - surfaceLaunches, dockController().startingApps, openedMenu(), surfacePinWrites],
+        expected: [0, [], null, 0]
+      },
+      {
+        name: "an app dragged past a separator is stored after it, with one write",
+        act: () => dragTo(0, 1),
+        actual: () => [dockLines(), pins(), surfacePinWrites],
+        expected: [["separator:1", "app", "app", "separator:2", "nothing", "app", "app"], ["separator:1", "one", "two", "separator:2"], 1]
+      },
+      {
+        name: "the last separator dragged away from the end lets the divider show, before the drop too",
+        act: () => {
+          dragIcon(3, 1);
+          surfaceIcon = Array.from(dockView().drawnKinds);
+          dropIcon(1);
+        },
+        actual: () => [surfaceIcon, dockLines(), pins(), surfacePinWrites],
+        expected: [["separator", "separator", "app", "app", "divider", "app", "app"], ["separator:1", "separator:2", "app", "app", "divider", "app", "app"], ["separator:1", "separator:2", "one", "two"], 2]
+      },
+      {
+        name: "a separator dragged past the divider stays with the kept items",
+        act: () => dragTo(0, 6),
+        actual: () => [dockLines(), pins(), surfacePinWrites],
+        expected: [["separator:2", "app", "app", "separator:1", "nothing", "app", "app"], ["separator:2", "one", "two", "separator:1"], 3]
+      },
+      {
+        name: "a running app dropped before a separator is kept there",
+        act: () => dragTo(6, 3),
+        actual: () => [dockLines(), pins(), surfacePinWrites],
+        expected: [["separator:2", "app", "app", "app", "separator:1", "nothing", "app"], ["separator:2", "one", "two", "separator", "separator:1"], 4]
+      },
+      {
+        name: "and dropped on the place of the divider that isn't drawn, after it",
+        act: () => dragTo(6, 5),
+        actual: () => [dockLines(), pins(), surfacePinWrites],
+        expected: [["separator:2", "app", "app", "app", "separator:1", "app"], ["separator:2", "one", "two", "separator", "separator:1", "app"], 5]
+      },
+      {
+        name: "a separator dragged off the dock says what a release does",
+        act: () => dragOff(4, 4, 1.5),
+        actual: () => [dockView().dragAction, dockView().removalText, dockView().drawnKinds[4], dockLines()[4], surfacePinWrites],
+        expected: ["remove", "Remove separator", "closed", "separator:1", 5]
+      },
+      {
+        name: "and is gone after it",
+        act: () => dropOff(4, 1.5),
+        actual: () => [dockLines(), pins(), surfacePinWrites],
+        expected: [["separator:2", "app", "app", "app", "app"], ["separator:2", "one", "two", "separator", "app"], 6]
+      },
+      {
+        name: "an app's menu adds a separator right after it, with the lowest free number",
+        act: () => {
+          rightClick(1);
+          choose("Add separator");
+        },
+        actual: () => [dockLines(), pins(), openedMenu(), surfacePinWrites],
+        expected: [["separator:2", "app", "separator:1", "app", "app", "app"], ["separator:2", "one", "separator:1", "two", "separator", "app"], null, 7]
+      },
+      {
+        name: "a separator's own menu removes it, or does what the dock's does",
+        act: () => rightClick(2),
+        settle: 3,
+        actual: () => [openedMenu(), menuEntry(), cutLabels()],
+        expected: [["Remove separator"].concat(dockItems("on", "off")), "separator:1", []]
+      },
+      {
+        name: "Remove separator removes this one",
+        act: () => choose("Remove separator"),
+        actual: () => [pins(), openedMenu(), surfacePinWrites],
+        expected: [["separator:2", "one", "two", "separator", "app"], null, 8]
+      },
+      {
+        name: "where running apps stand among the kept ones, a new separator still follows its app",
+        act: [() => {
+          dock.pinnedStatic = false;
+          dock.groupApps = true;
+          lineUp([], ["app", "other"]);
+        }, () => Settings.data.dock.pinnedApps = ["app", "one"], () => DockItemsService.addSeparatorAfter("app")],
+        settle: 3,
+        actual: () => [dockLines(), dockIconApps(), pins()],
+        expected: [["app", "separator:1", "app", "app"], ["app", "other", "one"], ["app", "separator:1", "one"]]
+      },
+      {
+        name: "and moves among them like an app",
+        act: () => dragTo(1, 2),
+        actual: () => [dockLines(), dockIconApps(), pins()],
+        expected: [["app", "app", "separator:1", "app"], ["app", "other", "one"], ["app", "separator:1", "one"]]
+      },
+      {
+        name: "keeping apps first again leaves it after the item before it",
+        act: () => dock.pinnedStatic = true,
+        actual: () => [dockLines(), dockIconApps()],
+        expected: [["app", "separator:1", "app", "divider", "app"], ["app", "one", "other"]]
+      },
+      {
         name: "the menu of an app with several windows lists them first",
         act: [() => {
           dock.groupApps = true;
@@ -677,7 +803,7 @@
         act: () => rightClick(1),
         settle: 3,
         actual: () => [openedMenu(), cutLabels()],
-        expected: [["first", "second", "-", "Focus", "Remove from Dock", "Close all"], []]
+        expected: [["first", "second", "-", "Focus", "Remove from Dock", "Add separator", "Close all"], []]
       },
       {
         name: "Remove from Dock does",
@@ -710,7 +836,7 @@
         name: "a kept app that isn't running can be removed, or do what its desktop file offers",
         act: () => rightClick(0),
         actual: openedMenu,
-        expected: ["Remove from Dock", "Private Window"]
+        expected: ["Remove from Dock", "Add separator", "Private Window"]
       },
       {
         name: "which closes the menu as well",

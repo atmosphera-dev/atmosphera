@@ -1,0 +1,87 @@
+import QtQuick
+import QtTest
+import "../../../Helpers/DockItems.js" as Items
+
+TestCase {
+  id: root
+  name: "DockItems"
+
+  readonly property var items: ["files", "separator:2", "zen-browser-bin", "separator:1"]
+
+  // Fails for a separator, which no app may be looked up for.
+  function resolve(appId) {
+    verify(!Items.isSeparator(appId), "looked up " + appId);
+    return ["zen", "zen.desktop"].includes(appId) ? "zen-browser-bin" : appId;
+  }
+
+  function test_is_separator() {
+    for (const name of ["separator:1", "separator:42"])
+      verify(Items.isSeparator(name), name);
+    for (const name of ["separator", "separator:", "separator:0", "separator:01", "separator:x", "separator:1.desktop", "my-separator:1", "", null, undefined, 1])
+      verify(!Items.isSeparator(name), String(name));
+  }
+
+  function test_apps() {
+    compare(Items.apps(items), ["files", "zen-browser-bin"]);
+    compare(Items.apps(["separator:1"]), []);
+    compare(Items.apps(null), []);
+  }
+
+  function test_find() {
+    compare(Items.find(items, "zen", resolve), "zen-browser-bin");
+    compare(Items.find(items, "separator:1", resolve), "separator:1");
+    compare(Items.find(items, "separator:3", resolve), "");
+    compare(Items.find(items, "other", resolve), "");
+    compare(Items.findApp(items, "zen", resolve), "zen-browser-bin");
+    compare(Items.findApp(["separator:1"], "separator", resolve), "");
+  }
+
+  function test_new_separator() {
+    compare(Items.newSeparator([]), "separator:1");
+    compare(Items.newSeparator(null), "separator:1");
+    compare(Items.newSeparator(items), "separator:3");
+    compare(Items.newSeparator(["separator:3", "separator:1"]), "separator:2");
+  }
+
+  function test_keep_before() {
+    compare(Items.keepBefore(items, "other", "separator:1", resolve), ["files", "separator:2", "zen-browser-bin", "other", "separator:1"]);
+    compare(Items.keepBefore(items, "other", "", resolve), items.concat("other"));
+    compare(Items.keepBefore(items, "separator:3", "separator:2", resolve), ["files", "separator:3", "separator:2", "zen-browser-bin", "separator:1"]);
+    // What is there already moves, under its stored name
+    compare(Items.keepBefore(items, "zen", "files", resolve), ["zen-browser-bin", "files", "separator:2", "separator:1"]);
+    compare(Items.keepBefore(items, "separator:2", "", resolve), ["files", "zen-browser-bin", "separator:1", "separator:2"]);
+    compare(Items.keepBefore(null, "separator:1", "", resolve), ["separator:1"]);
+  }
+
+  function test_remove() {
+    compare(Items.remove(items, "separator:2", resolve), ["files", "zen-browser-bin", "separator:1"]);
+    compare(Items.remove(items, "zen", resolve), ["files", "separator:2", "separator:1"]);
+    compare(Items.remove(items, "separator:3", resolve), items);
+    compare(Items.remove(items, "", resolve), items);
+  }
+
+  function test_toggle_app() {
+    compare(Items.toggleApp(items, "zen", resolve), ["files", "separator:2", "separator:1"]);
+    compare(Items.toggleApp(items, "other", resolve), items.concat("other"));
+    compare(Items.toggleApp(items, "", resolve), items);
+  }
+
+  function rows(...names) {
+    return names.map(name => ({
+      appId: name
+    }));
+  }
+
+    function test_arranged() {
+    compare(Items.arranged(items, rows("separator:1", "zen", "running", "files", "separator:2"), resolve), ["separator:1", "zen-browser-bin", "files", "separator:2"]);
+  }
+
+    // The taskbar shows no separators, and only some of the apps.
+    function test_arranged_apps() {
+    compare(Items.arrangedApps(items, rows("zen", "running", "files"), resolve), ["zen-browser-bin", "separator:2", "files", "separator:1"]);
+    compare(Items.arrangedApps(["separator:1", "a", "b", "separator:2", "c"], rows("c", "b"), resolve), ["separator:1", "c", "b", "separator:2", "a"]);
+    compare(Items.arrangedApps(items, [], resolve), items);
+    compare(Items.arrangedApps(["a", "separator:1", "a"], rows("a"), resolve), ["a", "separator:1"]);
+    compare(Items.arrangedApps(null, [], resolve), []);
+  }
+  }

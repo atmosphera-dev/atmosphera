@@ -102,6 +102,33 @@
         expected: ["a", "b", "pinned"]
       },
       {
+        name: "separators of the dock aren't shown",
+        act: () => DockItemsService.store(["separator:1", "pinned", "separator:2", "another"]),
+        actual: rowIds,
+        expected: ["a", "b", "pinned", "another"]
+      },
+      {
+        name: "reordering here leaves them where they are",
+        act: () => taskbar().reorderApps(3, 2),
+        actual: () => [rowIds(), DockItemsService.items()],
+        expected: [["a", "b", "another", "pinned"], ["separator:1", "another", "separator:2", "pinned"]]
+      },
+      {
+        name: "as does keeping an app",
+        act: () => DockItemsService.toggleApp("app-a"),
+        actual: () => [rowIds(), DockItemsService.items()],
+        expected: [["a", "b", "another", "pinned"], ["separator:1", "another", "separator:2", "pinned", "app-a"]]
+      },
+      {
+        name: "and removing one",
+        act: () => {
+          DockItemsService.toggleApp("app-a");
+          DockItemsService.toggleApp("another");
+        },
+        actual: () => [rowIds(), DockItemsService.items()],
+        expected: [["a", "b", "pinned"], ["separator:1", "separator:2", "pinned"]]
+      },
+      {
         name: "a wheel step passes the pinned app",
         act: () => {
           CompositorService.windows.setProperty(0, "isFocused", false);

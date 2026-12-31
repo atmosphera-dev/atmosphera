@@ -1,5 +1,6 @@
 {
   "actions": {
+    "add-separator": "Add separator",
     "clear-history": "Clear history",
     "close-all": "Close all",
     "close-app": "Close {app}",
@@ -23,6 +24,7 @@
     "raise-to-top": "Raise to top",
     "random-wallpaper": "Random wallpaper",
     "remove-from-dock": "Remove from Dock",
+    "remove-separator": "Remove separator",
     "run-custom-command": "Run custom command",
     "show-active-only": "Show active only",
     "show-all": "Show all",

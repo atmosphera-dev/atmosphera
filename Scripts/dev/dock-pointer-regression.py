@@ -58,7 +58,7 @@ PROBE = r'''
   FrameAnimation {
     running: root.testRevealed && (dockWindowLoader.item?.backingWindowVisible ?? false)
     onTriggered: {
-      const pictures = root.dockView.entries.filter(entry => entry.kind !== "divider").map(entry => [entry.id, root.testFind(root.dockView.itemFor(entry), item => item.iconName !== undefined)]);
+      const pictures = root.dockView.entries.filter(entry => !root.dockView.itemFor(entry)?.isLine).map(entry => [entry.id, root.testFind(root.dockView.itemFor(entry), item => item.iconName !== undefined)]);
       root.testReveals = root.testReveals.concat([pictures.filter(([id, picture]) => !picture?.ready).map(([id]) => id)]);
       root.testRevealed = false;
     }
@@ -168,9 +168,10 @@ PROBE = r'''
         icons: view.entries.map(entry => {
           const item = view.itemFor(entry);
           const mark = root.testFind(item, child => child.dotSize !== undefined);
-          return {id: entry.id, kind: entry.kind, app: item.appId, serial: root.testSerial(item), rect: whole(item.children[0]), jump: item.children[0].jump, opacity: item.children[0].opacity,
+          const drawn = item.isLine ? root.testFind(item, child => child.objectName === "dockLine") : item.children[0];
+          return {id: entry.id, kind: entry.kind, app: item.appId, serial: root.testSerial(item), rect: whole(drawn), jump: item.children[0].jump, opacity: drawn.opacity, seen: drawn.visible && drawn.width > 0 && drawn.height > 0,
                   mark: mark.style ? {style: mark.style, rect: whole(mark), windows: mark.windowCount, focused: mark.focusedIndex} : null};
-        }).filter(icon => icon.kind !== "divider"),
+        }).filter(icon => icon.id !== "divider"),
         ratio: view.pixelRatio, kinds: view.kinds, drawnKinds: view.drawnKinds, area: whole(view), starting: view.startingApps, back: placed(view, back.x, back.y, back.width, back.height),
         at: (view.vertical ? placed(view, 0, view.pointer, 0, 0)[1] : placed(view, view.pointer, 0, 0, 0)[0]),
         hovered: view.hovered, icon: view.hoveredItem?.appId ?? "", amount: view.amount, dragging: view.dragging,
@@ -636,14 +637,15 @@ def inside_area(state, icon):
 
 
 class Drag:
-    """One icon held by the pointer. Places are those of the resting dock."""
+    """One icon or separator held by the pointer, `beside` its middle. Places are those of the resting dock."""
 
-    def __init__(self, session, axis, app, resting=None):
+    def __init__(self, session, axis, app, resting=None, beside=0):
         self.session, self.axis, self.app = session, axis, app
         self.resting = resting or session.rest()
         self.back = self.resting['view']['back']
         self.writes = self.resting['writes']
-        session.move(*center(icon_of(self.resting, app)))
+        x, y = center(icon_of(self.resting, app))
+        session.move(*((x, y + beside) if axis.vertical else (x + beside, y)))
         session.button(1)
 
     def over(self, app):
@@ -742,10 +744,135 @@ def keeping_and_removing(session, position):
     session.configure()
 
 
-def check_removal(axis, state, icon, outside=True):
+def contrast(one, other):
+    """The contrast ratio of two colors, from 1 to 21."""
+    def luminance(color):
+        return sum(part * (value / 12.92 if value <= .04045 else ((value + .055) / 1.055) ** 2.4)
+                   for part, value in zip((.2126, .7152, .0722), (channel / 255 for channel in color)))
+    darker, lighter = sorted(map(luminance, (one, other)))
+    return (lighter + .05) / (darker + .05)
+
+
+def lines_seen(session, axis, places):
+    """How much the lines there stand out from the dock beside them, on the screen."""
+    picture = session.shot('lines')
+
+    def color(along, distance):
+        x, y = axis.point(along, distance)
+        return tuple(channel.getpixel((round(x), round(y))) for channel in picture.channels)
+    return [max(contrast(color(along + near, distance), color(along + 4, distance)) for near in (-1, 0, 1)) for along, distance in places]
+
+
+def separators(session, position):
+    """Lines the user puts among the kept apps: as easy to take as their cell is wide, and drags go past them."""
+    axis = Along(session, position)
+    one, two = 'separator:1', 'separator:2'
+    windows = [session.spawn(app) for app in APPS[3:]]
+    kept = [APPS[0], one, APPS[1], APPS[2]]
+    session.resting = state = session.configure(position, pinnedApps=kept, groupApps=True)
+    assert state['view']['kinds'] == ['app', 'separator', 'app', 'app', 'divider', 'app', 'app'], state['view']['kinds']
+    others = order(axis, state)[4:]
+    before, line, after = (icon_of(state, name) for name in kept[:3])
+    assert axis.length(line) == 1 and axis.depth(line) == ICON and axis.distance(line) == axis.distance(before), (line, before)
+    middle = (axis.start(before) + ICON + axis.start(after)) / 2
+    assert abs(axis.start(line) + .5 - middle) <= 1, (line, before, after)
+    # Both kinds of line can be seen, though they are thin
+    divider = (axis.start(icon_of(state, APPS[2])) + ICON + axis.start(icon_of(state, others[0]))) / 2
+    places = [(axis.start(line), axis.distance(line) + ICON / 2), (divider, axis.distance(line) + ICON / 2)]
+    for dark in (False, True):
+        session.ipc('configure', json.dumps(dict(colorSchemes=dict(darkMode=dark))))
+        try:
+            wait_for(lambda: min(lines_seen(session, axis, places)) >= 1.8, 'lines that stand out')
+        except AssertionError:
+            raise AssertionError(('lines are hard to see', 'dark' if dark else 'light', lines_seen(session, axis, places)))
+
+    # All of its cell is its own: a menu, no name, no start
+    starts, items = session.starts(), ['Remove separator', 'Turn hiding on', 'Turn magnification off', 'Dock settings']
+    for beside in (-6, 6):
+        place = axis.point(middle + beside, axis.distance(line) + ICON / 2)
+        session.rest()
+        session.move(*place)
+        view = session.still(lambda now: now['view']['amount'] == 1)['view']
+        assert view['label'] is None and view['icon'] == one, (view['label'], view['icon'])
+        session.click(*place)
+        session.rest()
+        state = session.open_menu(*place)
+        assert state['menu'] == items and state['choices']['at'] == one, (state['menu'], state['choices'])
+        session.click(*place)
+        session.until(lambda now: now['menu'] is None, 'a left click closing the menu')
+    assert session.starts() == starts, 'a click on a separator started something'
+
+    # Taken at the end of its cell, past an app and past the divider, where it stays with the kept items
+    drag = Drag(session, axis, one, beside=6)
+    drag.over(APPS[1])
+    wanted = [APPS[0], APPS[1], one, APPS[2]]
+    drag.held(lambda now: order(axis, now) == wanted + others)
+    drag.over(APPS[4])
+    wanted = [APPS[0], APPS[1], APPS[2], one]
+    state, held = drag.held(lambda now: order(axis, now)[:3] == wanted[:3] and 'closed' in now['view']['drawnKinds'])
+    assert inside_area(state, held) and state['view']['label'] is None, state['view']
+    state = drag.release(wanted)
+    assert order(axis, state) == wanted + others and state['view']['kinds'] == ['app'] * 3 + ['separator', 'closed', 'app', 'app'], state['view']
+
+    # Apps go past it both ways; the divider that isn't drawn is the place after it
+    # One taken at its end and hardly moved has not passed it
+    drag = Drag(session, axis, APPS[2], beside=ICON * .45)
+    session.move(*axis.point(axis.start(icon_of(drag.resting, APPS[2])) + ICON * .95, axis.distance(line) + ICON / 2 + 12))
+    drag.held(lambda now: order(axis, now) == wanted + others)
+    drag.release(wanted)
+    drag = Drag(session, axis, APPS[2])
+    drag.over(one)
+    wanted = [APPS[0], APPS[1], one, APPS[2]]
+    drag.held(lambda now: order(axis, now) == wanted + others and now['view']['drawnKinds'] == ['app', 'app', 'separator', 'app', 'divider', 'app', 'app'])
+    drag.release(wanted)
+    drag = Drag(session, axis, APPS[2])
+    drag.over(one)
+    drag.release([APPS[0], APPS[1], APPS[2], one])
+    drag = Drag(session, axis, others[0])
+    end = axis.start(icon_of(drag.resting, others[0])) - ICON * .1
+    session.move(*axis.point(end, axis.distance(line) + ICON / 2))
+    wanted = [APPS[0], APPS[1], APPS[2], one, others[0]]
+    drag.held(lambda now: now['view']['drawnKinds'] == ['app'] * 3 + ['separator', 'app', 'divider', 'app'])
+    drag.release(wanted)
+
+    # Out and back changes nothing; released outside it is gone
+    drag = Drag(session, axis, one)
+    drag.out()
+    state, held = drag.held(lambda now: now['view']['label'])
+    check_removal(axis, state, held, text='Remove separator')
+    assert state['view']['drawnKinds'].count('closed') == 1 and axis.depth(held['rect']) >= ICON, state['view']
+    drag.over(one)
+    drag.held(lambda now: now['view']['back'] == drag.back and now['view']['label'] is None)
+    drag.release(wanted)
+    drag = Drag(session, axis, one)
+    drag.out()
+    drag.held(lambda now: now['view']['label'])
+    wanted.remove(one)
+    assert order(axis, drag.release(wanted)) == wanted + others[1:]
+
+    # By menu, as many as wanted
+    for app, name in ((APPS[0], one), (APPS[1], two)):
+        session.rest()
+        session.open_menu(*center(icon_of(session.last, app)))
+        session.choose('Add separator')
+        wanted.insert(wanted.index(app) + 1, name)
+        session.until(lambda now: now['pins'] == wanted, 'the separator after its app')
+    state = session.rest()
+    assert order(axis, state) == wanted + others[1:], order(axis, state)
+    wait_for(lambda: session.stored('pinnedApps') == wanted, 'the separators being stored')
+    session.open_menu(*center(icon_of(state, one)))
+    session.choose('Remove separator')
+    wanted.remove(one)
+    session.until(lambda now: now['pins'] == wanted and one not in order(axis, now), 'the separator being gone')
+    for window in windows:
+        session.close(window)
+    session.configure()
+
+
+def check_removal(axis, state, icon, outside=True, text='Remove from Dock'):
     """The icon is whole, faded and beyond the dock, with the label beside it."""
     view = state['view']
-    assert view['label']['text'] == 'Remove from Dock' and icon['opacity'] == .5, (view['label'], icon)
+    assert view['label']['text'] == text and icon['opacity'] == .5 and icon['seen'], (view['label'], icon)
     assert inside_area(state, icon) and inside_area(state, view['label']), (view['area'], icon, view['label'])
     assert axis.distance(view['label']['rect']) >= axis.distance(icon['rect']) + axis.depth(icon['rect']), (icon, view['label'])
     if outside:
@@ -1457,7 +1584,7 @@ def app_menu(session):
     wait_for(lambda: [found['id'] for found in session.niri('windows')] == [other], 'its windows closing')
     normal()
     # One that isn't running leaves with its icon, and the menu with it
-    assert session.open_menu(*center(icon_of(session.resting, APPS[1])))['menu'] == ['Remove from Dock']
+    assert session.open_menu(*center(icon_of(session.resting, APPS[1])))['menu'] == ['Remove from Dock', 'Add separator']
     session.choose('Remove from Dock')
     session.until(lambda now: now['pins'] == [APPS[0], APPS[2]] and len(now['view']['icons']) == 3, 'the icon leaving')
     normal()
@@ -1582,6 +1709,39 @@ def attached_drags(session, position):
     session.configure()
 
 
+def attached_separators(session, position):
+    """The same lines inside the panel."""
+    axis, line = Along(session, position), 'separator:1'
+    window = session.spawn(APPS[4])
+    session.ipc('configure', json.dumps(dict(dock=dict(DOCK, dockType='attached', position=position, pinnedApps=[APPS[0], line, APPS[1]]), bar=dict(barType='framed'))))
+    reveal_panel(session, axis)
+    drag = Drag(session, axis, line, session.still(), beside=-6)
+    drag.over(APPS[4])
+    wanted = [APPS[0], APPS[1], line]
+    state, held = drag.held(lambda now: now['view']['drawnKinds'] == ['app', 'app', 'separator', 'closed', 'app'])
+    assert inside_area(state, held), (state['view']['area'], held)
+    drag.release(wanted)
+    drag = Drag(session, axis, APPS[0], session.still())
+    drag.over(line)
+    wanted = [APPS[1], line, APPS[0]]
+    drag.held(lambda now: order(axis, now) == wanted + APPS[4:])
+    drag.release(wanted)
+    drag = Drag(session, axis, line, session.still())
+    drag.out()
+    state, held = drag.held(lambda now: now['view']['tip'] == 'Remove separator')
+    assert held['opacity'] == .5 and held['seen'] and inside_area(state, held) and state['open'], (held, state['view'])
+    drag.release([APPS[1], APPS[0]])
+    state = session.still()
+    session.open_menu(*center(icon_of(state, APPS[1])))
+    session.choose('Add separator')
+    state = session.still(lambda now: now['pins'] == [APPS[1], line, APPS[0]] and line in order(axis, now))
+    assert session.open_menu(*center(icon_of(state, line)))['menu'] == ['Remove separator', 'Dock settings']
+    session.choose('Remove separator')
+    session.until(lambda now: now['pins'] == [APPS[1], APPS[0]], 'the separator being gone')
+    session.close(window)
+    session.configure()
+
+
 def inside(shell, work):
     session = Session(shell, work)
     try:
@@ -1602,6 +1762,8 @@ def inside(shell, work):
         for position in ('bottom', 'left'):
             starting(session, position)
             session.passed(f'{position}: a started app bounces until its own window opens, and is started once')
+            separators(session, position)
+            session.passed(f'{position}: separators are added, dragged past apps and the divider, passed by apps, and removed')
             own_menu(session, position)
             session.passed(f'{position}: a right-click beside the icons opens the dock\'s menu, whose switches work at once')
         empty(session)
@@ -1651,7 +1813,9 @@ def inside(shell, work):
                            ('the attached dock names, clicks, drags and closes', attached),
                            ('its own menu has the settings alone', attached_menu),
                            ('attached at the bottom, a drag keeps and removes', lambda session: attached_drags(session, 'bottom')),
-                           ('attached on the left too', lambda session: attached_drags(session, 'left'))):
+                           ('attached on the left too', lambda session: attached_drags(session, 'left')),
+                           ('attached at the bottom, separators move and leave', lambda session: attached_separators(session, 'bottom')),
+                           ('and on the left', lambda session: attached_separators(session, 'left'))):
             case(session)
             session.passed(name)
         print('DOCK_POINTER: PASS', flush=True)

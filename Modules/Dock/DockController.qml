@@ -34,13 +34,13 @@ Scope {
     appModel.update();
   }
 
-  // Moves an app to the place another one has now.
+  // Moves an app or a separator to the place another one has now.
   function move(entry, target) {
     const place = wanted => rows.findIndex(row => row.id === wanted.id);
     appModel.reorder(place(entry), place(target));
   }
 
-  // Keeps a running app at the place another one, or the divider, has now.
+  // Keeps a running app at the place another entry, or the divider, has now.
   function keep(entry, target) {
     appModel.keep(entry.row, target.row);
   }

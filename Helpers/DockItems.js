@@ -1,0 +1,62 @@
+.pragma library
+.import "DesktopIdentity.js" as DesktopIdentity
+
+// The items a dock keeps, in order: apps by their desktop file name, and separators
+// as "separator:N". No desktop file name has a colon.
+
+function isSeparator(item) {
+  return typeof item === "string" && /^separator:[1-9]\d*$/.test(item);
+}
+
+// Only the apps.
+function apps(items) {
+  return Array.from(items || []).filter(item => !isSeparator(item));
+}
+
+// A separator is itself under no other name, so no app is ever looked up for it.
+function identities(resolveId) {
+  return name => isSeparator(name) ? name : resolveId(name);
+}
+
+// The stored name of an app or a separator, or "".
+function find(items, name, resolveId) {
+  return DesktopIdentity.findPin(items, name, identities(resolveId));
+}
+
+// The kept app a window belongs to, or "".
+function findApp(items, appId, resolveId) {
+  return DesktopIdentity.findPin(apps(items), appId, resolveId);
+}
+
+// Keeps an app or a separator before another item, or after the last one.
+function keepBefore(items, name, before, resolveId) {
+  const list = Array.from(items || []), place = list.indexOf(before);
+  return DesktopIdentity.keepAt(list, name, place < 0 ? list.length : place, identities(resolveId));
+}
+
+function remove(items, name, resolveId) {
+  return DesktopIdentity.removePin(items, name, identities(resolveId));
+}
+
+function toggleApp(items, appId, resolveId) {
+  return DesktopIdentity.togglePin(items, appId, identities(resolveId));
+}
+
+// The name of a separator that isn't there yet, with the lowest free number.
+function newSeparator(items) {
+  let number = 1;
+  while (Array.from(items || []).includes("separator:" + number))
+    number++;
+  return "separator:" + number;
+}
+
+// The items in the order of these rows, which show separators too.
+function arranged(items, rows, resolveId) {
+  return DesktopIdentity.orderPins(items, rows, identities(resolveId));
+}
+
+// The same for rows that show only apps: every separator stays where it is.
+function arrangedApps(items, rows, resolveId) {
+  const ordered = DesktopIdentity.orderPins(apps(items), rows, resolveId);
+  return Array.from(items || []).map(item => isSeparator(item) ? item : ordered.shift()).filter(item => item !== undefined);
+}

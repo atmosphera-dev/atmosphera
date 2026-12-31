@@ -157,31 +157,13 @@ Item {
 
     combinedModel = list;
     sessionAppOrder = combinedModel.map(getAppKey);
-    savePinnedOrder();
-  }
-
-  function savePinnedOrder() {
-    const currentPinned = Settings.data.dock.pinnedApps || [];
-    const newPinned = DesktopIdentity.orderPins(currentPinned, combinedModel, DesktopIdentity.resolver(DesktopEntries));
-    if (JSON.stringify(currentPinned) !== JSON.stringify(newPinned)) {
-      Settings.data.dock.pinnedApps = newPinned;
-    }
-  }
-
-  // The menu's label and its action resolve the app the same way.
-  function isAppPinned(appId) {
-    return DesktopIdentity.isPinned(Settings.data.dock.pinnedApps, appId, DesktopIdentity.resolver(DesktopEntries));
-  }
-
-  function toggleAppPin(appId) {
-    if (appId)
-      Settings.data.dock.pinnedApps = DesktopIdentity.togglePin(Settings.data.dock.pinnedApps, appId, DesktopIdentity.resolver(DesktopEntries));
+    DockItemsService.arrangeApps(combinedModel);
   }
 
   // Function to update the combined model
   function updateCombinedModel() {
     const runningWindows = [];
-    const pinnedApps = Settings.data.dock.pinnedApps || [];
+    const pinnedApps = DockItemsService.apps();
     const resolveId = DesktopIdentity.resolver(DesktopEntries);
 
     // First pass: Add all running windows
@@ -683,7 +665,7 @@ Item {
     root.pluginApi?.showContextMenu(root, () => {
       if (!windowId)
         return [];
-      const pinned = root.isAppPinned(appId);
+      const pinned = DockItemsService.isAppKept(appId);
       const rows = [
               {
                 id: "focus",
@@ -726,7 +708,7 @@ Item {
             CompositorService.closeWindow(window);
         }
       } else if (action === "pin" && appId) {
-        root.toggleAppPin(appId);
+        DockItemsService.toggleApp(appId);
       } else if (typeof action === "number") {
         const chosen = desktopActions[action];
         if (chosen?.app && chosen.action)
