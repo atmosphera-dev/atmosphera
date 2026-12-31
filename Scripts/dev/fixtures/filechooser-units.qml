@@ -100,6 +100,40 @@ ShellRoot {
     }
   }
 
+  function buildCompletionLifetimeTests() {
+    step(() => true, function () {
+      same("completion.inactive-query", lifetimeCompletion._query, null);
+      lifetimeCompletion.text = "al";
+      lifetimeCompletion.basePath = root.base;
+      lifetimeCompletion.showHidden = true;
+      lifetimeCompletion.directoriesOnly = true;
+      lifetimeCompletion.nameFilter = ["Text", [[0, "*.txt"]]];
+      same("completion.inactive-inputs-unwatched", [lifetimeCompletion._query, lifetimeCompletion.busy, lifetimeCompletion.suggestions], [null, false, []]);
+      lifetimeCompletion.active = true;
+      same("completion.active-query", lifetimeCompletion._query, ["al", root.base, true, true, ["Text", [[0, "*.txt"]]], FileTypes.mimeLoading]);
+      lifetimeCompletion.active = false;
+      same("completion.inactive-query-clears", [lifetimeCompletion._query, lifetimeCompletion.busy, lifetimeCompletion.suggestions], [null, false, []]);
+    });
+    // Navigation can publish a new base path after Loader invalidates the
+    // field's context, before its children are deleted. Inactive suggestions
+    // must not observe that input or call into their invalid context.
+    for (let i = 0; i < 60; i++) {
+      step(() => Settings.isLoaded && I18n.isLoaded, function () {
+        chooserPresentation.active = true;
+      });
+      step(() => listingReady(chooserPresentation.item?.browser), function () {
+        chooserPresentation.item.browser.navigate(root.base + "/empty");
+        chooserPresentation.active = false;
+        gc();
+        calls.enqueueWith(queueFirst, "completion-unload");
+      });
+      step(() => queueEvents.length > 0, function () {
+        same("completion.unload-navigation-" + i, [chooserPresentation.active, queueEvents], [false, ["first:completion-unload"]]);
+        queueEvents = [];
+      });
+    }
+  }
+
   function buildPresentationTests() {
     step(() => Settings.isLoaded && I18n.isLoaded, function () {
       chooserPresentation.active = true;
@@ -108,6 +142,7 @@ ShellRoot {
       var browser = chooserPresentation.item.browser;
       same("browser.presentation-starts", [browser.currentPath, browser.count, browser.entryCount(), browser.entry(-1), browser.indexOfPath(root.base + "/missing")], [root.base, 5, 5, null, -1]);
       chooserPresentation.active = false;
+      gc();
     });
     // Ready can unload its context immediately. Operation reconciliation must
     // not leave a delayed callback which tries to run in that destroyed context.
@@ -119,6 +154,7 @@ ShellRoot {
         same("operations.destroy-settled-" + i, chooserPresentation.item.browser.operations.busy, false);
         chooserPresentation.item.browser.navigate(root.base + "/empty");
         chooserPresentation.active = false;
+        gc();
       });
     }
   }
@@ -132,7 +168,8 @@ ShellRoot {
       if (root.queueUnloadOnSettle && target.listingSettled) {
         root.queueUnloadOnSettle = false;
         chooserPresentation.active = false;
-        calls.enqueue(root.queueFirst, "barrier");
+        gc();
+        calls.enqueueWith(root.queueFirst, "barrier");
       }
     }
   }
@@ -141,6 +178,44 @@ ShellRoot {
   }
   FileCallQueue {
     id: errorBarrier
+  }
+  QtObject {
+    id: entranceSource
+    property int revision: 0
+    property int observed: 0
+    property FileCallQueue receiver: null
+    onRevisionChanged: {
+      observed++;
+      receiver.enqueue(root.queueFirst);
+      receiver.enqueueWith(root.queueFirst, "late");
+    }
+  }
+  Loader {
+    id: entranceOwner
+    active: false
+    sourceComponent: Item {
+      Component.onCompleted: entranceSource.receiver = entranceCalls
+      FileCallQueue {
+        id: entranceCalls
+      }
+    }
+  }
+  function buildQueueEntranceTests() {
+    for (let i = 0; i < 60; i++) {
+      step(() => true, function () {
+        entranceOwner.active = true;
+        var before = entranceSource.observed;
+        entranceOwner.active = false;
+        gc();
+        entranceSource.revision++;
+        same("queue.entrance-after-unload-" + i, entranceSource.observed, before + 1);
+        calls.enqueueWith(queueSecond, "entrance-barrier");
+      });
+      step(() => queueEvents.length > 0, function () {
+        same("queue.entrance-dropped-" + i, queueEvents, ["second:entrance-barrier"]);
+        queueEvents = [];
+      });
+    }
   }
   Loader {
     id: queuedOwner
@@ -158,6 +233,7 @@ ShellRoot {
       }
       function unload() {
         queuedOwner.active = false;
+        gc();
       }
     }
   }
@@ -168,7 +244,7 @@ ShellRoot {
     queueEvents = queueEvents.concat(["second:" + value]);
   }
   function queueAgain() {
-    calls.enqueue(queueFirst, "next");
+    calls.enqueueWith(queueFirst, "next");
     queueReentered = queueEvents.length === 0;
     queueEvents = ["reentered"];
   }
@@ -177,18 +253,21 @@ ShellRoot {
   }
   function buildQueueTests() {
     step(() => true, function () {
+      calls.enqueue(null);
+      calls.enqueueWith(null, "ignored");
+      same("queue.empty-callback-ignored", [calls._pending, calls.running], [[], false]);
       calls.enqueue(queueThrow);
-      calls.enqueue(queueFirst, "survived");
-      errorBarrier.enqueue(queueSecond, "error-barrier");
+      calls.enqueueWith(queueFirst, "survived");
+      errorBarrier.enqueueWith(queueSecond, "error-barrier");
     });
     step(() => queueEvents.includes("second:error-barrier"), function () {
       same("queue.independent-callbacks", queueEvents, ["first:survived", "second:error-barrier"]);
       queueEvents = [];
     });
     step(() => true, function () {
-      calls.enqueue(queueFirst, "old");
-      calls.enqueue(queueSecond, "middle");
-      calls.enqueue(queueFirst, "new");
+      calls.enqueueWith(queueFirst, "old");
+      calls.enqueueWith(queueSecond, "middle");
+      calls.enqueueWith(queueFirst, "new");
       same("queue.asynchronous", queueEvents, []);
     });
     step(() => queueEvents.length === 2, function () {
@@ -200,17 +279,18 @@ ShellRoot {
       same("queue.reentrant-next-event", [queueReentered, queueEvents], [true, ["reentered", "first:next"]]);
       queueEvents = [];
       queuedOwner.active = true;
-      queuedOwner.item.calls.enqueue(queuedOwner.item.append, "must not run");
+      queuedOwner.item.calls.enqueueWith(queuedOwner.item.append, "must not run");
       queuedOwner.active = false;
-      calls.enqueue(queueFirst, "barrier");
+      gc();
+      calls.enqueueWith(queueFirst, "barrier");
     });
     step(() => queueEvents.length > 0, function () {
       same("queue.dropped-on-unload", queueEvents, ["first:barrier"]);
       queueEvents = [];
       queuedOwner.active = true;
       queuedOwner.item.calls.enqueue(queuedOwner.item.unload);
-      queuedOwner.item.calls.enqueue(queuedOwner.item.append, "must not run");
-      calls.enqueue(queueFirst, "barrier");
+      queuedOwner.item.calls.enqueueWith(queuedOwner.item.append, "must not run");
+      calls.enqueueWith(queueFirst, "barrier");
     });
     step(() => queueEvents.length > 0, function () {
       same("queue.unload-during-drain", queueEvents, ["first:barrier"]);
@@ -226,7 +306,8 @@ ShellRoot {
         browser._rowsChanged();
         browser._sourceStateChanged();
         chooserPresentation.active = false;
-        calls.enqueue(queueFirst, "barrier");
+        gc();
+        calls.enqueueWith(queueFirst, "barrier");
       });
       step(() => queueEvents.length > 0, function () {
         same("queue.browser-unload-" + i, queueEvents, ["first:barrier"]);
@@ -308,10 +389,12 @@ ShellRoot {
     if (kind === "completion") {
       chooserPresentation.active = true;
       chooserPresentation.active = false;
+      gc();
     } else if (kind === "window-replace") {
       chooserPresentation.active = true;
       chooserPresentation.item.window.editAfterReplace();
       chooserPresentation.active = false;
+      gc();
     } else if (kind === "focus")
       view.listing.focusNavigation();
     else if (kind === "zoom")
@@ -362,7 +445,8 @@ ShellRoot {
       view.menu.backOrClose();
     }
     unloadViews.active = false;
-    calls.enqueue(queueFirst, "view-barrier");
+    gc();
+    calls.enqueueWith(queueFirst, "view-barrier");
   }
   function buildViewUnloadTests() {
     step(() => Settings.isLoaded && I18n.isLoaded, function () {
@@ -380,6 +464,7 @@ ShellRoot {
       var editor = view.listing.folderEditorState();
       same("queue.folder-editor-selected", editor.selection, [0, editor.name.length]);
       unloadViews.active = false;
+      gc();
     });
     for (let kind of ["completion", "window-replace", "focus", "zoom", "mode", "history", "create", "rename-cancel", "rename-editor", "cursor", "current-item", "places-refreshed", "places-menu", "menu-forward", "menu-back"]) {
       step(() => Settings.isLoaded && I18n.isLoaded, function () {
@@ -427,6 +512,7 @@ ShellRoot {
       function unloadBrowser() {
         focusSink.forceActiveFocus();
         browserLoader.active = false;
+        gc();
       }
       visible: true
       implicitWidth: 900
@@ -463,6 +549,9 @@ ShellRoot {
   FileCompletion {
     id: pathCompletion
     basePath: root.base
+  }
+  FileCompletion {
+    id: lifetimeCompletion
   }
   Loader {
     id: breadcrumbHeader
@@ -630,6 +719,7 @@ print(count)
     });
     step(() => embeddedPresentation.item.currentPath === "", function () {
       embeddedPresentation.active = false;
+      gc();
     });
     step(embeddedReady, function () {
       same("folder-browser.start", embedded.browser.currentPath, base);
@@ -667,6 +757,7 @@ print(count)
   function createRequest(method, options, appId) {
     if (request)
       request.destroy();
+    gc();
     responses = [];
     request = requestFactory.createObject(root, {
                                             method: method,
@@ -1608,6 +1699,7 @@ print(count)
       tooltipOwner = tooltipOwnerFactory.createObject(root);
       TooltipService.show(tooltipOwner, "Folder action", "auto", 5000);
       tooltipOwner.destroy();
+      gc();
       tooltipOwner = null;
     });
     step(() => !TooltipService.pendingTooltip && !TooltipService.activeTooltip, function () {
@@ -1710,8 +1802,10 @@ ET.ElementTree(root).write(target, encoding='unicode')
         request.cancel();
       });
     } else {
+      buildQueueEntranceTests();
       buildQueueTests();
       buildViewUnloadTests();
+      buildCompletionLifetimeTests();
       buildPresentationTests();
       buildTests();
       buildEmbeddedTests();

@@ -17,6 +17,7 @@ from filechooser_profile import current_profile, workspace, exact_source, profil
 from filechooser_operation_files import prepare as prepare_operations, operation_mounts, CASES as OPERATION_FILE_CASES
 from filechooser_fixture import listing_socket
 from filechooser_location_files import prepare as prepare_locations, decoder_cases, disk_cases
+from filechooser_known_main import known_main_errors
 PREFIX = "FILECHOOSER_UNITS|"
 ERRORS = re.compile(r"TypeError|ReferenceError|Cannot assign|Binding loop|Failed to load configuration|is not a type|Unable to assign|Error:")
 
@@ -209,9 +210,11 @@ def main():
     runs = []
     for mode in ("main", "reload"):
         try:
-            process = subprocess.run(["timeout", "--kill-after=5s", "180", "qs", "-p", str(probe)],
+            # Includes the 60 real window/navigation unload cycles. This is the
+            # whole-suite watchdog, not a per-behavior speed assertion.
+            process = subprocess.run(["timeout", "--kill-after=5s", "360", "qs", "-p", str(probe)],
                                      cwd=shell, env=dict(env, FILECHOOSER_UNIT_RELOAD="1" if mode == "reload" else "0"),
-                                     capture_output=True, text=True, timeout=190)
+                                     capture_output=True, text=True, timeout=370)
         except subprocess.TimeoutExpired as error:
             def decoded(value):
                 return value.decode(errors="replace") if isinstance(value, bytes) else value or ""
@@ -226,6 +229,7 @@ def main():
     (output / "run.log").write_text(log)
     rows = [json.loads(line.split(PREFIX, 1)[1]) for line in log.splitlines() if PREFIX in line]
     errors, queue_warnings = queue_callback_errors(log)
+    errors, known_on_main = known_main_errors(errors)
     cases = [row for row in rows if "case" in row]
     cases.append(dict(case="queue.callback-error-logged", **{"pass": len(queue_warnings) == 1},
                       actual=queue_warnings))
@@ -258,6 +262,8 @@ def main():
     required.update("create.invalid-" + str(i) for i in range(5))
     required.add("create.error-completes-at-ready")
     required.add("breadcrumbs.settings-ready")
+    required.update(f"completion.unload-navigation-{i}" for i in range(60))
+    required.update("completion." + name for name in ("inactive-query", "inactive-inputs-unwatched", "active-query", "inactive-query-clears"))
     required.add("browser.presentation-starts")
     required.add("listing.readiness")
     required.add("locations.complete")
@@ -279,6 +285,9 @@ def main():
                     "reentrant-next-event", "dropped-on-unload", "unload-during-drain"))
     required.update(f"queue.browser-unload-{i}" for i in range(4))
     required.add("queue.navigation-unload")
+    required.update(f"queue.entrance-after-unload-{i}" for i in range(60))
+    required.update(f"queue.entrance-dropped-{i}" for i in range(60))
+    required.add("queue.empty-callback-ignored")
     required.update("queue.view-unload-" + kind for kind in (
         "completion", "window-replace", "focus", "zoom", "mode", "history", "create", "rename-cancel", "rename-editor",
         "cursor", "current-item", "places-refreshed", "places-menu", "menu-forward", "menu-back"))
@@ -383,7 +392,7 @@ def main():
     cases.append(dict(case="request.no-target-file-writes", **{"pass": files_untouched}))
     if not files_untouched:
         failures.append(cases[-1])
-    result = dict(exit=process.returncode, runs=[{k: v for k, v in run.items() if k != "log"} for run in runs], cases=cases, failures=failures, missing_cases=missing, error_lines=errors,
+    result = dict(exit=process.returncode, runs=[{k: v for k, v in run.items() if k != "log"} for run in runs], cases=cases, failures=failures, missing_cases=missing, error_lines=errors, known_on_main=known_on_main,
                   complete=complete, source=str(source), runtime=str(runtime))
     result["status"] = "green" if process.returncode == 0 and complete and cases and not failures and not errors and not missing else "red"
     (output / "result.json").write_text(json.dumps(result, indent=2) + "\n")

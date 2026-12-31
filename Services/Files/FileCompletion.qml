@@ -14,18 +14,11 @@ Scope {
   readonly property bool busy: _busy
   property var _suggestions: []
   property bool _busy: false
-  onTextChanged: schedule()
-  onBasePathChanged: schedule()
-  onShowHiddenChanged: schedule()
-  onNameFilterChanged: schedule()
-  onDirectoriesOnlyChanged: schedule()
-  onActiveChanged: schedule()
-  Connections {
-    target: FileTypes
-    function onFiltersChanged() {
-      root.schedule();
-    }
-  }
+  // Inactive fields do not observe changing inputs, including a navigation
+  // published while their Loader context is being invalidated. MIME loading
+  // ends after FileTypes publishes its new filters.
+  readonly property var _query: active ? [text, basePath, directoriesOnly, showHidden, nameFilter, FileTypes.mimeLoading] : null
+  on_QueryChanged: schedule()
 
   function schedule() {
     worker.stop();

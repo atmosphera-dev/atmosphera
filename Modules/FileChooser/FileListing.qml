@@ -34,11 +34,10 @@ FocusScope {
   property var navigationApi: null
   readonly property bool contextOpen: contextMenu.visible
   // Retire delegate graphs while their bound listing context is still alive.
-  function retireViews() {
+  Component.onDestruction: {
     grid.model = null;
     list.model = null;
   }
-  Component.onDestruction: retireViews()
   function contextState(target) {
     return contextMenu.state(target);
   }
@@ -205,7 +204,7 @@ FocusScope {
     if (!saved)
     return;
     root.request.viewMode = saved.mode;
-    calls.enqueue(root.restoreViewport, saved);
+    calls.enqueueWith(root.restoreViewport, saved);
   }
     function onCreatingFolderChanged() {
     if (root.request.browser.creatingFolder)

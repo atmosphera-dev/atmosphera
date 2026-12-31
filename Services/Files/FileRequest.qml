@@ -120,7 +120,7 @@ Scope {
       return;
     if (intent.saveAs) {
       saveName = intent.saveAs;
-      calls.enqueue(root._acceptFor, _beginIntent());
+      calls.enqueueWith(root._acceptFor, _beginIntent());
     } else if (intent.file) {
       var index = requestBrowser.indexOfPath(intent.file);
       if (index >= 0)

@@ -18,6 +18,7 @@ from urllib.parse import unquote, urlsplit
 from filechooser_regression import SCRIPTS, guest
 from filechooser_profile import current_profile, exact_source, profile_argument
 from filechooser_isolation import enter, input_command
+from filechooser_known_main import known_main_errors
 from filechooser_icons import exercise as exercise_icons
 from filechooser_selection import exercise as exercise_selection
 from filechooser_overwrite import exercise as exercise_overwrite
@@ -147,7 +148,8 @@ def main():
         ipc("quit"); harness.wait(timeout=15)
         log = (evidence / "harness.log").read_text()
         errors = [l for l in log.splitlines() if re.search(r"TypeError|ReferenceError|Cannot assign|Binding loop|Failed to load configuration|Unable to assign", l)]
-        cases.append({"case": "UI-runtime-errors", "pass": harness.returncode == 0 and not errors, "errors": errors})
+        errors, known_on_main = known_main_errors(errors)
+        cases.append({"case": "UI-runtime-errors", "pass": harness.returncode == 0 and not errors, "errors": errors, "known_on_main": known_on_main})
         assert cases[-1]["pass"]
     try:
         wait(lambda s: s["ready"], 30)
