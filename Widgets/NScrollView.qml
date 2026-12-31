@@ -79,21 +79,24 @@ ScrollView {
   // higher, so the overflow alone can't decide about the room: content that
   // just fits without it would take it and give it back within one layout
   // pass, forever. An overflow takes the room at once. It is given back when
-  // the layout has settled, and not for a size that overflowed without it.
+  // the layout has settled, once for every size of the view and its content:
+  // sizes that overflowed without the room keep it.
   property bool _scrollbarRoom: false
   property string _returnedFor: ""
-  property string _keptFor: ""
+  property var _keptFor: []
 
   rightPadding: userRightPadding + (reserveScrollbarSpace && _scrollbarRoom ? handleWidth + Style.marginXS : 0)
 
   onVerticalScrollableChanged: _updateScrollbarRoom()
+  onWidthChanged: _updateScrollbarRoom()
 
   function _updateScrollbarRoom() {
     if (!verticalScrollable) {
       if (_scrollbarRoom)
         returnRoom.restart();
     } else if (!_scrollbarRoom) {
-      _keptFor = _returnedFor;
+      if (_returnedFor !== "")
+        _keptFor = _keptFor.concat(_returnedFor);
       _returnedFor = "";
       _scrollbarRoom = true;
     }
@@ -101,7 +104,7 @@ ScrollView {
 
   function _returnScrollbarRoom() {
     const size = [width, height, contentItem.contentHeight].join(" ");
-    if (verticalScrollable || !_scrollbarRoom || size === _keptFor)
+    if (verticalScrollable || !_scrollbarRoom || _keptFor.includes(size))
       return;
     _returnedFor = size;
     _scrollbarRoom = false;
@@ -117,8 +120,10 @@ ScrollView {
   FrameAnimation {
     running: root._returnedFor !== ""
     onTriggered: {
-      if (currentFrame > 2)
+      if (currentFrame > 2) {
         root._returnedFor = "";
+        root._keptFor = [];
+      }
     }
   }
 
@@ -209,10 +214,12 @@ ScrollView {
     }
 
     function onContentHeightChanged() {
+      root._updateScrollbarRoom();
       root._wheelTargetY = root.clampScrollY(root._wheelTargetY);
     }
 
     function onHeightChanged() {
+      root._updateScrollbarRoom();
       root._wheelTargetY = root.clampScrollY(root._wheelTargetY);
     }
   }

@@ -26,6 +26,7 @@ CASES = {
     'many-releases': ('dialog', '0.9.0'),
     'following': ('following', ''),
     'fitting': ('fitting', ''),
+    'kept': ('kept', ''),
 }
 
 

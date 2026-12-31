@@ -90,7 +90,7 @@ ShellRoot {
       id: host
       anchors.fill: parent
       active: false
-      sourceComponent: root.scenario === "settings" ? settings : root.scenario === "dialog" ? dialog : root.scenario === "following" ? following : fitting
+      sourceComponent: root.scenario === "settings" ? settings : root.scenario === "dialog" ? dialog : root.scenario === "following" ? following : root.scenario === "kept" ? kept : fitting
     }
   }
   Component {
@@ -175,6 +175,28 @@ ShellRoot {
             wrapMode: Text.WordWrap
             format: "markdown"
             text: Version.changelogSections[0].content.slice(0, 3000) + (fits.more ? "\n\nMore.".repeat(10) : "")
+          }
+        }
+      }
+    }
+  }
+  // Content that is higher when it is wider, like an image: without the room it
+  // overflows, with it it fits. The room stays, until one of the sizes changes.
+  Component {
+    id: kept
+    Item {
+      NScrollView {
+        id: keeps
+        objectName: "watched"
+        property real extra: 0
+        width: 700
+        height: 400
+        horizontalPolicy: ScrollBar.AlwaysOff
+        ColumnLayout {
+          width: keeps.availableWidth
+          Item {
+            Layout.fillWidth: true
+            implicitHeight: (width > 695 ? 410 : 390) + keeps.extra
           }
         }
       }
@@ -387,6 +409,18 @@ ShellRoot {
         return true;
       }
     });
+    const roomKept = {
+      name: "kept",
+      run: () => {
+        if (turns < 30)
+          return false;
+        const view = watched();
+        check(view.rightPadding > 0 && !view.verticalScrollable, "the room was given back: " + view.rightPadding + ", overflow " + view.verticalScrollable);
+        check(widthChanges <= 6, "the width changed " + widthChanges + " times");
+        widthChanges = 0;
+        return true;
+      }
+    };
     const change = act => ({
       name: "change",
       run: () => {
@@ -411,6 +445,7 @@ ShellRoot {
       dialog: updated,
       following: [watch, ends],
       // Room is taken and given back every time, not only once.
+      kept: [watch, roomKept, change(view => view.height = 420), roomFor(false), change(view => view.height = 400), roomKept, change(view => view.extra = -50), roomFor(false), change(view => view.extra = 0), roomKept, change(view => view.extra = -5), roomKept, change(view => view.width = 690), roomFor(false)],
       fitting: [watch, roomFor(true), asHighAsAt(690), roomFor(false), more, roomFor(true), less, roomFor(false), more, roomFor(true), less, roomFor(false), more, asHighAsAt(700), ends, less, ends]
     }[scenario];
   }
