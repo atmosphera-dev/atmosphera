@@ -3,6 +3,7 @@
 import json
 import importlib.util
 from pathlib import Path
+import subprocess
 import sys
 from unittest.mock import patch
 
@@ -42,6 +43,9 @@ def runner_file_checks(root):
     results.append({"case": "fixtures.runner-files-changed",
                     "pass": not runner.target_file_case(fixtures, overwrite, extensions)["pass"]})
     (overwrite / "third.txt").unlink()
+    crash = [runner.fixture_cases(subprocess.CompletedProcess([], code, out, "Traceback: gone")) for code, out in ((1, ""), (2, "[]"), (0, "{}"))]
+    results.append({"case": "fixtures.runner-files-crash", "pass": all(len(rows) == 1 and not rows[0]["pass"] and "gone" in rows[0]["error"] for rows in crash)
+                    and runner.fixture_cases(subprocess.CompletedProcess([], 1, "[{}]", "")) == [{}]})
     missing = runner.target_file_case(fixtures, overwrite, extensions)
     results.append({"case": "fixtures.runner-files-missing",
                     "pass": not missing["pass"] and "third.txt" in missing.get("error", "")})

@@ -29,6 +29,15 @@ def queue_callback_errors(log):
     return [line for line in lines if not expected.search(line)], warnings
 
 
+def fixture_cases(process):
+    """The rows of the fixture self-test, or one failed case if it crashed; both can end with 1."""
+    try:
+        rows = json.loads(process.stdout) if process.returncode in (0, 1) else None
+    except ValueError:
+        rows = None
+    return rows if isinstance(rows, list) else [{"case": "fixtures.filesystem", "pass": False, "error": process.stderr[-2000:]}]
+
+
 def target_file_case(fixtures, overwrite, extensions):
     """Report missing late-step files too, so an early stop still gets a report."""
     name = "request.no-target-file-writes"
@@ -262,7 +271,7 @@ def main():
     cases.append(dict(case="queue.callback-error-logged", **{"pass": len(queue_warnings) == 1},
                       actual=queue_warnings))
     cases += json.loads(bookmark_tests.stdout) if bookmark_tests.returncode == 0 else [dict(case="bookmarks.filesystem", **{"pass": False})]
-    cases += json.loads(fixture_tests.stdout) if fixture_tests.returncode in (0, 1) else [dict(case="fixtures.filesystem", **{"pass": False})]
+    cases += fixture_cases(fixture_tests)
     cases += decoder_cases(source, location_cases)
     if any(row.get("case") == "locations.complete" for row in cases):
         cases += disk_cases(location_cases, profile / "data")
@@ -448,6 +457,7 @@ def main():
     required.add("operations.rename-noop")
     required.add("operations.delete-question-items")
     required.add("operations.fs-refused-batch-message")
+    required.update(("operations.fs-replaced-folder-told", "operations.told-without-rows", "path-entry.leaf-of-plain-name"))
     required.update("operations." + name for name in (
         "message-refused-batch", "message-own-reasons", "message-batch-fallback",
         "message-partial-no-batch-promise", "delete-checked-facts", "delete-checked-identity"))
@@ -461,7 +471,7 @@ def main():
     required.update("listing.outcome-" + name for name in ("pending", "settled", "retained"))
     required.update(("fixtures.reply-whole", "fixtures.socket-long-label", "fixtures.socket-restores-cwd", "fixtures.shell-settings"))
     required.update("fixtures.runner-files-" + name for name in (
-        "early-stop", "report", "unchanged", "changed", "missing"))
+        "early-stop", "report", "unchanged", "changed", "missing", "crash"))
     required.update("operations." + name for name in (
         "state-valid-name", "message-aliases", "message-trash-untouched", "message-trash-certain",
         "message-mounted-untouched", "message-mounted-uncertain", "message-mounted-no-item-promise",
