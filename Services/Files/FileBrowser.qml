@@ -118,11 +118,12 @@ Scope {
   // The one settings/rows barrier. Read only here if Fio changes its API name.
   // loadedPath is checked directly: its notifying stateChanged follows reset.
   function _listingOutcome() {
-    if (_listingInitialized && _publication !== null && !_navigation && directoryModel.status === Fio.DirectoryModel.Error && !directoryModel.loadedPath.valid)
+    var failed = directoryModel.status === Fio.DirectoryModel.Error && !directoryModel.refreshing;
+    if (_listingInitialized && _publication !== null && !_navigation && failed && !directoryModel.loadedPath.valid)
       return "ended";
     // Error describes the refused requested path, not the retained loaded
     // folder. Its watched rows must keep reaching count/selection/views.
-    var available = directoryModel.status === Fio.DirectoryModel.Ready || (directoryModel.status === Fio.DirectoryModel.Error && !_navigation);
+    var available = directoryModel.status === Fio.DirectoryModel.Ready || (failed && !_navigation);
     return _listingInitialized && _publication !== null && available && !directoryModel.arranging && pathString(directoryModel.loadedPath) === currentPath ? "settled" : "pending";
   }
 
@@ -256,13 +257,17 @@ Scope {
   }
 
   function _settleState() {
+    // Error and refreshError may still describe the previous read. In
+    // particular, a retry can be queued behind a refresh of the shown folder.
+    if (directoryModel.refreshing)
+      return;
     var navigation = _navigation;
     if (navigation) {
       if (directoryModel.status === Fio.DirectoryModel.Error)
         _complete(navigation, false, directoryModel.error);
-      else if (navigation.refresh && directoryModel.stale && !directoryModel.refreshing)
+      else if (navigation.refresh && directoryModel.stale)
         _complete(navigation, false, directoryModel.refreshError);
-      else if (directoryModel.status === Fio.DirectoryModel.Ready && !directoryModel.refreshing && !directoryModel.arranging) {
+      else if (directoryModel.status === Fio.DirectoryModel.Ready && !directoryModel.arranging) {
         // A first-time spelling such as child/.. can finish without resetting
         // the rows. Ready is the requested read's outcome; loadedPath tells us
         // whether it is the folder already published, without rewriting "..".

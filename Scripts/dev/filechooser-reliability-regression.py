@@ -580,6 +580,53 @@ print(json.dumps([sorted(os.listdir(p)), (p / "one.txt").read_text(),
         self.assertEqual(self.state(), ['error', folder, ['one.txt']])
         self.assertNotEqual(self.chooser.run('root.request.browser.errorText'), '')
 
+    def retry_while_shown_folder_is_held(self, recover):
+        """The prior Error is not an answer to a retry queued behind a read."""
+        shown = self.chooser.gated_folder('shown', 'shown.txt')
+        target = self.folder('refused', 'target.txt')
+        self.addCleanup(os.chmod, target, 0o755)
+        self.start(shown)
+        # Use the public watch switch to start exactly a read of loadedPath,
+        # without resetting the refused requested path or its Error status.
+        self.chooser.run('root.request.browser.directory.watch = false')
+        os.chmod(target, 0)
+        self.chooser.run(f'root.request.browser.navigate({json.dumps(target)})')
+        self.chooser.wait('root.request.browser.status === "error" && !root.request.browser._navigation')
+        self.assertEqual(self.state(), ['error', shown, ['shown.txt']])
+        self.chooser.hold_folder(shown)
+        self.chooser.run('root.request.browser.directory.watch = true')
+        self.assertTrue(self.chooser.held_folder(shown))
+        self.assertEqual(self.chooser.run(
+            '[root.request.browser.directory.status, root.request.browser.refreshing]'), [3, True])
+        self.assertEqual(self.chooser.run('root.request.browser.listingOutcome'), 'pending')
+        if recover:
+            os.chmod(target, 0o755)
+        self.chooser.run(f'''(() => {{
+          var browser = root.request.browser, token;
+          root.published = [];
+          browser.navigationFinished.connect((navigation, ready) =>
+            root.published.push([navigation === token, ready, browser.currentPath, root.names(browser)]));
+          token = browser.navigate({json.dumps(target)});
+        }})()''')
+        self.chooser.delivery_barrier()
+        self.assertEqual(self.chooser.run(
+            '[root.request.browser.status, root.request.browser._navigation !== null, '
+            'root.request.browser.refreshing, root.published]'), ['loading', True, True, []])
+        self.assertEqual(self.chooser.run('root.request.browser.listingOutcome'), 'pending')
+        self.chooser.release_folder(shown)
+        self.chooser.wait('root.request.browser._navigation === null && !root.request.browser.refreshing')
+        self.chooser.delivery_barrier()
+        final_path, final_rows = (target, ['target.txt']) if recover else (shown, ['shown.txt'])
+        self.assertEqual(self.state(), ['ready' if recover else 'error', final_path, final_rows])
+        self.assertEqual(self.chooser.run('root.published'), [[True, recover, final_path, final_rows]])
+        self.assertEqual(self.chooser.run('root.request.browser.listingOutcome'), 'settled')
+
+    def test_retry_waits_for_the_read_then_publishes_matching_path_and_rows(self):
+        self.retry_while_shown_folder_is_held(True)
+
+    def test_retry_waits_for_a_new_refusal_and_keeps_the_shown_rows(self):
+        self.retry_while_shown_folder_is_held(False)
+
     def test_health_recovery_does_not_clear_a_refused_navigation(self):
         folder = self.folder('here', 'one.txt')
         self.addCleanup(os.chmod, folder, 0o755)
