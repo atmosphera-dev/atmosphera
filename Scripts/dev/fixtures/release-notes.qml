@@ -107,7 +107,7 @@ ShellRoot {
       id: host
       anchors.fill: parent
       active: false
-      sourceComponent: root.scenario === "settings" ? settings : root.scenario === "dialog" ? dialog : root.scenario === "everything" ? everything : root.scenario === "following" ? following : root.scenario === "kept" ? kept : fitting
+      sourceComponent: root.scenario === "settings" ? settings : root.scenario === "dialog" ? dialog : root.scenario === "everything" ? everything : root.scenario === "following" ? following : root.scenario === "kept" ? kept : root.scenario === "bounds" ? bounds : fitting
     }
   }
   Component {
@@ -231,6 +231,24 @@ ShellRoot {
       }
     }
   }
+  // Content that becomes shorter while the wheel scrolls to its end.
+  Component {
+    id: bounds
+    Item {
+      NScrollView {
+        id: shrinks
+        objectName: "watched"
+        property real long: 5000
+        width: 700
+        height: 400
+        horizontalPolicy: ScrollBar.AlwaysOff
+        Item {
+          width: shrinks.availableWidth
+          implicitHeight: shrinks.long
+        }
+      }
+    }
+  }
   function watched() {
     return find(host.item, item => item.objectName === "watched");
   }
@@ -283,6 +301,42 @@ ShellRoot {
     const view = flickable();
     view.contentY = view.contentHeight - view.height;
     laidOutBefore = -1;
+    return true;
+  }
+  // How far a view was scrolled past its content, at most.
+  property real past: 0
+  function watchBounds(view) {
+    past = 0;
+    view.contentItem.contentYChanged.connect(() => past = Math.max(past, -view.contentItem.contentY, view.contentItem.contentY - Math.max(0, view.contentItem.contentHeight - view.contentItem.height)));
+  }
+  property real restingAt: NaN
+  function resting(view) {
+    if (view.contentItem.contentY !== restingAt) {
+      restingAt = view.contentItem.contentY;
+      turns = 0;
+    }
+    return turns > 20;
+  }
+  // One long turn of the wheel to the very top. The pieces that come near on
+  // the way get their real height.
+  property bool wheeling: false
+  property int laidOutAtTheEnd: 0
+  function wheelToTheTop() {
+    const view = notes().viewport;
+    if (!wheeling) {
+      if (!settled())
+        return false;
+      wheeling = true;
+      watchBounds(view);
+      laidOutAtTheEnd = notes().laidOutCount;
+      view.applyWheelScroll(view.contentItem.contentHeight);
+      return false;
+    }
+    if (!resting(view) || !settled())
+      return false;
+    check(notes().laidOutCount > laidOutAtTheEnd, "nothing got its real height on the way");
+    check(view.contentItem.contentY === 0, "the wheel to the top ended at " + view.contentItem.contentY);
+    check(past <= 0, "scrolled " + past + " past the content");
     return true;
   }
   // Scrolls up into pieces that only had an estimated height.
@@ -375,7 +429,7 @@ ShellRoot {
             {
               name: "other",
               run: () => {
-                root.since = "";
+                root.since = "0.1.0";
                 root.since = Quickshell.env("NOTES_SINCE");
                 laidOutBefore = -1;
                 return true;
@@ -394,12 +448,25 @@ ShellRoot {
               run: scrollUpSteadily
             },
             {
-              name: "top",
+              name: "other",
               run: () => {
-                flickable().contentY = 0;
+                root.since = "0.1.0";
+                root.since = Quickshell.env("NOTES_SINCE");
                 laidOutBefore = -1;
                 return true;
               }
+            },
+            {
+              name: "near",
+              run: onlyNearPiecesLaidOut
+            },
+            {
+              name: "jump",
+              run: jumpToTheEnd
+            },
+            {
+              name: "wheel",
+              run: wheelToTheTop
             },
             scrollThrough("scroll"),
             {
@@ -505,8 +572,41 @@ ShellRoot {
       ],
       dialog: updated,
       following: [watch, ends],
-      // Room is taken and given back every time, not only once.
+      bounds: [watch, change(view => {
+        watchBounds(view);
+        view.applyWheelScroll(-10000);
+        view.long = 1500;
+      }),
+        {
+          name: "end",
+          run: () => {
+            const view = watched();
+            if (!resting(view))
+              return false;
+            check(view.contentItem.contentHeight === 1500 && view.contentItem.contentY === 1100, "the wheel to the end ended at " + view.contentItem.contentY);
+            check(past <= 0, "scrolled " + past + " past the content");
+            return true;
+          }
+        },
+        change(view => {
+          // Two pieces above grow in one turn, before the content is laid out.
+          view.shiftContent(100, 50);
+          view.shiftContent(250, 50);
+          view.long = 1600;
+        }),
+        {
+          name: "both",
+          run: () => {
+            const view = watched();
+            if (!resting(view))
+              return false;
+            check(view.contentItem.contentHeight === 1600 && view.contentItem.contentY === 1200, "the visible part moved to " + view.contentItem.contentY);
+            return true;
+          }
+        }
+      ],
       kept: [watch, roomKept, change(view => view.height = 420), roomFor(false), change(view => view.height = 400), roomKept, change(view => view.extra = -50), roomFor(false), change(view => view.extra = 0), roomKept, change(view => view.extra = -5), roomKept, change(view => view.width = 690), roomFor(false)],
+      // Room is taken and given back every time, not only once.
       fitting: [watch, roomFor(true), asHighAsAt(690), roomFor(false), more, roomFor(true), less, roomFor(false), more, roomFor(true), less, roomFor(false), more, asHighAsAt(700), ends, less, ends]
     }[scenario];
   }

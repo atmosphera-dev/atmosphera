@@ -31,6 +31,7 @@ CASES = {
     'following': ('following', ''),
     'fitting': ('fitting', ''),
     'kept': ('kept', ''),
+    'bounds': ('bounds', ''),
 }
 
 

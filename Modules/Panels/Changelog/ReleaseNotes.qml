@@ -83,8 +83,9 @@ Column {
   // What is visible stays where it is when a piece above it gets its real height.
   function _pieceResized(index, before, after) {
     const part = root._visiblePart();
-    if (part && root._offsetOf(index) + before <= part.top)
-      root.viewport.shiftContent(after - before);
+    const end = root._offsetOf(index) + before;
+    if (part && end <= part.top)
+      root.viewport.shiftContent(end + root.viewport.contentItem.contentY - part.top, after - before);
   }
 
   Timer {

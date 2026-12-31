@@ -31,11 +31,11 @@ ScrollView {
   property int smoothWheelAnimationDuration: Style.animationNormal
   property real _wheelTargetY: 0
 
-  function clampScrollY(value) {
+  function clampScrollY(value, contentHeight) {
     if (!root._internalFlickable)
       return 0;
     const flickable = root._internalFlickable;
-    return Math.max(0, Math.min(value, flickable.contentHeight - flickable.height));
+    return Math.max(0, Math.min(value, (contentHeight ?? flickable.contentHeight) - flickable.height));
   }
 
   function applyWheelScroll(delta) {
@@ -59,20 +59,42 @@ ScrollView {
     wheelScrollAnimation.restart();
   }
 
-  // Moves the content together with a scroll in progress, for content above
-  // the visible part that has changed its height.
-  function shiftContent(delta) {
-    if (!root._internalFlickable || !delta)
+  // For content above the visible part that is about to change its height by
+  // delta: what is visible stays where it is. `end` is where that content ends.
+  // A scroll in progress to somewhere above it still ends at the same place.
+  // Several changes can come before the content has its new height.
+  property real _heightToCome: 0
+  function shiftContent(end, delta) {
+    const flickable = root._internalFlickable;
+    if (!flickable || !delta)
       return;
-    const target = root._wheelTargetY + delta;
+    const target = root._wheelTargetY >= end ? root._wheelTargetY + delta : root._wheelTargetY;
+    root._heightToCome += delta;
+    root._scrollWithin(flickable.contentY + delta, target, flickable.contentHeight + root._heightToCome);
+  }
+
+  // Sets the position and where a scroll in progress ends, both within content
+  // of this height.
+  function _scrollWithin(position, target, contentHeight) {
+    const flickable = root._internalFlickable;
     const scrolling = wheelScrollAnimation.running;
     wheelScrollAnimation.stop();
-    root._internalFlickable.contentY += delta;
-    root._wheelTargetY = target;
+    flickable.contentY = root.clampScrollY(position, contentHeight);
+    root._wheelTargetY = root.clampScrollY(target, contentHeight);
     if (scrolling) {
-      wheelScrollAnimation.to = target;
+      wheelScrollAnimation.to = root._wheelTargetY;
       wheelScrollAnimation.start();
     }
+  }
+
+  // After a size change the content can end before a scroll in progress does.
+  function _keepScrollWithin() {
+    const flickable = root._internalFlickable;
+    const target = root.clampScrollY(root._wheelTargetY);
+    if (wheelScrollAnimation.running && target !== wheelScrollAnimation.to)
+      root._scrollWithin(flickable.contentY, target, flickable.contentHeight);
+    else
+      root._wheelTargetY = target;
   }
 
   // Room for the scroll bar makes the content narrower, and with it often
@@ -214,13 +236,14 @@ ScrollView {
     }
 
     function onContentHeightChanged() {
+      root._heightToCome = 0;
       root._updateScrollbarRoom();
-      root._wheelTargetY = root.clampScrollY(root._wheelTargetY);
+      root._keepScrollWithin();
     }
 
     function onHeightChanged() {
       root._updateScrollbarRoom();
-      root._wheelTargetY = root.clampScrollY(root._wheelTargetY);
+      root._keepScrollWithin();
     }
   }
 
