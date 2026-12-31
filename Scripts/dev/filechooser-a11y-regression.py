@@ -160,6 +160,15 @@ def main():
             return any(row["focused"] and row["name"] == name and (role is None or row["role"] == role) for row in tree())
 
         def focus(name):
+            s = state()
+            if name == "Filter names":
+                key(33, 29)
+                wait(lambda s: s["pathEntry"]["filter"]["focused"])
+                return
+            if s["layoutGeometry"]["narrow"] and not s["layoutGeometry"]["placesOpen"] and (
+                    name == "Add current folder to favorites" or name in {r["name"] for r in s["placesState"]["rows"]}):
+                focus("Expand sidebar"); key(28)
+                wait(lambda s: s["layoutGeometry"]["placesOpen"])
             for _ in range(60):
                 if state()["focusedControl"] == name:
                     return
@@ -168,10 +177,21 @@ def main():
 
         def open_request(method, **options):
             options.setdefault("filters", [["All files", [[0, "*"]]]])
-            options.update(current_folder=list(os.fsencode(runtime / "Fieldwork") + b"\0"), title="Accessible file chooser")
+            options.setdefault("title", "Accessible file chooser")
+            options.update(current_folder=list(os.fsencode(runtime / "Fieldwork") + b"\0"))
             ipc("openRequest", method, "dev.filechooser.a11y", json.dumps(options))
             wait(lambda s: s["ready"] and s["nativeActive"] and not s["settled"]
                  and s["focus"] == ("name" if method == "save" else "listing"))
+
+        def open_view():
+            if not state()["views"]["optionsOpen"]:
+                focus("View"); key(28)
+                wait(lambda s: s["views"]["optionsOpen"])
+
+        def close_view():
+            key(1)
+            wait(lambda s: not s["views"]["optionsOpen"])
+            check("AT-SPI-View-Escape-focus-return", focused("View", "button") and not state()["settled"])
 
         dump("initial-tree")
         if args.inspect:
@@ -181,6 +201,13 @@ def main():
         s = state()
         interactive = {"button", "combo box", "check box", "text", "scroll bar", "menu item", "list item", "slider"}
         check("AT-SPI-visible-controls-and-items-named", all(row["name"] for row in tree() if row["showing"] and row["sensitive"] and row["role"] in interactive))
+        if state()["layoutGeometry"]["narrow"]:
+            focus("Expand sidebar"); key(28)
+            wait(lambda s: s["layoutGeometry"]["placesOpen"])
+        check("AT-SPI-sidebar-title-keeps-full-name", any(row["role"] == "label" and row["name"] == state()["placesState"]["title"]
+              and row["showing"] for row in tree()))
+        if state()["layoutGeometry"]["placesOpen"]:
+            key(1); ipc("focusListing")
         check("AT-SPI-current-grid-item-focus", focused(s["name"], "list item"))
         check("AT-SPI-list-role-and-name", any(row["role"] == "list" and row["name"] == "Files" for row in tree()))
         key(107); key(105, 29)
@@ -202,12 +229,41 @@ def main():
         Path(state()["selected"][0]).unlink()
         wait(lambda s: s["count"] == 10 and s["cursor"] == -1)
         check("AT-SPI-removed-cursor-focus-returns-to-list", focused("Files", "list"))
+        open_view()
+        popup_names = {c["name"] for c in state()["views"]["controls"]}
+        visited = []
+        for _ in range(len(popup_names)):
+            key(15)
+            visited.append(state()["focusedControl"])
+            assert any(row["focused"] and row["showing"] and row["sensitive"] for row in tree())
+        check("AT-SPI-View-Tab-contained", set(visited) == popup_names and state()["views"]["optionsOpen"])
+        for _ in range(len(popup_names)):
+            key(15, 42)
+            assert state()["focusedControl"] in popup_names
+        check("AT-SPI-View-Backtab-contained", state()["views"]["optionsOpen"])
         focus("Sort by"); key(57); key(108); key(1)
         check("AT-SPI-combo-focus-return", focused("Sort by", "combo box"))
+        check("AT-SPI-sort-Escape-keeps-View", state()["views"]["optionsOpen"])
+        close_view()
+        option_label = "Keep " + "metadata " * 40
+        open_request("open", choices=[["metadata", option_label, [], "true"]])
+        option_nodes = [row for row in tree() if row["name"] == option_label and row["showing"]]
+        check("AT-SPI-elided-option-is-one-complete-checkbox",
+              len(option_nodes) == 1 and option_nodes[0]["role"] == "check box")
+        focus(option_label); key(57)
+        check("AT-SPI-option-key-toggle", state()["choices"]["metadata"] == "false")
         # Tab order is traversed in both directions through real native input.
-        open_request("open", multiple=True)
+        long_title = "Accessible file chooser " + "with its complete title " * 10
+        open_request("open", multiple=True, title=long_title)
+        if state()["layoutGeometry"]["narrow"]:
+            focus("Expand sidebar"); key(28)
+            wait(lambda s: s["layoutGeometry"]["placesOpen"])
+        check("AT-SPI-long-sidebar-title-not-elided", state()["placesState"]["titleGeometry"]["truncated"]
+               and any(row["role"] == "label" and row["name"] == long_title and row["showing"] for row in tree()))
+        if state()["layoutGeometry"]["placesOpen"]:
+            key(1); ipc("focusListing")
         key(15)
-        check("focus-order-listing-to-footer", state()["focusedControl"] == "File type")
+        check("focus-order-listing-to-footer", state()["focusedControl"] == "File name")
         key(15, 42)
         check("focus-order-footer-to-current-item", state()["focus"] == "listing")
         order = []
@@ -246,17 +302,33 @@ def main():
         key(1)
         # Native child menus must expose a focused MenuItem, then return to
         # their actual trigger on Escape rather than an unrelated field.
+        # The cleared wide filter still owns focus. Leave it before narrowing,
+        # where the focused filter intentionally replaces the path controls.
+        ipc("focusListing")
+        wait(lambda s: s["focus"] == "listing" and not s["pathEntry"]["filter"]["focused"])
+        ipc("panelWidth", "0")
+        wait(lambda s: any(c.get("name") == "Ancestor folders" for c in s["layoutGeometry"]["header"]))
         focus("Ancestor folders"); key(28)
         wait(lambda s: s["pathEntry"]["location"]["menuOpen"])
         check("AT-SPI-menu-current-row-focus", any(row["role"] == "menu item" and row["focused"] for row in tree()))
         key(1)
         check("AT-SPI-menu-focus-return", focused("Ancestor folders"))
+        ipc("panelWidth", "1100")
         open_request("open")
         key(102); key(106)
         key(127)
         wait(lambda s: s["operations"]["menu"]["open"])
         check("AT-SPI-file-actions-menu-named", any(row["role"] == "popup menu" and row["name"] == "File actions" for row in tree()))
-        check("AT-SPI-file-actions-current-row", focused("Rename", "menu item"))
+        check("AT-SPI-file-actions-current-row", focused("Preview", "menu item"))
+        key(1)
+        check("AT-SPI-file-actions-focus-return", focused(state()["name"], "list item"))
+        # View settings belong to the empty-area menu. A real unmatched filter
+        # gives keyboard users an empty viewport, without changing menu policy.
+        key(33, 29); command(["ydotool", "type", "no-such-menu-entry"])
+        wait(lambda s: s["count"] == 0)
+        ipc("focusListing"); key(127)
+        wait(lambda s: s["operations"]["menu"]["open"])
+        parent_menu_first = state()["operations"]["menu"]["entries"][0]["name"]
         for _ in range(next(i for i, row in enumerate(state()["operations"]["menu"]["entries"]) if row["key"] == "sort")):
             key(108)
         key(106)
@@ -264,9 +336,12 @@ def main():
         check("AT-SPI-sort-submenu-current-row", focused("Name", "menu item"))
         dump("file-actions-submenu-tree")
         key(1)
-        check("AT-SPI-submenu-Escape-returns-parent-menu", state()["operations"]["menu"]["open"] and state()["operations"]["menu"]["depth"] == 0 and focused("Rename", "menu item"))
+        check("AT-SPI-submenu-Escape-returns-parent-menu", state()["operations"]["menu"]["open"] and state()["operations"]["menu"]["depth"] == 0 and focused(parent_menu_first, "menu item"))
         key(1)
-        check("AT-SPI-file-actions-focus-return", focused(state()["name"], "list item"))
+        check("AT-SPI-background-menu-focus-return", focused("Files", "list"))
+        key(1)
+        wait(lambda s: s["count"] > 0 and not s["filterText"])
+        key(102); key(106)
         key(60); wait(lambda s: s["operations"]["renaming"])
         check("AT-SPI-inline-rename-named-field", focused("New name", "text"))
         rename_events = len(events)
@@ -278,7 +353,7 @@ def main():
         check("AT-SPI-inline-rename-focus-return", focused(state()["name"], "list item"))
         key(111, 42); wait(lambda s: s["operations"]["pendingDelete"])
         check("AT-SPI-delete-confirmation-safe-default", focused("Cancel", "button"))
-        check("AT-SPI-delete-confirmation-named", any(row["role"] == "dialog" and row["name"] == "Delete permanently?" for row in tree()))
+        check("AT-SPI-delete-confirmation-named", any(row["role"] == "dialog" and row["name"] == f'Delete {state()["name"]} permanently?' for row in tree()))
         key(15); key(15)
         check("AT-SPI-delete-Tab-contained", focused("Cancel", "button"))
         dump("delete-confirmation-tree")
@@ -287,7 +362,7 @@ def main():
         open_request("save", current_name="Field notes.md")
         key(28); wait(lambda s: bool(s["replace"]))
         check("AT-SPI-confirmation-safe-focus", focused("Change name", "button"))
-        check("AT-SPI-confirmation-named-dialog", any(row["role"] == "dialog" and row["name"] == "Replace existing file" for row in tree()))
+        check("AT-SPI-confirmation-named-dialog", any(row["role"] == "dialog" and row["name"] == f'Replace {Path(state()["replace"]).name}?' for row in tree()))
         dump("confirmation-tree")
         key(15); key(15)
         check("confirmation-Tab-contained", state()["focusedControl"] == "Change name")
@@ -296,13 +371,19 @@ def main():
         open_request("open")
         ipc("focusListing"); key(102); key(57)
         wait(lambda s: s["preview"])
-        key(15); key(15)
-        check("preview-Tab-contained", any(row["focused"] and row["name"] == "Close" and "Empty" in row["ancestors"] for row in tree()))
+        focus("Back to list")
+        check("preview-Tab-reaches-back-action", any(row["focused"] and row["name"] == "Back to list" and "Empty" in row["ancestors"] for row in tree()))
+        focus("File name")
+        check("preview-Tab-leaves-content-for-footer", state()["preview"] and focused("File name", "text"))
+        focus("Back to list")
         key(1)
         check("AT-SPI-preview-focus-return", state()["focus"] == "listing" and focused(state()["name"], "list item"))
+        open_view()
         focus("Compact view"); key(28)
+        close_view()
         ipc("focusListing"); key(102); key(108)
         check("AT-SPI-compact-current-item-focus", state()["view"] == "compact" and focused(state()["name"], "list item"))
+        open_view()
         focus("Zoom")
         check("AT-SPI-zoom-named-slider", focused("Zoom", "slider"))
         key(107)
@@ -311,6 +392,7 @@ def main():
         focus("Thumbnails"); key(57)
         check("AT-SPI-thumbnail-toggle", focused("Thumbnails", "check box") and not state()["views"]["thumbnails"])
         focus("List view"); key(28)
+        close_view()
         focus("Name column width"); before = state()["columnGeometry"]["header"][1]; key(106)
         check("AT-SPI-column-resizer-keyboard", focused("Name column width") and state()["columnGeometry"]["header"][1] > before)
         focus("Dialog size"); before = state()["layoutGeometry"]["height"]; key(103)

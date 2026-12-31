@@ -1,7 +1,9 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import QtQuick.Controls
 import QtQuick.Layouts
+import "FilePathLayout.js" as PathLayout
 import qs.Commons
 import qs.Services.Files
 import qs.Widgets
@@ -9,6 +11,8 @@ import qs.Widgets
 Item {
   id: root
   property var tooltipApi: null
+  property Item popupBounds: Overlay.overlay
+  property Item popupAnchor: root
   required property var browser
   property Item focusOwner: null
   readonly property bool menuOpen: folders.visible
@@ -16,46 +20,83 @@ Item {
   function menuGeometry() {
     return folders.geometry();
   }
-  readonly property bool compact: naturalWidth(browser.breadcrumbs.slice(-3), browser.breadcrumbs.length > 3) > width
-  readonly property real minimumWidth: naturalWidth(browser.breadcrumbs.slice(-1), browser.breadcrumbs.length > 1, 120 * Style.uiScaleRatio)
+  property int _measureRevision: 0
+  property int _segmentSlots: 1
+  readonly property real rowHeight: implicitHeight - Style.margin2S
+  readonly property var segmentWidths: measuredWidths()
+  readonly property real overflowWidth: segmentWidth(overflowMeasure.implicitWidth)
+  readonly property var fitted: PathLayout.visibleSegments(segmentWidths, line.width, overflowWidth, line.spacing, Style.marginM)
+  readonly property bool compact: fitted.overflow
+  readonly property real minimumWidth: PathLayout.minimumWidth(segmentWidths, overflowWidth, line.spacing, Style.marginM, segmentWidth(120 * Style.uiScaleRatio)) + Style.margin2S
   readonly property var items: {
-    var all = browser.breadcrumbs, limit = compact ? 1 : 3;
-    return all.length > limit ? [
-                                  {
-                                    name: "...",
-                                    path: "",
-                                    kind: "ancestors"
-                                  }
-                                ].concat(all.slice(-limit).map(part => Object.assign({
-                                                                                       kind: "segment"
-                                                                                     }, part))) : all.map(part => Object.assign({
-                                                                                                                                  kind: "segment"
-                                                                                                                                }, part));
+    var all = browser.breadcrumbs;
+    return fitted.overflow ? [
+                               {
+                                 name: "...",
+                                 path: "",
+                                 kind: "ancestors"
+                               }
+                             ].concat(all.slice(fitted.first).map(part => Object.assign({
+                                                                                          kind: "segment"
+                                                                                        }, part))) : all.map(part => Object.assign({
+                                                                                                                                     kind: "segment"
+                                                                                                                                   }, part));
+  }
+  onItemsChanged: retainSlots()
+  function retainSlots() {
+    // Growing a numeric Repeater preserves existing focus owners; shrinking
+    // it during a navigation handoff would destroy those owners.
+    _segmentSlots = Math.max(_segmentSlots, items.length);
   }
   signal editRequested
-  implicitHeight: Math.ceil(Style.baseWidgetSize * 1.1 * Style.uiScaleRatio)
-  NText {
-    id: typography
-    visible: false
-    pointSize: Style.fontSizeM
+  implicitHeight: Math.ceil(Style.baseWidgetSize * 1.25 * Style.uiScaleRatio)
+  Rectangle {
+    anchors.fill: parent
+    color: AtmoColor.mSurface
+    radius: Style.iRadiusS
+    border.width: Style.borderS
+    border.color: AtmoColor.mOutline
   }
   NText {
-    id: leafMeasure
+    id: overflowMeasure
     visible: false
-    text: root.browser.breadcrumbs.length ? root.browser.breadcrumbs[root.browser.breadcrumbs.length - 1].name : ""
+    text: "..."
     pointSize: Style.fontSizeM
   }
-  FontMetrics {
-    id: metrics
-    font: typography.font
+  Repeater {
+    id: measurements
+    model: root.browser.breadcrumbs
+    onItemAdded: root._measureRevision++
+    onItemRemoved: root._measureRevision++
+    NText {
+      required property int index
+      required property var modelData
+      visible: false
+      text: modelData.name
+      pointSize: Style.fontSizeM
+      font.weight: index === root.browser.breadcrumbs.length - 1 ? Style.fontWeightSemiBold : Style.fontWeightMedium
+    }
   }
-  function naturalWidth(entries, overflow, labelLimit) {
-    var labels = entries.map(e => e.name);
-    if (overflow)
-      labels.unshift("...");
-    // The leaf's Text includes glyph overhang, unlike advanceWidth(). Include
-    // the layout gap before the trailing edit slot as well as between crumbs.
-    return labels.reduce((sum, name) => sum + Math.ceil(Math.min(name === leafMeasure.text ? leafMeasure.implicitWidth : metrics.advanceWidth(name), labelLimit === undefined ? Infinity : labelLimit)) + Style.margin2S + implicitHeight + Style.marginXS, 0) + labels.length * Style.marginXS + Style.marginM;
+  function measuredWidths() {
+    var revision = _measureRevision;
+    var widths = [];
+    for (var i = 0; i < measurements.count; i++) {
+      var label = measurements.itemAt(i);
+      if (!label)
+        return [];
+      widths.push(segmentWidth(label.implicitWidth));
+    }
+    return widths;
+  }
+  function segmentWidth(labelWidth) {
+    return Math.ceil(labelWidth) + Style.margin2S + rowHeight + line.spacing;
+  }
+  function segmentFont(index) {
+    var revision = _measureRevision;
+    if (items[index]?.kind === "ancestors")
+      return overflowMeasure.font;
+    var original = fitted.overflow ? fitted.first + index - 1 : index;
+    return measurements.itemAt(original)?.font ?? overflowMeasure.font;
   }
   function dismissMenu() {
     folders.close();
@@ -64,6 +105,8 @@ Item {
     var result = [];
     for (var i = 0; i < items.length - 1; i++) {
       var part = parts.itemAt(i);
+      if (!part || !parts.itemAt(i + 1))
+        continue;
       var a = part.edges(), b = parts.itemAt(i + 1).edges();
       result.push({
                     before: a.arrowLeft - a.right,
@@ -76,8 +119,11 @@ Item {
   }
   function controls() {
     var result = [];
-    for (var i = 0; i < items.length; i++)
-      result = result.concat(parts.itemAt(i).controls());
+    for (var i = 0; i < items.length; i++) {
+      var part = parts.itemAt(i);
+      if (part)
+        result = result.concat(part.controls());
+    }
     var p = emptySpace.mapToItem(root, 0, 0);
     result.push({
                   x: p.x,
@@ -95,7 +141,6 @@ Item {
     childrenOf.schedule();
     folders.returnFocus = anchor;
     folders.parent = anchor;
-    folders.y = anchor.height;
     folders.open();
   }
   FileCompletion {
@@ -105,20 +150,23 @@ Item {
   }
   ChooserMenu {
     id: folders
+    anchorItem: root.popupAnchor
     tooltipApi: root.tooltipApi
+    popupBounds: root.popupBounds
     title: I18n.tr("widgets.file-picker.folders")
-    entries: childrenOf.active ? childrenOf.suggestions : root.browser.breadcrumbs
+    entries: childrenOf.active ? childrenOf.suggestions : root.browser.breadcrumbs.slice(0, root.fitted.first)
     onTriggered: entry => root.browser.navigate(entry.path)
   }
   RowLayout {
     id: line
     anchors.fill: parent
+    anchors.margins: Style.marginS
     spacing: Style.marginXS
     Repeater {
       id: parts
       // Keep focus-owning controls alive as the path or available width changes.
       // Replacing a repeater model during a focus handoff destroys its owner.
-      model: 4
+      model: root._segmentSlots
       RowLayout {
         id: part
         required property int index
@@ -130,7 +178,7 @@ Item {
         visible: index < root.items.length
         Layout.minimumWidth: 0
         Layout.maximumWidth: implicitWidth
-        Layout.fillWidth: modelData.kind === "segment"
+        Layout.fillWidth: index === root.items.length - 1
         spacing: Style.marginXS
         function edges() {
           return {
@@ -143,7 +191,7 @@ Item {
               text: label.text,
               natural: label.implicitWidth,
               available: label.width,
-              advance: metrics.advanceWidth(label.text)
+              weight: label.font.weight
             }
           };
         }
@@ -156,6 +204,7 @@ Item {
               width: item.width,
               height: item.height,
               name: item.Accessible.name,
+              color: String(item === childrenButton ? childrenButton.textColor : label.color),
               path: part.modelData.path,
               iconOnly: item === childrenButton,
               kind: item === segment ? "segment" : "children"
@@ -168,7 +217,7 @@ Item {
           Layout.fillWidth: true
           Layout.minimumWidth: Style.marginL
           implicitWidth: label.implicitWidth + Style.margin2S
-          implicitHeight: root.implicitHeight
+          implicitHeight: root.rowHeight
           activeFocusOnTab: true
           Accessible.role: Accessible.Button
           Accessible.name: part.modelData.kind === "ancestors" ? I18n.tr("widgets.file-picker.ancestor-folders") : part.modelData.path
@@ -181,7 +230,6 @@ Item {
             if (part.modelData.kind === "ancestors") {
               childrenOf.active = false;
               folders.parent = segment;
-              folders.y = segment.height;
               folders.returnFocus = segment;
               folders.open();
             } else
@@ -206,6 +254,7 @@ Item {
             elide: Text.ElideMiddle
             verticalAlignment: Text.AlignVCenter
             pointSize: Style.fontSizeM
+            font: root.segmentFont(part.index)
           }
           MouseArea {
             id: pointer
@@ -217,14 +266,16 @@ Item {
         }
         Item {
           id: childSlot
-          Layout.preferredWidth: root.implicitHeight
-          Layout.preferredHeight: root.implicitHeight
+          Layout.preferredWidth: root.rowHeight
+          Layout.preferredHeight: root.rowHeight
           ChooserButton {
             id: childrenButton
             tooltipApi: root.tooltipApi
             anchors.fill: parent
             visible: part.modelData.kind === "segment"
             icon: Icon.chevronRight
+            textColor: activeFocus ? AtmoColor.mOnSurface : AtmoColor.mOnSurfaceVariant
+            textHoverColor: AtmoColor.mOnSurface
             tooltipText: I18n.tr("widgets.file-picker.subfolders-of", {
                                    name: part.modelData.name
                                  })

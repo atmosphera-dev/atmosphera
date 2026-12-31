@@ -3,6 +3,8 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "FileChooserLayout.js" as ChooserLayout
+import "FileEmptyState.js" as EmptyState
 import qs.Commons
 import qs.Services.Files
 import qs.Widgets
@@ -10,19 +12,26 @@ import qs.Widgets
 FocusScope {
   id: root
   property var tooltipApi: null
+  property Item popupBounds: Overlay.overlay
   NInputGuard {
     target: root
   }
   required property var request
+  FileCallQueue {
+    id: calls
+  }
   property var fileActions: null
   property Component fileAccessory: null
   property real fileAccessoryWidth: 0
   property bool focusViewportByDefault: false
+  property bool retainViewModel: false
+  property var clearFilter: null
   readonly property var settings: request.viewSettings
   readonly property bool compact: request.viewMode === "compact"
   readonly property real iconSize: settings.iconSize * Style.uiScaleRatio
-  readonly property real tileSize: (settings.iconSize + 74) * Style.uiScaleRatio
-  readonly property real tileWidth: (settings.iconSize + 104) * Style.uiScaleRatio
+  readonly property var tileGeometry: ChooserLayout.tileGeometry(grid.width, iconSize, Style.marginM, Style.marginXS, wheelTypography.implicitHeight)
+  readonly property real tileSize: tileGeometry.cellHeight
+  readonly property real tileWidth: tileGeometry.minimumWidth
   readonly property real rowHeight: Math.max(48 * Style.uiScaleRatio, iconSize + Style.margin2M)
   readonly property int compactRows: Math.max(1, Math.floor(grid.height / rowHeight))
   Layout.minimumWidth: frame.Layout.minimumWidth + Style.margin2XS
@@ -30,12 +39,43 @@ FocusScope {
   readonly property bool navigationFocused: viewportScope.activeFocus && !request.browser.operations.renaming
   property var navigationApi: null
   readonly property bool contextOpen: contextMenu.visible
+  readonly property string emptyFilter: EmptyState.filterLabel(request.browser.filterText, request.browser.saveFilterText)
+  readonly property string emptyKind: EmptyState.state({
+                                                         status: request.browser.status,
+                                                         arranging: request.browser.directory.arranging,
+                                                         unavailable: request.browser.folderUnavailable,
+                                                         count: request.browser.count,
+                                                         filter: emptyFilter,
+                                                         showHidden: request.browser.showHidden,
+                                                         hiddenCount: request.browser.hiddenCount,
+                                                         foldersOnly: request.browser.foldersOnly,
+                                                         excludedCount: request.browser.excludedCount
+                                                       })
+  function emptyAction() {
+    if (emptyKind === "filtered" && clearFilter)
+      clearFilter();
+    else if (emptyKind === "hidden")
+      request.browser.showHidden = true;
+    else if (emptyKind === "unavailable" && request.browser.recoveryPath)
+      request.browser.navigate(request.browser.recoveryPath);
+    Qt.callLater(root.focusNavigation);
+  }
+  function emptyStateSnapshot(target) {
+    var viewport = viewportScope.mapToItem(target, 0, 0, viewportScope.width, viewportScope.height);
+    return Object.assign(emptyState.snapshot(target), {
+                           viewport: {
+                             x: viewport.x,
+                             y: viewport.y,
+                             width: viewport.width,
+                             height: viewport.height
+                           }
+                         });
+  }
   // Retire delegate graphs while their bound listing context is still alive.
-  function retireViews() {
+  Component.onDestruction: {
     grid.model = null;
     list.model = null;
   }
-  Component.onDestruction: retireViews()
   function contextState(target) {
     return contextMenu.state(target);
   }
@@ -53,11 +93,13 @@ FocusScope {
   FileActionsMenu {
     id: contextMenu
     tooltipApi: root.tooltipApi
+    popupBounds: root.popupBounds
     parent: root
     request: root.request
     returnFocus: viewportScope
+    onPreviewRequested: root.quickLookRequested(root.tileRect())
   }
-  readonly property int columns: Math.max(1, Math.floor(grid.width / tileWidth))
+  readonly property int columns: tileGeometry.columns
   property int _preferredLane: -1
   onColumnsChanged: _preferredLane = -1
   onCompactRowsChanged: _preferredLane = -1
@@ -93,6 +135,7 @@ FocusScope {
       zoom: settings.zoom,
       zooms: settings.zooms,
       iconSize: settings.iconSize,
+      tileGeometry: tileGeometry,
       thumbnails: settings.thumbnails,
       columnShares: settings.columnShares,
       rows: compactRows,
@@ -157,7 +200,7 @@ FocusScope {
     function focusNavigation() {
     newFolderField.inputItem.focus = false;
     viewportScope.forceActiveFocus();
-    Qt.callLater(focusCurrent);
+    calls.enqueue(focusCurrent);
   }
     function focusCurrent() {
     if (!navigationFocused)
@@ -174,18 +217,18 @@ FocusScope {
   }
   }
     onNavigationFocusedChanged: if (navigationFocused)
-    Qt.callLater(focusCurrent)
+    calls.enqueue(focusCurrent)
     Connections {
     target: root.settings
     function onZoomChanged() {
     root._preferredLane = -1;
-    Qt.callLater(root.revealCursor);
-    Qt.callLater(root.focusCurrent);
+    calls.enqueue(root.revealCursor);
+    calls.enqueue(root.focusCurrent);
   }
     function onModeChanged() {
     root._preferredLane = -1;
-    Qt.callLater(root.revealCursor);
-    Qt.callLater(root.focusCurrent);
+    calls.enqueue(root.revealCursor);
+    calls.enqueue(root.focusCurrent);
   }
   }
     Connections {
@@ -202,19 +245,11 @@ FocusScope {
     if (!saved)
     return;
     root.request.viewMode = saved.mode;
-    Qt.callLater(function () {
-    root.activeView.forceLayout();
-    root.activeView.contentX = root.activeView.originX + saved.x;
-    root.activeView.contentY = root.activeView.originY + saved.y;
-    root.focusCurrent();
-  });
+    calls.enqueueWith(root.restoreViewport, saved);
   }
     function onCreatingFolderChanged() {
     if (root.request.browser.creatingFolder)
-    Qt.callLater(function () {
-    newFolderField.inputItem.forceActiveFocus();
-    newFolderField.inputItem.selectAll();
-  });
+    calls.enqueue(root.focusFolderEditor);
   }
     function onFolderCreated(path) {
     root.focusNavigation();
@@ -229,8 +264,18 @@ FocusScope {
   }
     function onRenamingChanged() {
     if (!root.request.browser.operations.renaming)
-    Qt.callLater(root.focusNavigation);
+    calls.enqueue(root.focusNavigation);
   }
+  }
+    function restoreViewport(saved) {
+    activeView.forceLayout();
+    activeView.contentX = activeView.originX + saved.x;
+    activeView.contentY = activeView.originY + saved.y;
+    focusCurrent();
+  }
+    function focusFolderEditor() {
+    newFolderField.inputItem.forceActiveFocus();
+    newFolderField.inputItem.selectAll();
   }
 
     function controlGeometry() {
@@ -315,7 +360,7 @@ FocusScope {
     function onCursorChanged() {
     if (!root._movingCursor)
     root._preferredLane = -1;
-    Qt.callLater(root.focusCurrent);
+    calls.enqueue(root.focusCurrent);
   }
   }
     function resolveNavigationCommand(event) {
@@ -545,26 +590,26 @@ FocusScope {
     Accessible.focusable: true
     Layout.fillWidth: true
     Layout.fillHeight: true
-    Layout.minimumWidth: Math.max(root.tileSize + Style.marginL, emptyState.visible && !root.request.browser.filtering ? emptyState.implicitWidth : 0)
+    Layout.minimumWidth: root.tileWidth + Style.marginL
     Layout.minimumHeight: Math.max(root.tileSize, emptyState.visible ? emptyState.implicitHeight : 0)
     GridView {
     id: grid
     anchors.fill: parent
     anchors.rightMargin: Style.marginL
-    visible: root.request.viewMode !== "list"
+    visible: root.request.viewMode !== "list" && root.emptyKind !== "unavailable"
     clip: true
-    model: visible ? root.request.browser.model : null
+    model: ChooserLayout.retainsView(visible, root.retainViewModel, "grid", root.request.viewMode === "list" ? "list" : "grid") ? root.request.browser.model : null
     reuseItems: true
     cacheBuffer: root.compact ? cellWidth : cellHeight
     flow: root.compact ? GridView.FlowTopToBottom : GridView.FlowLeftToRight
-    cellWidth: root.compact ? (240 * Style.uiScaleRatio + root.iconSize) : width / root.columns
-    cellHeight: root.compact ? height / root.compactRows : root.tileSize
+    cellWidth: root.compact ? (240 * Style.uiScaleRatio + root.iconSize) : root.tileGeometry.cellWidth
+    cellHeight: root.compact ? height / root.compactRows : root.tileGeometry.cellHeight
     currentIndex: root.request.selection.cursor
     keyNavigationEnabled: false
     interactive: !listingInput.dragging
     highlightMoveDuration: 0
     onCurrentIndexChanged: positionViewAtIndex(currentIndex, GridView.Contain)
-    onCurrentItemChanged: Qt.callLater(root.focusCurrent)
+    onCurrentItemChanged: calls.enqueue(root.focusCurrent)
     ScrollBar.vertical: ScrollBar {
     Accessible.name: I18n.tr("widgets.file-picker.scroll-files")
   }
@@ -581,19 +626,15 @@ FocusScope {
     GridView.onPooled: inPool = true
     GridView.onReused: inPool = false
     required property int index
-    required property string fileName
-    required property string filePath
-    required property bool fileIsDir
-    required property double fileSize
-    required property var fileModified
+    required property var model
     width: grid.cellWidth - Style.marginXS
     height: grid.cellHeight - Style.marginXS
-    name: fileName
-    path: filePath
-    directory: fileIsDir
-    bytes: fileSize
-    modified: fileModified
-    selected: root.request.selection.selectedPaths.includes(filePath)
+    name: model.name
+    path: root.request.browser.pathString(model.path)
+    directory: model.isFolder
+    bytes: model.size
+    modified: model.modified
+    selected: root.request.selection.selectedPaths.includes(path)
     selectable: directory === (root.request.selection.selectable === "folders")
     cursor: root.request.selection.cursor === index
     listingFocused: root.navigationFocused
@@ -614,9 +655,9 @@ FocusScope {
     id: list
     anchors.fill: parent
     anchors.rightMargin: Style.marginL
-    visible: root.request.viewMode === "list"
+    visible: root.request.viewMode === "list" && root.emptyKind !== "unavailable"
     clip: true
-    model: visible ? root.request.browser.model : null
+    model: ChooserLayout.retainsView(visible, root.retainViewModel, "list", root.request.viewMode === "list" ? "list" : "grid") ? root.request.browser.model : null
     reuseItems: true
     cacheBuffer: root.rowHeight
     currentIndex: root.request.selection.cursor
@@ -624,7 +665,7 @@ FocusScope {
     interactive: !listingInput.dragging
     highlightMoveDuration: 0
     onCurrentIndexChanged: positionViewAtIndex(currentIndex, ListView.Contain)
-    onCurrentItemChanged: Qt.callLater(root.focusCurrent)
+    onCurrentItemChanged: calls.enqueue(root.focusCurrent)
     ScrollBar.vertical: ScrollBar {
     Accessible.name: I18n.tr("widgets.file-picker.scroll-files")
   }
@@ -637,18 +678,14 @@ FocusScope {
     ListView.onPooled: inPool = true
     ListView.onReused: inPool = false
     required property int index
-    required property string fileName
-    required property string filePath
-    required property bool fileIsDir
-    required property double fileSize
-    required property var fileModified
+    required property var model
     width: list.width
     height: root.rowHeight
-    name: fileName
-    path: filePath
-    directory: fileIsDir
-    bytes: fileSize
-    modified: fileModified
+    name: model.name
+    path: root.request.browser.pathString(model.path)
+    directory: model.isFolder
+    bytes: model.size
+    modified: model.modified
     listMode: true
     fileAccessory: root.fileAccessory
     fileAccessoryWidth: root.fileAccessoryWidth
@@ -656,7 +693,7 @@ FocusScope {
     columnWidths: listHeaders.widths
     thumbnailActive: !root.request.settled && root.settings.thumbnails && !inPool && visible && list.visible && y + height > list.contentY && y < list.contentY + list.height
     operations: root.fileActions
-    selected: root.request.selection.selectedPaths.includes(filePath)
+    selected: root.request.selection.selectedPaths.includes(path)
     selectable: directory === (root.request.selection.selectable === "folders")
     cursor: root.request.selection.cursor === index
     listingFocused: root.navigationFocused
@@ -673,7 +710,7 @@ FocusScope {
     anchors.rightMargin: Style.marginL
     viewport: root.request.viewMode === "list" ? list : grid
     selection: root.request.selection
-    enabled: !root.request.browser.operations.renaming
+    enabled: !root.request.browser.operations.renaming && root.emptyKind !== "unavailable"
     indexAt: point => root.activeView.indexAt(point.x + root.activeView.contentX, point.y + root.activeView.contentY)
     accessoryTap: (index, point, activate) => root.activeView.itemAtIndex(index)?.accessoryTap(listingInput, point, activate) ?? false
     intersectingIndices: rect => root.intersectingIndices(rect)
@@ -698,35 +735,21 @@ FocusScope {
     event.accepted = true;
   }
   }
-    ColumnLayout {
+    FileEmptyView {
     id: emptyState
     anchors.centerIn: parent
     width: Math.max(0, parent.width - Style.margin2XL)
-    visible: root.request.browser.count === 0 && root.request.browser.status !== "loading"
-    spacing: Style.marginL
-    AtmoIcon {
-    Layout.alignment: Qt.AlignHCenter
-    icon: Icon.filepickerFolder
-    pointSize: Style.fontSizeXXXL * 2
-    color: AtmoColor.mOnSurfaceVariant
-  }
-    NText {
-    Layout.alignment: Qt.AlignHCenter
-    Layout.fillWidth: true
-    Layout.minimumWidth: 0
-    horizontalAlignment: Text.AlignHCenter
-    elide: Text.ElideRight
-    text: root.request.browser.filtering ? I18n.tr("widgets.file-picker.no-matches", {
-    text: [root.request.browser.filterText, root.request.browser.saveFilterText].filter(value => value !== "").join(" / ")
-  }) : I18n.tr("widgets.file-picker.empty-folder")
-    pointSize: Style.fontSizeL
-  }
-    ChooserButton {
-    Layout.alignment: Qt.AlignHCenter
-    visible: !root.request.browser.filtering && root.request.browser.hasHidden && !root.request.browser.showHidden
-    text: I18n.tr("widgets.file-picker.show-hidden")
-    onClicked: root.request.browser.showHidden = true
-  }
+    visible: root.emptyKind !== ""
+    kind: root.emptyKind
+    filter: root.emptyFilter
+    hiddenCount: root.request.browser.hiddenCount
+    foldersOnly: root.request.browser.foldersOnly
+    unavailableName: root.request.browser.unavailablePath ? EmptyState.folderName(root.request.browser.unavailablePath) : I18n.tr("widgets.file-picker.folder")
+    unavailableReason: I18n.tr("widgets.file-picker.folder-reason-" + root.request.browser.unavailableReason)
+    recoveryName: EmptyState.folderName(root.request.browser.recoveryPath)
+    canRecover: root.request.browser.recoveryPath !== ""
+    canClearFilter: !!root.clearFilter
+    onActionRequested: root.emptyAction()
   }
     BusyIndicator {
     anchors.centerIn: parent

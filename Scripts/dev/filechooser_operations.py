@@ -3,6 +3,38 @@ from pathlib import Path
 import os
 
 
+def exercise_layers(runtime, ipc, state, wait, check, open_request, key, focus):
+    """What stays open, and who gets the keys, when a question or a change ends a layer."""
+    base = runtime / "Layers"
+    (base / "Inner").mkdir(parents=True)
+    (base / "taken.txt").write_text("kept bytes\n")
+    (base / "Inner/only.txt").write_text("the only file\n")
+    for label, frames in (("View", 1), ("Sort by", 2), ("File type", 1)):
+        open_request("save", "dev.filechooser.layers", str(base), current_name="taken.txt",
+                     filters=[["Text", [[0, "*.txt"]]], ["All files", [[0, "*"]]]])
+        if label == "Sort by":
+            focus("View"); key(57)
+            wait(lambda s: s["views"]["optionsOpen"])
+        focus(label); key(57)
+        wait(lambda s: len(s["popupFrames"]) == frames)
+        # The save check answers later, so a popup can be open by then.
+        ipc("accept")
+        wait(lambda s: s["replace"] and s["focusedControl"] == "Change name" and not s["popupFrames"])
+        check("layers-question-closes-" + label, lambda s: not s["views"]["optionsOpen"] and not s["replies"])
+        key(1); wait(lambda s: not s["replace"])
+    for case in ("navigation", "vanished"):
+        open_request("open", "dev.filechooser.layers", str(base / "Inner"))
+        key(102); key(57)
+        wait(lambda s: s["preview"] and s["rendered"] == "ready" and not s["motion"]["running"])
+        if case == "navigation":
+            key(103, 56)
+            wait(lambda s: s["ready"] and s["path"] == str(base))
+        else:
+            (base / "Inner/only.txt").unlink()
+        wait(lambda s: not s["preview"] and s["focus"] == "listing")
+        check("layers-preview-" + case + "-returns-keys", lambda s: not s["settled"])
+
+
 def exercise(runtime, evidence, command, ipc, state, wait, check, open_request, key, focus):
     base = runtime / "Operations"
     base.mkdir()
@@ -43,14 +75,36 @@ def exercise(runtime, evidence, command, ipc, state, wait, check, open_request, 
     def entry_rect(name):
         s = state(); g = s["layoutGeometry"]
         row = next(t for t in g["entries"]["tiles"] if Path(t["path"]).name == name)
-        return dict(row, x=(1280 - g["width"]) / 2 + g["listing"]["x"] + row["x"], y=(800 - g["height"]) / 2 + g["listing"]["y"] + row["y"])
+        return dict(row, x=g["x"] + g["listing"]["x"] + row["x"], y=g["y"] + g["listing"]["y"] + row["y"])
+
+    def background_menu(key_name=None):
+        g = state()["layoutGeometry"]; viewport = g["entries"]["viewport"]
+        blank = {"x": g["x"] + g["listing"]["x"] + viewport["x"],
+                 "y": g["y"] + g["listing"]["y"] + viewport["y"] + viewport["height"] - 15,
+                 "width": viewport["width"], "height": 2}
+        click(blank)
+        wait(lambda s: s["operations"]["menu"]["open"])
+        if key_name:
+            pick(key_name)
+
+    def details_view():
+        # Layout moved from the file menu to View. Preserve the selected-item
+        # assertion by using View, which doesn't clear the listing selection.
+        focus("View"); key(57)
+        wait(lambda s: s["views"]["optionsOpen"])
+        focus("List view"); key(57); key(1)
+        wait(lambda s: not s["views"]["optionsOpen"] and s["view"] == "list")
+        check("operations-View-Escape-returns-own-button", lambda s: s["focusedControl"] == "View")
+        ipc("focusListing")
 
     open_request("save", "dev.filechooser.operations", str(base), current_name="draft.txt")
     ipc("grid")
     current("Alpha.txt"); key(60)
     wait(lambda s: s.get("operations", {}).get("renaming", False) and s["focusedControl"] == "New name")
     check("F2-inline-rename-stem-selected", lambda s: s["operations"]["renameSelection"] == [0, 5] and s["saveName"] == "Alpha.txt")
-    check("inline-rename-hides-unavailable-accept", lambda s: "Save" not in [c["name"] for c in s["layoutGeometry"]["footer"]])
+    check("inline-rename-hides-unavailable-accept", lambda s:
+          not s["layoutGeometry"]["footerLabels"]["acceptVisible"]
+          and not s["layoutGeometry"]["footerLabels"]["acceptEnabled"])
     command(["grim", evidence / "operations-inline-rename.png"])
     key(30, 29); command(["ydotool", "type", "Taken.txt"]); key(28)
     wait(lambda s: s["operations"]["renameError"])
@@ -63,18 +117,24 @@ def exercise(runtime, evidence, command, ipc, state, wait, check, open_request, 
     check("rename-reconciles-save-name-and-consumer-bytes", lambda s: s["saveName"] == "Renamed #%.txt" and s["selected"] == [str(base / "Renamed #%.txt")] and not (base / "Alpha.txt").exists() and (base / "Renamed #%.txt").read_text() == "Alpha.txt consumer bytes\n")
     menu()
     command(["grim", evidence / "operations-item-menu.png"])
-    check("item-menu-core-actions", lambda s: {"rename", "trash", "delete", "new", "copy", "hidden", "sort", "view"} <= {r["key"] for r in s["operations"]["menu"]["entries"]})
+    check("item-menu-core-actions", lambda s: [r["key"] for r in s["operations"]["menu"]["entries"]]
+          == ["preview", "rename", "copy", "trash", "delete", "new", "refresh"])
     check("item-menu-frame-within-screen", menu_contained)
     pick("copy")
     check("copy-item-path-clipboard-bytes", lambda s: command(["wl-paste", "--no-newline"]) == str(base / "Renamed #%.txt"))
     check("context-menu-focus-return", lambda s: s["focus"] == "listing")
-    menu("sort")
+    menu("preview")
+    wait(lambda s: s["preview"])
+    check("context-preview-uses-current-file", lambda s: s["name"] == "Renamed #%.txt" and s["kind"] == "text")
+    key(1)
+    check("context-preview-Escape-returns-listing", lambda s: not s["preview"] and s["focus"] == "listing" and not s["settled"])
+    background_menu("sort")
     wait(lambda s: s["operations"]["menu"]["depth"] == 1)
     command(["grim", evidence / "operations-sort-submenu.png"])
     pick("sort-size")
     check("sort-submenu-applies-to-model", lambda s: s["sort"] == "size")
-    menu("view"); pick("view-list")
-    wait(lambda s: s["view"] == "list")
+    current("Renamed #%.txt")
+    details_view()
     check("view-submenu-keeps-current-item", lambda s: s["name"] == "Renamed #%.txt")
     key(60); wait(lambda s: s["focusedControl"] == "New name")
     key(1)
@@ -82,6 +142,8 @@ def exercise(runtime, evidence, command, ipc, state, wait, check, open_request, 
     key(111, 42)
     wait(lambda s: s["operations"]["pendingDelete"])
     check("Shift-Delete-safe-default-and-keeps-file", lambda s: s["focusedControl"] == "Cancel" and (base / "Renamed #%.txt").is_file())
+    check("delete-card-shows-file-facts", lambda s: s["question"]["items"][0]["name"] == "Renamed #%.txt"
+          and s["question"]["items"][0]["details"].startswith("25 B, ") and s["question"]["veilOpacity"] < .7)
     command(["grim", evidence / "operations-delete-confirmation.png"])
     key(15); key(15)
     check("delete-confirmation-Tab-contained", lambda s: s["focusedControl"] == "Cancel")
@@ -97,6 +159,8 @@ def exercise(runtime, evidence, command, ipc, state, wait, check, open_request, 
     click(entry_rect("Beta.txt"))
     wait(lambda s: s["operations"]["menu"]["open"])
     check("right-click-targets-item", lambda s: s["selected"] == [str(base / "Beta.txt")])
+    key(1)
+    background_menu()
     # Mouse-only submenu selection, using real popup row geometry.
     click(next(r for r in state()["operations"]["menu"]["rows"] if r["key"] == "view"), 272)
     wait(lambda s: s["operations"]["menu"]["depth"] == 1)
@@ -106,10 +170,7 @@ def exercise(runtime, evidence, command, ipc, state, wait, check, open_request, 
     wait(lambda s: s["ready"] and not s["operations"]["busy"] and "Beta.txt" not in s["names"])
     trash = runtime / "profile/data/Trash"
     check("Delete-moves-to-recoverable-trash", lambda s: not (base / "Beta.txt").exists() and any(p.read_text() == "Beta.txt consumer bytes\n" for p in (trash / "files").iterdir()) and any("Beta.txt" in p.read_text() for p in (trash / "info").glob("*.trashinfo")))
-    g = state()["layoutGeometry"]; viewport = g["entries"]["viewport"]
-    blank = {"x": (1280 - g["width"]) / 2 + g["listing"]["x"] + viewport["x"], "y": (800 - g["height"]) / 2 + g["listing"]["y"] + viewport["y"] + viewport["height"] - 15, "width": viewport["width"], "height": 2}
-    click(blank)
-    wait(lambda s: s["operations"]["menu"]["open"])
+    background_menu()
     command(["grim", evidence / "operations-background-menu.png"])
     check("background-menu-hides-item-actions", lambda s: not {"rename", "trash", "delete"} & {r["key"] for r in s["operations"]["menu"]["entries"]})
     check("background-menu-frame-within-screen", menu_contained)
@@ -159,4 +220,18 @@ def exercise(runtime, evidence, command, ipc, state, wait, check, open_request, 
     click(next(r for r in state()["operations"]["deleteButtons"] if r["name"] == "Delete permanently"), 272)
     wait(lambda s: s["ready"] and not s["operations"]["busy"] and "Mouse renamed.txt" not in s["names"])
     check("mouse-confirmed-delete-filesystem", lambda s: not (base / "Mouse renamed.txt").exists() and s["selected"] == [])
+    kept = [f"keep-{i}.txt" for i in range(5)]
+    for name in kept:
+        (base / name).write_text("kept bytes\n")
+    open_request("open", "dev.filechooser.operations.many", str(base), multiple=True)
+    ipc("grid")
+    for i, name in enumerate(kept):
+        click(entry_rect(name), 272, 2 if i else 0)
+    key(111, 42); wait(lambda s: len(s["operations"]["pendingDelete"]) == 5)
+    check("delete-many-first-names-and-remainder", lambda s: [r["name"] for r in s["question"]["items"]] == kept[:3]
+          and s["question"]["remaining"] == 2 and s["focusedControl"] == "Cancel")
+    key(1); wait(lambda s: not s["operations"]["pendingDelete"] and s["focus"] == "listing")
+    check("delete-many-cancel-keeps-bytes-and-focus", lambda s: all((base / name).read_text() == "kept bytes\n" for name in kept)
+          and not s["settled"])
     key(1)
+    exercise_layers(runtime, ipc, state, wait, check, open_request, key, focus)

@@ -1,25 +1,34 @@
 .pragma library
 
-// Pure decisions behind FileBrowser: what a folder check said, what a health
-// check means for the published folder, and how a navigation enters history.
-
-// Anything but a complete, successful answer means the folder is unavailable.
-function checkAnswer(result) {
-    try {
-        var answer = JSON.parse(result.stdout);
-        if (result.success && (answer.ok === false || (answer.ok === true && typeof answer.path === "string" && answer.path[0] === "/")))
-            return answer;
-    } catch (error) {
-        // Reported below.
-    }
-    return { "ok": false, "reason": "unavailable" };
+// Pure policy at the Fio boundary. Disk reads, filtering and sorting belong to Fio.
+function navigationPath(path, home) {
+    if (typeof path !== "string" || path.includes("\u0000"))
+        return null;
+    if (path === "~" || path.startsWith("~/"))
+        return home + path.slice(1);
+    return path.startsWith("/") || /^file:/i.test(path) ? path : null;
 }
 
-// broken: the published folder's own health check has failed before. An error
-// from elsewhere, such as a refused navigation, is not this folder's to clear.
-function healthAction(answer, path, broken) {
-    if (!answer.ok)
-        return answer.missing && answer.parent && answer.parent !== path ? "leave" : "report";
+function typeFilter(filter) {
+    return (filter && filter[1] || []).filter(rule => rule[0] === 0 || rule[0] === 1)
+        .map(rule => rule[0] === 0 ? {glob: rule[1]} : {mime: rule[1]});
+}
+
+function folderReason(code) {
+    if (code === "not-a-folder")
+        return "not-folder";
+    return ["missing", "permission", "link-loop", "name-too-long"].includes(code) ? code : "unavailable";
+}
+
+function folderUnavailable(status, path, healthCode, count, errorOwner) {
+    return status === "error" && (!path
+        || (errorOwner === "health" && !!healthCode && count === 0));
+}
+
+// A refused navigation isn't the loaded folder's error to clear.
+function healthAction(code, nearest, path, broken) {
+    if (code)
+        return code === "missing" && nearest && nearest !== path ? "leave" : "report";
     return broken ? "recover" : "none";
 }
 
@@ -39,7 +48,7 @@ function publish(current, navigation) {
     return {
         "restore": restore,
         "publication": {
-            "path": navigation.path, "source": navigation.source, "hidden": navigation.hidden,
+            "path": navigation.path,
             "history": history, "index": index
         }
     };

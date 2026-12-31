@@ -117,7 +117,8 @@ button.onclick=event=>{record({kind:'save-start',trusted:event.isTrusted});const
         return requests[0] if len(requests) == 1 else {}
     def opened(method):
         return run.wait(lambda s: len(s["requests"]) == 1 and s["requests"][0]["method"] == method
-                        and s["requests"][0]["status"] == "ready" and s["requests"][0]["nativeActive"], 35)["requests"][0]
+                        and s["requests"][0]["status"] == "ready" and s["requests"][0]["listingSettled"]
+                        and s["requests"][0]["nativeActive"], 35)["requests"][0]
     def focus(label):
         for _ in range(50):
             if request().get("focusedControl") == label: return
@@ -125,7 +126,8 @@ button.onclick=event=>{record({kind:'save-start',trusted:event.isTrusted});const
         raise AssertionError("unreachable native chooser control: " + label)
     def navigate(path):
         run.key(38, 29); run.command(["ydotool", "type", str(path)]); run.key(28)
-        wait_for(lambda: request().get("path") == str(path) and request().get("status") == "ready")
+        wait_for(lambda: request().get("path") == str(path) and request().get("status") == "ready"
+                 and request().get("listingSettled"))
     def edit_name(name):
         focus("File name"); run.key(30, 29); run.command(["ydotool", "type", name])
         wait_for(lambda: request().get("saveName") == name)

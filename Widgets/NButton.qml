@@ -28,6 +28,8 @@ Item {
   property color focusBorderColor: AtmoColor.mPrimary
   property int horizontalAlignment: Qt.AlignHCenter
   property real buttonRadius: Style.iRadiusS
+  property bool elideText: false
+  readonly property bool textElided: buttonLabel.truncated
 
   // Signals
   signal clicked
@@ -121,6 +123,7 @@ Item {
     // Content
     RowLayout {
       id: contentRow
+      width: root.elideText ? Math.max(0, Math.min(implicitWidth, bg.width - root.fontSize * 2)) : implicitWidth
       anchors.verticalCenter: parent.verticalCenter
       anchors.left: root.horizontalAlignment === Qt.AlignLeft ? parent.left : undefined
       anchors.horizontalCenter: root.horizontalAlignment === Qt.AlignHCenter ? parent.horizontalCenter : undefined
@@ -146,6 +149,8 @@ Item {
 
       // Text
       NText {
+        id: buttonLabel
+        Layout.fillWidth: root.elideText
         Layout.alignment: Qt.AlignVCenter
         visible: root.text !== ""
         text: root.text

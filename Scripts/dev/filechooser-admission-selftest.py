@@ -22,7 +22,7 @@ def main():
     cases = []
     scripts = Path(__file__).resolve().parent
     seconds = runpy.run_path(str(scripts / "filechooser-ui-regression.py"), run_name="import_probe")["suite_seconds"]
-    cases.append({"case": "ui-complete-suite-budget", "pass": seconds() == seconds(False, False) == 1200})
+    cases.append({"case": "ui-complete-suite-budget", "pass": seconds() == seconds(False, False) == 4200})
     cases.append({"case": "ui-short-partition-budget", "pass": all(seconds(*(i == j for i in range(6))) == 840 for j in range(6))})
     child_seconds = runpy.run_path(str(scripts / "filechooser-harness.py"), run_name="import_probe")["workload_seconds"]
     previous_seconds = os.environ.get("FILECHOOSER_SESSION_SECONDS")

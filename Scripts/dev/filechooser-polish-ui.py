@@ -49,10 +49,21 @@ def main():
     def capture(name):
         time.sleep(.25)
         command(["grim", output / (name + ".png")])
-        (output / (name + ".json")).write_text(json.dumps(state(), indent=2))
+        s = state()
+        (output / (name + ".json")).write_text(json.dumps(s, indent=2))
         # Review-only regions stay beside the full guest capture, not in the
         # user's screenshot folder. Each region gets its own spatial pass.
-        for region, geometry in {"title": "1100x57+90+30", "rail": "190x624+90+87", "toolbar": "900x55+280+87", "content": "900x570+280+142", "footer": "1100x59+90+711"}.items():
+        g = s["layoutGeometry"]
+        controls = g["header"]
+        left, top = min(c["x"] for c in controls), min(c["y"] for c in controls)
+        regions = {"content": g["listing"], "footer": g["footerFrame"],
+                   "toolbar": {"x": left, "y": top,
+                               "width": max(c["x"] + c["width"] for c in controls) - left,
+                               "height": max(c["y"] + c["height"] for c in controls) - top}}
+        if g["railVisible"]:
+            regions.update(title=s["placesState"]["titleGeometry"], rail=g["rail"])
+        for region, rect in regions.items():
+            geometry = f'{round(rect["width"])}x{round(rect["height"])}+{round(g["x"] + rect["x"])}+{round(g["y"] + rect["y"])}'
             command(["magick", output / (name + ".png"), "-crop", geometry, "+repage", output / (name + "-" + region + ".png")])
     def open_folder(folder):
         ipc("openRequest", "open", "dev.filechooser.polish", json.dumps({"current_folder": list(os.fsencode(folder) + b"\0")}))
@@ -61,6 +72,10 @@ def main():
         command(["ydotool", "key", *([f"{modifier}:1"] if modifier else []), f"{code}:1", f"{code}:0", *([f"{modifier}:0"] if modifier else [])])
         time.sleep(.15)
     def focus(name):
+        if name == "Filter names":
+            key(33, 29)
+            wait(lambda s: s["pathEntry"]["filter"]["focused"])
+            return
         for _ in range(70):
             if state()["focusedControl"] == name: return
             key(15)

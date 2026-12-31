@@ -13,6 +13,10 @@ ChooserTextField {
   property bool directoriesOnly: false
   property bool showHidden: false
   property var nameFilter: null
+  property bool completionAbove: false
+  // Supplied by the dialog owner. Bounds stay in the field's coordinate space.
+  property Item completionBounds: null
+  property Item completionAnchor: root
   readonly property var suggestions: completion.suggestions
   readonly property bool completionOpen: matches.visible
   property bool _offered: false
@@ -68,7 +72,7 @@ ChooserTextField {
     directoriesOnly: root.directoriesOnly
     showHidden: root.showHidden
     nameFilter: root.nameFilter
-    active: root.visible && root.inputItem.activeFocus
+    active: root.visible && !root.readOnly && root.inputItem.activeFocus
     onSuggestionsChanged: {
       if (root._offered && suggestions.length && root.inputItem.activeFocus)
         matches.open();
@@ -98,10 +102,13 @@ ChooserTextField {
     } else
       event.accepted = false;
   }
-  Popup {
+  ChooserPopup {
     id: matches
-    y: root.height
-    width: root.width
+    popupBounds: root.completionBounds ?? Overlay.overlay
+    anchorItem: root.completionAnchor
+    preferAbove: root.completionAbove
+    anchorPosition: Qt.point(0, root.completionAbove ? -implicitHeight : root.height)
+    implicitWidth: root.width
     padding: Style.marginS
     focus: false
     implicitHeight: Math.min(rows.contentHeight, 240 * Style.uiScaleRatio) + Style.margin2S

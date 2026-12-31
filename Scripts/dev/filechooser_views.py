@@ -16,19 +16,10 @@ def exercise(runtime, evidence, command, ipc, state, wait, check, open_request, 
     open_request("open", "dev.filechooser.views", str(base), multiple=True)
     ipc("grid")
     check("views-owner-controls-present", lambda s: "zoom" in s.get("views", {}))
-    check("view-controls-share-structural-centerline", lambda s: max(c["y"] + c["height"] / 2 for c in s["views"]["controls"])
-          - min(c["y"] + c["height"] / 2 for c in s["views"]["controls"]) < .5)
-    check("view-controls-do-not-overlap-dialog-resize-hitbox", lambda s: all(
-          c["name"] == "Dialog size" or c["x"] + c["width"] <= s["views"]["resize"]["x"]
-          or c["x"] >= s["views"]["resize"]["x"] + s["views"]["resize"]["width"]
-          or c["y"] + c["height"] <= s["views"]["resize"]["y"]
-          or c["y"] >= s["views"]["resize"]["y"] + s["views"]["resize"]["height"]
-          for c in s["views"]["controls"]))
 
     def absolute(rect):
         g = state()["layoutGeometry"]
-        return dict(rect, x=rect["x"] + (1280 - g["width"]) / 2,
-                    y=rect["y"] + (800 - g["height"]) / 2)
+        return dict(rect, x=rect["x"] + g["x"], y=rect["y"] + g["y"])
 
     def click(rect):
         rect = absolute(rect)
@@ -36,7 +27,88 @@ def exercise(runtime, evidence, command, ipc, state, wait, check, open_request, 
         command(["ydotool", "move", 5, 5])
 
     def header(label):
-        click(next(c for c in state()["layoutGeometry"]["header"] if c.get("name") == label))
+        open_options()
+        click(next(c for c in state()["views"]["controls"] if c["name"] == label))
+        key(1)
+        wait(lambda s: not s["views"]["optionsOpen"])
+
+    def open_options():
+        if not state()["views"]["optionsOpen"]:
+            click(next(c for c in state()["layoutGeometry"]["header"] if c.get("name") == "View"))
+            wait(lambda s: s["views"]["optionsOpen"] and bool(s["views"]["controls"]))
+
+    open_options()
+    check("view-controls-share-structural-centerline", lambda s: all(
+          max(c["y"] + c["height"] / 2 for c in s["views"]["controls"] if c["row"] == row)
+          - min(c["y"] + c["height"] / 2 for c in s["views"]["controls"] if c["row"] == row) < .5
+          for row in ("layout", "size", "sort")))
+    check("view-controls-do-not-overlap-dialog-resize-hitbox", lambda s: all(
+          c["x"] + c["width"] <= s["views"]["resize"]["x"]
+          or c["x"] >= s["views"]["resize"]["x"] + s["views"]["resize"]["width"]
+          or c["y"] + c["height"] <= s["views"]["resize"]["y"]
+          or c["y"] >= s["views"]["resize"]["y"] + s["views"]["resize"]["height"]
+          for c in s["views"]["controls"]))
+    key(1)
+    check("View-Escape-closes-only-popup-and-returns-focus", lambda s: not s["views"]["optionsOpen"]
+          and s["focusedControl"] == "View" and not s["settled"])
+    open_options()
+    click(next(c for c in state()["layoutGeometry"]["header"] if c.get("name") == "View"))
+    check("View-real-button-click-closes-and-stays-closed", lambda s: not s["views"]["optionsOpen"]
+          and s["focusedControl"] == "View" and not s["settled"])
+    open_options()
+    click(next(c for c in state()["layoutGeometry"]["header"] if c.get("name") == "Filter names"))
+    check("View-outside-filter-press-keeps-target-focus", lambda s: not s["views"]["optionsOpen"]
+          and s["focusedControl"] == "Filter names")
+    open_options()
+    g = state()["layoutGeometry"]
+    tile = g["entries"]["tiles"][0]
+    click(dict(tile, x=tile["x"] + g["listing"]["x"], y=tile["y"] + g["listing"]["y"]))
+    check("View-outside-file-press-keeps-target-focus", lambda s: not s["views"]["optionsOpen"]
+          and s["focus"] == "listing" and len(s["selected"]) == 1)
+    open_options()
+    allowed = {c["name"] for c in state()["views"]["controls"]}
+    start = state()["focusedControl"]
+    visited = []
+    for _ in range(len(allowed)):
+        key(15)
+        visited.append(state()["focusedControl"])
+    check("View-Tab-contained-complete-cycle", lambda s: set(visited) == allowed
+          and s["views"]["optionsOpen"] and s["focusedControl"] == start)
+    backwards = []
+    for _ in range(len(allowed)):
+        key(15, 42)
+        backwards.append(state()["focusedControl"])
+    check("View-Backtab-contained-complete-cycle", lambda s: set(backwards) == allowed
+          and s["views"]["optionsOpen"] and s["focusedControl"] == start)
+    for sort in ("size", "name"):
+        click(next(c for c in state()["views"]["controls"] if c["name"] == "Sort by"))
+        wait(lambda s: any(c.get("key") == sort for c in s["views"]["controls"]))
+        click(next(c for c in state()["views"]["controls"] if c.get("key") == sort))
+        check("View-real-sort-click-keeps-popup-open-" + sort, lambda s: s["sort"] == sort
+              and s["views"]["optionsOpen"] and not any(c.get("key") for c in s["views"]["controls"]))
+    focus("Sort by"); key(57)
+    wait(lambda s: any(c.get("key") for c in s["views"]["controls"]))
+    key(1)
+    check("View-first-Escape-closes-sort-only", lambda s: s["views"]["optionsOpen"] and s["focusedControl"] == "Sort by")
+    key(1)
+    check("View-second-Escape-closes-options-only", lambda s: not s["views"]["optionsOpen"]
+          and s["focusedControl"] == "View" and not s["settled"])
+    check("resize-grip-does-not-push-actions-off-content-edge", lambda s:
+          abs(next(c for c in s["layoutGeometry"]["footer"] if c["name"] == "Open")["x"]
+              + next(c for c in s["layoutGeometry"]["footer"] if c["name"] == "Open")["width"]
+              - (s["layoutGeometry"]["footerFrame"]["x"] + s["layoutGeometry"]["footerFrame"]["width"])) < .5
+          and abs(s["views"]["resize"]["x"] + s["views"]["resize"]["width"] - s["layoutGeometry"]["width"]) < .5
+          and abs(s["views"]["resize"]["y"] + s["views"]["resize"]["height"] - s["layoutGeometry"]["height"]) < .5
+          and abs(s["views"]["resize"]["width"] - (s["layoutGeometry"]["footerFrame"]["x"]
+                  - s["layoutGeometry"]["appearance"]["inset"])) < .5
+          and abs(s["views"]["resize"]["height"]
+                  - (s["layoutGeometry"]["height"] - s["layoutGeometry"]["footerFrame"]["y"]
+                      - s["layoutGeometry"]["footerFrame"]["height"]
+                      - s["layoutGeometry"]["appearance"]["inset"])) < .5
+          and all(c["x"] + c["width"] <= s["views"]["resize"]["x"] + .5
+                  or c["y"] + c["height"] <= s["views"]["resize"]["y"] + .5
+                  for c in s["layoutGeometry"]["footer"]))
+    ipc("focusListing")
 
     def drag(rect, dx, dy=0):
         r = absolute(rect)
@@ -48,28 +120,38 @@ def exercise(runtime, evidence, command, ipc, state, wait, check, open_request, 
     original = state()["views"]["zoom"]
     command(["ydotool", "key", "29:1", "42:1", "13:1", "13:0", "42:0", "29:0"])
     wait(lambda s: s["views"]["zoom"] == original + 1)
-    check("Ctrl-plus-renders-larger-artwork", lambda s: s["icons"][0]["artwork"]["width"] == 112)
+    check("Ctrl-plus-renders-larger-artwork", lambda s: s["icons"][0]["artwork"]["height"] == 112
+          and s["icons"][0]["artwork"]["width"] >= 1.5 * 112)
     key(12, 29)
     check("Ctrl-minus-restores-zoom", lambda s: s["views"]["zoom"] == original)
     g = state()["layoutGeometry"]; v = g["entries"]["viewport"]
-    x = int((1280 - g["width"]) / 2 + g["listing"]["x"] + v["x"] + v["width"] / 2)
-    y = int((800 - g["height"]) / 2 + g["listing"]["y"] + v["y"] + v["height"] / 2)
+    x = int(g["x"] + g["listing"]["x"] + v["x"] + v["width"] / 2)
+    y = int(g["y"] + g["listing"]["y"] + v["y"] + v["height"] / 2)
     command(["ydotool", "move", x, y])
     command(["ydotool", "scroll-modified", "wheel", -15, 2])
     wait(lambda s: s["views"]["zoom"] == original + 1)
     check("Ctrl-wheel-zooms-without-scrolling", lambda s: s["scroll"]["y"] == 0)
+    open_options()
     slider = next(c for c in state()["views"]["controls"] if c["name"] == "Zoom")
     drag(slider, -25)
     check("zoom-slider-pointer-changes-rendered-size", lambda s: s["views"]["zoom"] != original + 1
-          and abs(s["icons"][0]["artwork"]["width"] - s["views"]["iconSize"]) < .5)
+          and abs(s["icons"][0]["artwork"]["height"] - s["views"]["iconSize"]) < .5)
     focus("Zoom"); key(107)
     check("zoom-slider-keyboard-upper-bound", lambda s: s["views"]["zoom"] == 6)
-    check("zoom-maximum-consumer-artwork", lambda s: s["icons"][0]["artwork"]["width"] == 160)
+    check("zoom-maximum-consumer-artwork", lambda s: s["icons"][0]["artwork"]["height"] == 160
+          and s["icons"][0]["artwork"]["width"] >= 1.5 * 160)
     command(["grim", evidence / "views-grid-large.png"])
+    slider_at_six = next(c for c in state()["views"]["controls"] if c["name"] == "Zoom")
     key(102)
     check("zoom-slider-keyboard-lower-bound", lambda s: s["views"]["zoom"] == 0)
+    slider_at_zero = next(c for c in state()["views"]["controls"] if c["name"] == "Zoom")
     # Reset grid to its default for unchanged downstream scroll/layout journeys.
     for _ in range(3): key(106)
+    slider_at_three = next(c for c in state()["views"]["controls"] if c["name"] == "Zoom")
+    check("View-slider-geometry-stable-at-zero-three-six", lambda s: all(
+          abs(slider[key] - slider_at_three[key]) < .5
+          for slider in (slider_at_zero, slider_at_six) for key in ("x", "y", "width", "height")))
+    key(1)
     command(["grim", evidence / "views-grid.png"])
     header("Compact view")
     wait(lambda s: s["view"] == "compact" and len(s["layoutGeometry"]["entries"]["tiles"]) > 2)
@@ -85,8 +167,8 @@ def exercise(runtime, evidence, command, ipc, state, wait, check, open_request, 
     check("compact-End-reveals-horizontal-current", lambda s: s["views"]["x"] > 0 and s["cursor"] == 92)
     key(102)
     g = state()["layoutGeometry"]; v = g["entries"]["viewport"]
-    command(["ydotool", "move", int((1280 - g["width"]) / 2 + g["listing"]["x"] + v["x"] + v["width"] / 2),
-             int((800 - g["height"]) / 2 + g["listing"]["y"] + v["y"] + v["height"] / 2)])
+    command(["ydotool", "move", int(g["x"] + g["listing"]["x"] + v["x"] + v["width"] / 2),
+             int(g["y"] + g["listing"]["y"] + v["y"] + v["height"] / 2)])
     command(["ydotool", "scroll", "wheel", 15]); command(["ydotool", "scroll-stop"])
     immediate = state()["views"]["x"]
     time.sleep(.3)
@@ -162,10 +244,12 @@ def exercise(runtime, evidence, command, ipc, state, wait, check, open_request, 
         header(label)
         wait(lambda s: any(t.get("imageReady") for t in s["thumbnails"]["tiles"]))
         check("thumbnails-on-consumer-" + label, lambda s: any(t.get("imageReady") for t in s["thumbnails"]["tiles"]))
+        open_options()
         focus("Thumbnails"); key(57)
         wait(lambda s: not s["views"]["thumbnails"])
         check("thumbnails-off-removes-sources-" + label, lambda s: not s["thumbnails"]["tiles"] and bool(s["thumbnails"]["entries"])
               and all(not t.get("source") and not t.get("imageReady") for t in s["thumbnails"]["entries"]))
         command(["grim", evidence / ("views-no-thumbnails-" + state()["view"] + ".png")])
         key(57)
+        key(1)
     ipc("grid"); key(1)

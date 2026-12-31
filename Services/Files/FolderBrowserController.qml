@@ -19,6 +19,10 @@ Scope {
   signal fileActivated(string path)
   signal locationAccepted
 
+  FileCallQueue {
+    id: calls
+  }
+
   function start() {
     files.navigate(startPath);
   }
@@ -54,8 +58,8 @@ Scope {
     _pathError = "";
   }
 
-  onStartPathChanged: Qt.callLater(start)
-  Component.onCompleted: Qt.callLater(start)
+  onStartPathChanged: calls.enqueue(start)
+  Component.onCompleted: calls.enqueue(start)
 
   FileViewSettings {
     id: view

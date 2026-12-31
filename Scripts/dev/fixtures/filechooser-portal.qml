@@ -86,6 +86,7 @@ ShellRoot {
         label: entry.request.acceptLabel,
         path: entry.request.browser.currentPath,
         status: entry.request.browser.status,
+        listingSettled: entry.request.browser.listingSettled,
         error: entry.request.browser.errorText || entry.request.errorText,
         filter: entry.request.currentFilter,
         choices: entry.request.choiceValues,

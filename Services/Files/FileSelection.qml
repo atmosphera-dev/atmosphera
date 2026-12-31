@@ -19,7 +19,7 @@ Scope {
   signal chosen(string path)
   // User intent is distinct from model reconciliation/history restoration and
   // can replace a typed Name even when the selected path set is unchanged.
-  signal selectionEdited()
+  signal selectionEdited
   function _setPaths(paths) {
     if (paths.length === _selectedPaths.length && paths.every((path, index) => path === _selectedPaths[index]))
       return;
@@ -40,9 +40,16 @@ Scope {
     _prefix = "";
   }
 
-  function snapshot() { return {paths: selectedPaths.slice(), cursor: _cursorPath, anchor: _anchorPath}; }
+  function snapshot() {
+    return {
+      paths: selectedPaths.slice(),
+      cursor: _cursorPath,
+      anchor: _anchorPath
+    };
+  }
   function restore(state) {
-    if (!state) return;
+    if (!state)
+      return;
     _setPaths(state.paths || []);
     _cursorPath = state.cursor || "";
     _anchorPath = state.anchor || "";
@@ -85,7 +92,8 @@ Scope {
     if (focusOnly) {
       cursor = index;
       _cursorPath = browser.entry(index).path;
-    } else click(index, extend ? Qt.ShiftModifier : Qt.NoModifier);
+    } else
+      click(index, extend ? Qt.ShiftModifier : Qt.NoModifier);
   }
   function move(delta, extend, focusOnly) {
     moveTo(cursor < 0 ? (delta < 0 ? browser.count - 1 : 0) : cursor + delta, extend, focusOnly);
@@ -101,7 +109,12 @@ Scope {
     }
   }
   function beginBand(modifiers, startIndex) {
-    _band = multiple ? {base: _selectedPaths.slice(), modifiers: modifiers, anchor: startIndex, indices: []} : null;
+    _band = multiple ? {
+                         base: _selectedPaths.slice(),
+                         modifiers: modifiers,
+                         anchor: startIndex,
+                         indices: []
+                       } : null;
   }
   function updateBand(indices) {
     if (!_band || !multiple)
@@ -159,7 +172,7 @@ Scope {
     if (!browser || browser.status === "loading")
       return;
     _band = null;
-    var paths = _selectedPaths.filter(function(path) {
+    var paths = _selectedPaths.filter(function (path) {
       var index = browser.indexOfPath(path);
       return index >= 0 && root._selectable(browser.entry(index));
     });
@@ -168,6 +181,10 @@ Scope {
     _setPaths(paths);
     cursor = browser.indexOfPath(_cursorPath);
     _anchor = browser.indexOfPath(_anchorPath);
+    if (cursor < 0)
+      _cursorPath = "";
+    if (_anchor < 0)
+      _anchorPath = "";
   }
 
   onSelectableChanged: _revalidate()
@@ -178,10 +195,20 @@ Scope {
   }
   Connections {
     target: root.browser
-    function onCurrentPathChanged() { root.clear(); }
-    function onHistoryLeaving() { root.browser.rememberHistory("selection", root.snapshot()); }
-    function onHistoryRestored(state) { root.restore(state.selection); }
-    function onListingChanged() { root._revalidate(); }
-    function onStatusChanged() { root._revalidate(); }
+    function onCurrentPathChanged() {
+      root.clear();
+    }
+    function onHistoryLeaving() {
+      root.browser.rememberHistory("selection", root.snapshot());
+    }
+    function onHistoryRestored(state) {
+      root.restore(state.selection);
+    }
+    function onListingChanged() {
+      root._revalidate();
+    }
+    function onStatusChanged() {
+      root._revalidate();
+    }
   }
 }

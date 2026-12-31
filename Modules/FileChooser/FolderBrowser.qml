@@ -19,6 +19,27 @@ FocusScope {
   implicitWidth: body.implicitWidth
   implicitHeight: body.implicitHeight
 
+  NScopedShortcut {
+    scope: root
+    sequence: "Alt+Left"
+    onActivated: controller.browser.back()
+  }
+  NScopedShortcut {
+    scope: root
+    sequence: "Alt+Right"
+    onActivated: controller.browser.forward()
+  }
+  NScopedShortcut {
+    scope: root
+    sequence: "Alt+Up"
+    onActivated: controller.browser.up()
+  }
+  NScopedShortcut {
+    scope: root
+    sequence: "F5"
+    onActivated: controller.browser.refresh()
+  }
+
   FolderBrowserController {
     id: controller
     startPath: root.rootPath || FilePlaces.home

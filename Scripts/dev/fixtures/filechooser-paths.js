@@ -1,3 +1,5 @@
+.import "../../../Services/Files/FilePaths.js" as LocalPaths
+
 function build(root, Paths, Memory, completion, browser) {
     var folder = root.aux + "/escaped/hash#name";
     var previousFolder, previousPrefs;
@@ -10,17 +12,34 @@ function build(root, Paths, Memory, completion, browser) {
         else root.report("path-entry.resolver-available", false, text);
         root.staleStarted = Date.now();
     }
+    function requestOutcome() {
+        return root.answered() || (!root.request.busy && (root.request.errorText !== "" || root.request.browser.errorText !== ""));
+    }
+    function navigated(path) {
+        return (root.requestReady() && root.request.browser.currentPath === path) || requestOutcome();
+    }
     root.step(() => true, function() {
+        root.same("completion.decoded-query", [
+            LocalPaths.completionQuery("file:///one%2Ftwo%2Frep", "/", "/home/me"),
+            LocalPaths.completionQuery("file:///one%2ftwo%2f", "/", "/home/me"),
+            LocalPaths.completionQuery("file:///one/two/", "/", "/home/me"),
+            LocalPaths.completionQuery("file:///one%2Ftwo%2Frep%252F", "/", "/home/me")
+        ].map(query => [query.folder, query.stem]), [
+            ["/one/two", "rep"], ["/one/two", ""], ["/one/two", ""], ["/one/two", "rep%2F"]
+        ]);
+        root.same("path-entry.leaf-of-plain-name", ["file:report.txt", "file:", "/a/file:report.txt", "file:///a/b%20c"].map(LocalPaths.leaf),
+            ["file:report.txt", "file:", "file:report.txt", "b c"]);
+        root.same("completion.invalid-query", LocalPaths.completionQuery("file://remote/one%2Ftwo", "/", "/home/me").ok, false);
         previousFolder = Memory.folderFor(""); previousPrefs = JSON.parse(JSON.stringify(Memory.preferences));
         request("open");
     });
     root.step(() => root.requestReady(), function() { submit("Alpha.txt", "name"); });
-    root.step(() => root.answered() || Date.now() - root.staleStarted > 1000, function() {
+    root.step(requestOutcome, function() {
         root.same("path-entry.relative-open", root.responses.length ? root.responses[0].results.uris : [], [Paths.pathToUri(root.base + "/Alpha.txt").uri]);
         request("open");
     });
     root.step(() => root.requestReady(), function() { submit(folder, "location"); });
-    root.step(() => root.request.browser.currentPath === folder || Date.now() - root.staleStarted > 1500, function() {
+    root.step(() => navigated(folder), function() {
         root.same("path-entry.location-navigates", [root.request.browser.currentPath, root.request.settled], [folder, false]);
         submit("fixture.txt", "name");
         root.request.browser.back();
@@ -33,33 +52,38 @@ function build(root, Paths, Memory, completion, browser) {
     root.step(() => root.requestReady(), function() {
         submit("fixture.txt", "name");
     });
-    root.step(() => root.answered() || Date.now() - root.staleStarted > 1000, function() {
+    root.step(requestOutcome, function() {
         root.same("path-entry.literal-local-name", root.responses.length ? root.responses[0].results.uris : [], [Paths.pathToUri(folder + "/fixture.txt").uri]);
         request("open", {multiple: true});
     });
     root.step(() => root.requestReady(), function() { submit('"Alpha.txt" "item2.txt"', "name"); });
-    root.step(() => root.answered() || Date.now() - root.staleStarted > 1000, function() {
+    root.step(requestOutcome, function() {
         root.same("path-entry.quoted-multiple", root.responses.length ? root.responses[0].results.uris : [], ["Alpha.txt", "item2.txt"].map(n => Paths.pathToUri(root.base + "/" + n).uri));
         request("open");
     });
     root.step(() => root.requestReady(), function() { submit(Paths.pathToUri(folder + "/fixture.txt").uri, "name"); });
-    root.step(() => root.answered() || Date.now() - root.staleStarted > 1000, function() {
+    root.step(requestOutcome, function() {
         root.same("path-entry.local-uri", root.responses.length ? root.responses[0].results.uris : [], [Paths.pathToUri(folder + "/fixture.txt").uri]);
+        request("open");
+    });
+    root.step(() => root.requestReady(), function() { submit(Paths.pathToUri(folder).uri + "%2Ffixture.txt", "name"); });
+    root.step(requestOutcome, function() {
+        root.same("path-entry.encoded-slash-uri", root.responses.length ? root.responses[0].results.uris : [], [Paths.pathToUri(folder + "/fixture.txt").uri]);
         request("save", {current_name: "keep.txt", filters: [["Text", [[0, "*.txt"]]]]});
     });
     root.step(() => root.requestReady(), function() { submit(folder, "location"); });
-    root.step(() => (root.requestReady() && root.request.browser.currentPath === folder) || Date.now() - root.staleStarted > 1500, function() {
+    root.step(() => navigated(folder), function() {
         root.same("path-entry.navigation-keeps-save-name", root.request.saveName, "keep.txt");
         if (typeof root.request.beginNameEdit === "function") root.request.beginNameEdit();
         root.request.editSaveName(root.base + "/folder/");
         root.request.accept();
         root.staleStarted = Date.now();
     });
-    root.step(() => (root.requestReady() && root.request.browser.currentPath === root.base + "/folder") || Date.now() - root.staleStarted > 1500, function() {
+    root.step(() => navigated(root.base + "/folder"), function() {
         root.same("path-entry.typed-folder-keeps-save-leaf", [root.request.browser.currentPath, root.request.saveName], [root.base + "/folder", "keep.txt"]);
         submit(root.base + "/folder/new", "name");
     });
-    root.step(() => root.answered() || Date.now() - root.staleStarted > 1000, function() {
+    root.step(requestOutcome, function() {
         root.same("path-entry.save-path-extension", [root.request.saveName, root.responses.length ? root.responses[0].results.uris : []], ["new.txt", [Paths.pathToUri(root.base + "/folder/new.txt").uri]]);
         request("save", {current_name: "folder/report.png", current_filter: ["PNG", [[0, "*.png"]]]});
     });
@@ -79,14 +103,14 @@ function build(root, Paths, Memory, completion, browser) {
     });
     for (let value of ["https://example.org/file", "file://remote/file", "bad\u0000name", '"unclosed', '"Alpha.txt" "item2.txt"', "Alpha.txt/"]) {
         root.step(() => root.requestReady(), function() { submit(value, "name"); });
-        root.step(() => !root.request.busy && (root.request.errorText !== "" || Date.now() - root.staleStarted > 1000), function() {
+        root.step(requestOutcome, function() {
             root.report("path-entry.refuse-" + JSON.stringify(value), !root.request.settled && root.request.errorText !== "", root.request.errorText);
         });
     }
     root.step(() => true, function() {
         submit(root.base + "/missing.txt", "name");
     });
-    root.step(() => !root.request.busy && (root.request.errorText !== "" || Date.now() - root.staleStarted > 1000), function() {
+    root.step(requestOutcome, function() {
         root.report("path-entry.missing-keeps-dialog", !root.request.settled && root.request.errorText !== "", root.request.errorText);
         root.request.cancel();
         Memory.remember("", previousFolder, previousPrefs);
@@ -100,6 +124,8 @@ function build(root, Paths, Memory, completion, browser) {
     });
     root.step(() => !completion.busy && completion.suggestions.length > 0, function() {
         root.same("completion.directories", completion.suggestions.map(e => e.text), ["empty/", "folder/"]);
+        root.same("completion.empty-input-folder-paths", completion.suggestions.map(e => e.path),
+            [root.base + "/empty", root.base + "/folder"]);
         completion.directoriesOnly = false;
         completion.text = ".";
     });
@@ -122,6 +148,11 @@ function build(root, Paths, Memory, completion, browser) {
         completion.text = "item";
         completion.active = false;
         root.same("completion.inactive-invalidates", completion.suggestions, []);
+        // Fio shares ancestor watches. Warm this depth before measuring so a
+        // new parent/current-folder pair is not mistaken for retained visits.
+        browser.navigate(root.aux + "/model%watch0");
+    });
+    root.step(() => root.ready(), function() {
         root.sampleWatchers();
     });
     root.step(() => root.watcherSampleReady(), function() {
@@ -161,7 +192,7 @@ function build(root, Paths, Memory, completion, browser) {
             root.request.accept();
             root.staleStarted = Date.now();
         });
-        root.step(() => root.answered() || Date.now() - root.staleStarted > 1500, function() {
+        root.step(requestOutcome, function() {
             root.same("path-entry." + intent + "-name-intent", root.responses.length ? root.responses[0].results.uris : [], expected.map(path => Paths.pathToUri(path).uri));
         });
     }
@@ -174,7 +205,7 @@ function build(root, Paths, Memory, completion, browser) {
         selection.click(alpha, Qt.NoModifier);
         root.staleStarted = Date.now();
     });
-    root.step(() => root.answered() || Date.now() - root.staleStarted > 1500, function() {
+    root.step(requestOutcome, function() {
         root.same("path-entry.same-selection-keeps-acceptance", root.responses.length ? root.responses[0].results.uris : [], [Paths.pathToUri(root.base + "/Alpha.txt").uri]);
     });
     root.step(() => true, function() { request("save", {current_name: "draft.txt"}); });
@@ -183,7 +214,7 @@ function build(root, Paths, Memory, completion, browser) {
         root.request.editSaveName("report.txt");
         submit(folder, "location");
     });
-    root.step(() => (root.requestReady() && root.request.browser.currentPath === folder) || Date.now() - root.staleStarted > 1500, function() {
+    root.step(() => navigated(folder), function() {
         root.report("path-entry.location-navigation-ready", root.requestReady() && root.request.browser.currentPath === folder,
             {path: root.request.browser.currentPath, status: root.request.browser.status});
         root.same("path-entry.location-keeps-edited-save-name", root.request.saveName, "report.txt");
@@ -191,23 +222,23 @@ function build(root, Paths, Memory, completion, browser) {
     });
     var links = root.aux + "/path-links";
     root.step(() => root.requestReady(), function() { submit(links + "/link/../Report.txt", "name"); });
-    root.step(() => root.answered() || Date.now() - root.staleStarted > 1500, function() {
+    root.step(requestOutcome, function() {
         root.same("path-entry.symlink-parent-open", root.responses.length ? root.responses[0].results.uris : [], [Paths.pathToUri(links + "/target/Report.txt").uri]);
         request("save");
     });
     root.step(() => root.requestReady(), function() { submit(links + "/link/../New.txt", "name"); });
-    root.step(() => root.answered() || Date.now() - root.staleStarted > 1500, function() {
+    root.step(requestOutcome, function() {
         root.same("path-entry.symlink-parent-new-save", root.responses.length ? root.responses[0].results.uris : [], [Paths.pathToUri(links + "/target/New.txt").uri]);
         request("open");
     });
     root.step(() => root.requestReady(), function() { submit(links + "/missing/../Report.txt", "name"); });
-    root.step(() => !root.request.busy && (root.answered() || root.request.errorText || Date.now() - root.staleStarted > 1500), function() {
+    root.step(requestOutcome, function() {
         root.report("path-entry.missing-parent-not-invented", !root.request.settled && root.request.errorText !== "", root.responses);
         root.request.cancel();
         request("open");
     });
     root.step(() => root.requestReady(), function() { submit(links + "/target/Report.txt/.", "name"); });
-    root.step(() => !root.request.busy && (root.answered() || root.request.errorText || Date.now() - root.staleStarted > 1500), function() {
+    root.step(requestOutcome, function() {
         root.report("path-entry.file-dot-not-a-file", !root.request.settled && root.request.errorText !== "", root.responses);
         root.request.cancel();
         browser.navigate(links + "/link/..");
@@ -229,6 +260,19 @@ function build(root, Paths, Memory, completion, browser) {
     });
     root.step(() => !completion.busy && (completion.suggestions.length > 0 || Date.now() - root.staleStarted > 1500), function() {
         root.same("completion.file-uri-encoded-stem", completion.suggestions.map(entry => entry.name), ["report%20draft.txt"]);
+    });
+    for (let suffix of ["%2Frep", "%2f", "/"]) {
+        root.step(() => true, function() {
+            completion.text = Paths.pathToUri(root.aux + "/completion-uris").uri + suffix;
+            completion.refresh();
+        });
+        root.step(() => !completion.busy, function() {
+            root.report("completion.encoded-slash-" + suffix, completion.suggestions.length === 5
+                && completion.suggestions.every(entry => entry.path === root.aux + "/completion-uris/" + entry.name
+                    && Paths.uriToPath(entry.text).path === entry.path), completion.suggestions);
+        });
+    }
+    root.step(() => true, function() {
         completion.active = false;
         Memory.remember("", previousFolder, previousPrefs);
         browser.navigate(root.base);
