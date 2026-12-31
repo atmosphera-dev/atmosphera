@@ -324,10 +324,13 @@ ShellRoot {
     sourceComponent: FloatingWindow {
       id: samplePreviewWindow
       visible: true
+      // The window keeps one size: a late answer of the compositor to an earlier
+      // size would undo a resize. Tests resize the area instead.
       implicitWidth: 800
-      implicitHeight: 600
+      implicitHeight: 601
       minimumSize: Qt.size(implicitWidth, implicitHeight)
       maximumSize: minimumSize
+      property real areaHeight: 600
       property alias pane: samplePreview
       property alias service: samplePreviewData
       property alias field: previewName.inputItem
@@ -345,7 +348,8 @@ ShellRoot {
                                      } : null
       }
         ColumnLayout {
-          anchors.fill: parent
+          width: parent.width
+          height: samplePreviewWindow.areaHeight
           ChooserTextField {
             id: previewName
             Layout.fillWidth: true
@@ -433,7 +437,7 @@ ShellRoot {
         report("preview-frame.spaced-name-not-elided", !state.nameTruncated, state);
         reportPreviewCenterline("preview-frame.first-height-exact-centerline");
         firstMediaHeight = state.mediaFrame.height;
-        sample.implicitHeight += 1;
+        sample.areaHeight += 1;
       });
       step(() => sample.pane.snapshot(sample.contentItem).mediaFrame.height !== firstMediaHeight, function () {
         reportPreviewCenterline("preview-frame.opposite-parity-exact-centerline");
@@ -481,23 +485,27 @@ ShellRoot {
       sourceComponent: FloatingWindow {
         id: sampleBarWindow
         visible: true
+        // One size as well; tests resize the area.
         implicitWidth: 1000
-        implicitHeight: 480
+        implicitHeight: 600
         minimumSize: Qt.size(implicitWidth, implicitHeight)
         maximumSize: minimumSize
+        property real areaWidth: 1000
+        property real areaHeight: 480
         property alias footer: sampleFooter
         property alias header: sampleHeader
         property alias optionsBand: sampleOptions
         property alias input: barInput
-        property real viewBoundsHeight: height
+        property real viewBoundsHeight: areaHeight
         property real minimumListingHeight: 0
         Item {
           id: viewBounds
-          width: parent.width
+          width: sampleBarWindow.areaWidth
           height: sampleBarWindow.viewBoundsHeight
         }
         ColumnLayout {
-          anchors.fill: parent
+          width: sampleBarWindow.areaWidth
+          height: sampleBarWindow.areaHeight
           FileChooserHeader {
             id: sampleHeader
             popupBounds: viewBounds
@@ -551,7 +559,7 @@ ShellRoot {
       step(requestReady, function () {
         barSample.active = true;
       });
-      step(() => barSample.item !== null && barSample.item.footer.width > 0, function () {
+      step(() => barSample.item !== null && BarLayoutCases.nativeSizeReady(barSample.item) && barSample.item.footer.width > 0, function () {
         sample = barSample.item;
         sample.footer.focusName();
       });
@@ -567,7 +575,7 @@ ShellRoot {
         wideMinimum = sample.header.wideMinimumWidth;
         narrowMinimum = sample.header.narrowMinimumWidth;
         sample.footer.narrow = true;
-        sample.implicitWidth = 560;
+        sample.areaWidth = 560;
       });
       step(() => sample.footer.narrow && sample.footer.controlGeometry().slice(-1)[0].y > 0, function () {
         var controls = sample.footer.controlGeometry(), rows = [controls.slice(0, 2), controls.slice(2)];
@@ -587,12 +595,12 @@ ShellRoot {
       });
       step(() => sample.header.filterState().text === "m", function () {
         sample.footer.narrow = false;
-        sample.implicitWidth = 1000;
+        sample.areaWidth = 1000;
       });
       step(() => !sample.header.narrow && sample.header.filterState().focused, function () {
         same("narrow.filter-resize-keeps-text", sample.header.filterState().text, "m");
         sample.footer.narrow = true;
-        sample.implicitWidth = 560;
+        sample.areaWidth = 560;
       });
       step(() => sample.header.narrow && sample.header.filterState().focused, function () {
         sample.input.keyClick(Qt.Key_Escape, Qt.NoModifier, 0);
@@ -602,7 +610,7 @@ ShellRoot {
       step(() => !sample.header.filterState().visible, function () {
         same("narrow.filter-empty-blur-collapses", sample.header.filterState().visible, false);
         sample.footer.narrow = false;
-        sample.implicitWidth = 620;
+        sample.areaWidth = 620;
       });
       step(() => sample.optionsBand.width < 650 && sample.optionsBand.height > 0, function () {
         var groups = sample.optionsBand.controlGeometry();
@@ -839,25 +847,25 @@ ShellRoot {
       step(requestReady, function () {
         barSample.active = true;
       });
-      step(() => barSample.item !== null && Style.uiScaleRatio === 1.2, function () {
+      step(() => barSample.item !== null && BarLayoutCases.nativeSizeReady(barSample.item) && Style.uiScaleRatio === 1.2, function () {
         sample = barSample.item;
-        sample.implicitWidth = 800;
-        sample.implicitHeight = 600;
+        sample.areaWidth = 800;
+        sample.areaHeight = 600;
         sample.footer.narrow = true;
         sample.minimumListingHeight = 300;
         request.browser.showHidden = false;
       });
-      step(() => BarLayoutCases.nativeSizeReady(sample) && sample.footer.width > 0 && sample.optionsBand.height > 0, function () {
+      step(() => sample.footer.width === sample.areaWidth - 2 * Style.marginL && sample.optionsBand.height > 0, function () {
         var labels = sample.footer.labelState(), rows = sample.footer.controlGeometry();
         report("small-bar.type-extension-yield-before-accept", labels.type === type && labels.typeElided && labels.extensionElided && !labels.acceptElided, labels);
         report("small-bar.footer-contained", rows.every(c => c.x >= 0 && c.y >= 0 && c.x + c.width <= sample.footer.width + .5 && c.y + c.height <= sample.footer.height + .5), rows);
-        report("small-bar.options-height-bounded", sample.optionsBand.height <= sample.height / 4 && sample.optionsBand.scrollState(sample.contentItem).contentHeight > sample.optionsBand.height, sample.optionsBand.scrollState(sample.contentItem));
+        report("small-bar.options-height-bounded", sample.optionsBand.height <= sample.areaHeight / 4 && sample.optionsBand.scrollState(sample.contentItem).contentHeight > sample.optionsBand.height, sample.optionsBand.scrollState(sample.contentItem));
         var footerPosition = sample.footer.mapToItem(sample.contentItem, 0, 0);
-        report("small-bar.options-shrink-before-footer-overflow", sample.optionsBand.height < sample.optionsBand.implicitHeight && footerPosition.y + sample.footer.height <= sample.height + .5, {
+        report("small-bar.options-shrink-before-footer-overflow", sample.optionsBand.height < sample.optionsBand.implicitHeight && footerPosition.y + sample.footer.height <= sample.areaHeight + .5, {
                  band: sample.optionsBand.height,
                  natural: sample.optionsBand.implicitHeight,
                  footerBottom: footerPosition.y + sample.footer.height,
-                 height: sample.height
+                 height: sample.areaHeight
                });
         var options = Object.assign({}, request.options, {
                                       accept_label: label

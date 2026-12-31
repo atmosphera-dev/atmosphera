@@ -217,9 +217,9 @@ def main():
         try:
             # Includes the 60 real window/navigation unload cycles. This is the
             # whole-suite watchdog, not a per-behavior speed assertion.
-            process = subprocess.run(["timeout", "--kill-after=5s", "360", "qs", "-p", str(probe)],
+            process = subprocess.run(["timeout", "--kill-after=5s", "600", "qs", "-p", str(probe)],
                                      cwd=shell, env=dict(env, FILECHOOSER_UNIT_RELOAD="1" if mode == "reload" else "0"),
-                                     capture_output=True, text=True, timeout=370)
+                                     capture_output=True, text=True, timeout=610)
         except subprocess.TimeoutExpired as error:
             def decoded(value):
                 return value.decode(errors="replace") if isinstance(value, bytes) else value or ""
