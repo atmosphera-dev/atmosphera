@@ -5,6 +5,10 @@ from pathlib import Path
 import runpy
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch, MagicMock
+
+import filechooser_input
+import filechooser_isolation
 import xml.etree.ElementTree as ET
 
 from filechooser_icons import grid_artwork_width
@@ -13,6 +17,23 @@ append_recent_folder = runpy.run_path(str(Path(__file__).with_name("filechooser-
 
 
 suite_seconds = runpy.run_path(str(Path(__file__).with_name("filechooser-ui-regression.py")))["suite_seconds"]
+
+
+class DoubleClickInputTest(unittest.TestCase):
+    def test_one_command_preserves_the_gesture_and_modifiers(self):
+        for modifiers in (0, 1, 2, 3):
+            argv = ["ydotool", "double-click", "100", "200", "272", str(modifiers)]
+            with self.subTest(modifiers=modifiers), patch.object(filechooser_isolation, "checked"):
+                routed = filechooser_isolation.input_command(argv)
+                self.assertEqual(routed[3:], argv[1:])
+                client = MagicMock()
+                client.recv.return_value = b"OK\n"
+                with patch.object(filechooser_input, "checked"), patch.object(filechooser_input.sys, "argv", routed[2:]), \
+                        patch.dict(filechooser_input.os.environ, {"FILECHOOSER_INPUT_SOCKET": "/private/input.sock"}), \
+                        patch.object(filechooser_input.socket, "socket") as factory:
+                    factory.return_value.__enter__.return_value = client
+                    filechooser_input.main()
+                client.sendall.assert_called_once_with(f"pointer double-click 100 200 272 {modifiers}\n".encode())
 
 
 class SuiteBudgetTest(unittest.TestCase):

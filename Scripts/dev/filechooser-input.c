@@ -169,25 +169,37 @@ static bool text(char *input) {
     return true;
 }
 
+static void pointer_click(unsigned x, unsigned y, unsigned button, unsigned modifiers, unsigned count) {
+    set_map(base_map);
+    if (modifiers & 1) key(42, 1);
+    if (modifiers & 2) key(29, 1);
+    zwlr_virtual_pointer_v1_motion_absolute(pointer, milliseconds(), x, y, 1280, 800);
+    zwlr_virtual_pointer_v1_frame(pointer);
+    const uint32_t started = milliseconds();
+    for (unsigned i = 0; i < count; i++) {
+        if (i) usleep(80000);
+        zwlr_virtual_pointer_v1_button(pointer, started + i * 80, button, 1);
+        zwlr_virtual_pointer_v1_frame(pointer);
+        zwlr_virtual_pointer_v1_button(pointer, started + i * 80, button, 0);
+        zwlr_virtual_pointer_v1_frame(pointer);
+        if (wl_display_roundtrip(display) < 0) fail("click private display");
+    }
+    if (modifiers & 1) key(42, 0);
+    if (modifiers & 2) key(29, 0);
+}
+
 static bool pointer_command(char *input) {
     unsigned x, y, end_x, end_y, button, modifiers = 0;
     double delta;
     char source[16], extra;
     if (sscanf(input, "move %u %u %c", &x, &y, &extra) == 2 && x < 1280 && y < 800) {
         zwlr_virtual_pointer_v1_motion_absolute(pointer, milliseconds(), x, y, 1280, 800);
+    } else if (sscanf(input, "double-click %u %u %u %u %c", &x, &y, &button, &modifiers, &extra) == 4 &&
+               x < 1280 && y < 800 && button >= 272 && button <= 274 && modifiers <= 3) {
+        pointer_click(x, y, button, modifiers, 2);
     } else if (sscanf(input, "click %u %u %u %u %c", &x, &y, &button, &modifiers, &extra) == 4 &&
                x < 1280 && y < 800 && button >= 272 && button <= 274 && modifiers <= 3) {
-        set_map(base_map);
-        if (modifiers & 1) key(42, 1);
-        if (modifiers & 2) key(29, 1);
-        zwlr_virtual_pointer_v1_motion_absolute(pointer, milliseconds(), x, y, 1280, 800);
-        zwlr_virtual_pointer_v1_frame(pointer);
-        zwlr_virtual_pointer_v1_button(pointer, milliseconds(), button, 1);
-        zwlr_virtual_pointer_v1_frame(pointer);
-        zwlr_virtual_pointer_v1_button(pointer, milliseconds(), button, 0);
-        zwlr_virtual_pointer_v1_frame(pointer);
-        if (modifiers & 1) key(42, 0);
-        if (modifiers & 2) key(29, 0);
+        pointer_click(x, y, button, modifiers, 1);
     } else if (sscanf(input, "drag %u %u %u %u %u %c", &x, &y, &end_x, &end_y, &modifiers, &extra) == 5 &&
                x < 1280 && y < 800 && end_x < 1280 && end_y < 800 && modifiers <= 3) {
         set_map(base_map);
