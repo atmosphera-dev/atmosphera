@@ -253,9 +253,12 @@ Scope {
     _reconcile = null;
     // No rows can arrive for an ended folder. Its error owns the explanation;
     // do not announce a successful mutation into a listing that no longer exists.
-    if (browser.listingOutcome === "ended")
-      return;
     var text = _message(result);
+    if (browser.listingOutcome === "ended") {
+      if (text && State.toldWithoutRows(job.kind))
+        errorText = text;
+      return;
+    }
     if (text) {
       if (job.kind === "create")
         createFolderError = text;

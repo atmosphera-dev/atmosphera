@@ -63,6 +63,7 @@ function stateCases(root, State) {
         {status: "untouched", code: "mounted", location: {name: "drive"}},
         {status: "untouched", code: "", location: {name: "ordinary.txt"}}
     ]}, translate), "drive: operation-mounted");
+    root.same("operations.told-without-rows", ["create", "rename", "trash", "delete"].map(kind => State.toldWithoutRows?.(kind)), [false, false, true, true]);
     var entry = {identity: "opaque"};
     root.same("operations.confirmation-entries", State.confirmation({status: "done", items: [{exists: true, entry: entry}]}), [entry]);
     root.same("operations.confirmation-refuses", [

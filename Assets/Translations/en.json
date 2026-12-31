@@ -2674,7 +2674,7 @@
       "delete-file-title": "Delete {name} permanently?",
       "delete-items-title": "Delete {count} item permanently?",
       "delete-items-title-plural": "Delete {count} items permanently?",
-      "delete-description": "Deleting these items is permanent and cannot be undone.",
+      "delete-description": "This can't be undone.",
       "copy-path": "Copy path",
       "view": "View",
       "operation-exists": "That name already exists. Choose another name.",

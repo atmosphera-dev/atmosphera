@@ -19,6 +19,12 @@ function reason(kind, code, status) {
     return kind === "trash" && status === "untouched" ? "trash" : "unavailable";
 }
 
+// What a removal left behind must be said even when its folder is gone. A new or
+// renamed item has no place to appear any more; the folder's error explains that.
+function toldWithoutRows(kind) {
+    return kind === "trash" || kind === "delete";
+}
+
 // No UI or filesystem access. Translation is an input so the complete message
 // policy, including uncertain results, can be checked without a live operation.
 function message(kind, result, translate) {

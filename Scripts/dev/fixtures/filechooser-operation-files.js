@@ -135,6 +135,8 @@ function build(root, Paths, I18n) {
                         [vanishedPreview.item, vanishedPreview.path, vanishedPreview.status], [null, "", "idle"]);
                     vanishedPreview.destroy();
                     root.same("operations.fs-replaced-folder-outcome", b.listingOutcome, "ended");
+                    // The folder's own error can't say what the delete left behind.
+                    root.report("operations.fs-replaced-folder-told", partialResult.status !== "done" && ops.errorText !== "", [partialResult.status, ops.errorText]);
                     var notices = 0;
                     function renamed() { ++notices; }
                     ops.renamed.connect(renamed);
