@@ -60,6 +60,9 @@ RowLayout {
   function toggleViewOptions() {
     viewOptions.toggle();
   }
+  function navigateHome() {
+    request.browser.navigate(homePath);
+  }
   function focusFilter(initial) {
     if (!editFilter)
       return;
@@ -127,19 +130,12 @@ RowLayout {
     tooltipApi: root.tooltipApi
     tooltipText: I18n.tr("widgets.file-picker.home-folder")
     visible: root.homePath !== ""
-    onClicked: root.request.browser.navigate(root.homePath)
-  }
-  ChooserButton {
-    icon: Icon.filepickerArrowUp
-    tooltipApi: root.tooltipApi
-    tooltipText: I18n.tr("widgets.file-picker.parent-folder")
-    visible: root.request.browser.currentPath !== "" && root.request.browser.currentPath !== "/"
-    onClicked: root.request.browser.up()
+    onClicked: root.navigateHome()
   }
   Item {
     Layout.fillWidth: true
     Layout.minimumWidth: crumbs.minimumWidth
-    implicitHeight: Style.baseWidgetSize * 1.1 * Style.uiScaleRatio
+    implicitHeight: crumbs.implicitHeight
     FileBreadcrumbs {
       id: crumbs
       tooltipApi: root.tooltipApi
@@ -166,7 +162,6 @@ RowLayout {
   ChooserTextField {
     id: filterField
     visible: !!root.editFilter
-    Layout.fillWidth: true
     Layout.minimumWidth: 110 * Style.uiScaleRatio
     Layout.preferredWidth: 180 * Style.uiScaleRatio
     Layout.maximumWidth: 220 * Style.uiScaleRatio
@@ -186,12 +181,6 @@ RowLayout {
     tooltipText: I18n.tr("widgets.file-picker.new-folder")
     visible: !!root.createFolder
     onClicked: root.createFolder?.()
-  }
-  ChooserButton {
-    icon: Icon.filepickerRefresh
-    tooltipApi: root.tooltipApi
-    tooltipText: I18n.tr("widgets.file-picker.refresh")
-    onClicked: root.request.browser.refresh()
   }
   ChooserButton {
     id: viewButton

@@ -183,6 +183,7 @@ PanelWindow {
         iconOnly: entry.iconOnly === true,
         kind: entry.kind || "",
         path: entry.path || "",
+        color: entry.color || "",
         name: entry.name || ""
       }));
     }
@@ -382,8 +383,8 @@ PanelWindow {
       RowLayout {
       Layout.fillWidth: true
       NText {
-      Layout.minimumWidth: 0
-      Layout.maximumWidth: 180 * Style.uiScaleRatio
+      Layout.minimumWidth: rail.implicitWidth
+      Layout.maximumWidth: rail.implicitWidth
       text: root.request.options.title || I18n.tr("widgets.file-picker.title")
       elide: Text.ElideRight
       pointSize: Style.fontSizeM
@@ -393,15 +394,10 @@ PanelWindow {
       tooltipApi: feedback
       Layout.fillWidth: true
       request: root.request
+      homePath: FilePlaces.home
       editFilter: query => root.request.filterText = query
       createFolder: root.request.beginCreateFolder
       onListingFocusRequested: listing.focusNavigation()
-    }
-      ChooserButton {
-      icon: Icon.close
-      tooltipApi: feedback
-      tooltipText: I18n.tr("common.close")
-      onClicked: root.request.cancel()
     }
     }
       RowLayout {

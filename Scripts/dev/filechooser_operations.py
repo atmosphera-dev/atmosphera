@@ -45,6 +45,15 @@ def exercise(runtime, evidence, command, ipc, state, wait, check, open_request, 
         row = next(t for t in g["entries"]["tiles"] if Path(t["path"]).name == name)
         return dict(row, x=(1280 - g["width"]) / 2 + g["listing"]["x"] + row["x"], y=(800 - g["height"]) / 2 + g["listing"]["y"] + row["y"])
 
+    def details_view():
+        # View keeps the selection and returns focus to its own button.
+        focus("View"); key(57)
+        wait(lambda s: s["views"]["optionsOpen"])
+        focus("List view"); key(57); key(1)
+        wait(lambda s: not s["views"]["optionsOpen"] and s["view"] == "list")
+        check("operations-View-Escape-returns-own-button", lambda s: s["focusedControl"] == "View")
+        ipc("focusListing")
+
     open_request("save", "dev.filechooser.operations", str(base), current_name="draft.txt")
     ipc("grid")
     current("Alpha.txt"); key(60)
@@ -73,7 +82,7 @@ def exercise(runtime, evidence, command, ipc, state, wait, check, open_request, 
     command(["grim", evidence / "operations-sort-submenu.png"])
     pick("sort-size")
     check("sort-submenu-applies-to-model", lambda s: s["sort"] == "size")
-    menu("view"); pick("view-list")
+    details_view()
     wait(lambda s: s["view"] == "list")
     check("view-submenu-keeps-current-item", lambda s: s["name"] == "Renamed #%.txt")
     key(60); wait(lambda s: s["focusedControl"] == "New name")

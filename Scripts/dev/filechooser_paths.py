@@ -21,6 +21,12 @@ def exercise(runtime, evidence, command, ipc, state, wait, check, open_request, 
         command(["ydotool", "move", 5, 5])
 
     open_request("open", "dev.filechooser.paths", str(base))
+    home = str(Path.home())
+    click(next(c for c in state()["layoutGeometry"]["header"] if c.get("name") == "Home folder"))
+    wait(lambda s: s["ready"] and s["path"] == home)
+    check("chooser-Home-opens-home-without-accepting", lambda s: not s["settled"] and not s["pathEditing"])
+    key(38, 29); command(["ydotool", "type", str(base)]); key(28)
+    wait(lambda s: s["ready"] and s["path"] == str(base) and not s["pathEditing"])
     edit("File name", "Pic")
     wait(lambda s: s.get("pathEntry", {}).get("name", {}).get("completionOpen", False))
     check("open-name-prefix-completion", lambda s: [e["name"] for e in s["pathEntry"]["name"]["suggestions"]] == ["Picture.txt"])
@@ -112,15 +118,29 @@ def exercise(runtime, evidence, command, ipc, state, wait, check, open_request, 
     key(28)
     wait(lambda s: s["ready"] and s["path"] == str(base / "One/Child"))
     check("breadcrumb-keyboard-child-menu-navigates", lambda s: not s["settled"])
-    # The overflow exposes every ancestor even when only the leaf fits.
+    # Force a collapsed prefix regardless of remembered size/font preferences.
+    deep = base / ("Leading " + "x" * 90) / ("Trailing " + "y" * 90) / "Leaf"
+    deep.mkdir(parents=True)
+    key(38, 29); command(["ydotool", "type", str(deep)]); key(28)
+    wait(lambda s: s["ready"] and s["path"] == str(deep))
+    ipc("panelWidth", "0")
+    wait(lambda s: any(c.get("name") == "Ancestor folders" for c in s["layoutGeometry"]["header"]))
     ancestor = next(c for c in state()["layoutGeometry"]["header"] if c.get("name") == "Ancestor folders")
     click(ancestor); wait(lambda s: s["pathEntry"]["location"]["menuOpen"])
+    visible_paths = {c["path"] for c in state()["layoutGeometry"]["header"] if c.get("kind") == "segment" and c.get("path")}
+    check("ancestor-menu-only-collapsed-prefix", lambda s: bool(s["pathEntry"]["location"]["menuEntries"])
+          and all(e["path"] not in visible_paths for e in s["pathEntry"]["location"]["menuEntries"]))
     key(1)
     check("breadcrumb-menu-Escape-does-not-cancel", lambda s: not s["settled"] and not s["pathEntry"]["location"]["menuOpen"])
     click(ancestor); wait(lambda s: s["pathEntry"]["location"]["menuOpen"])
-    key(107); key(103); key(28)
-    wait(lambda s: s["ready"] and s["path"] == str(base / "One"))
-    check("ancestor-menu-selects-exact-ancestor", lambda s: s["names"] == ["Child"] and not s["pathEditing"])
+    target_index = next(i for i, e in enumerate(state()["pathEntry"]["location"]["menuEntries"]) if e["path"] == str(base))
+    key(102)
+    for _ in range(target_index):
+        key(108)
+    key(28)
+    wait(lambda s: s["ready"] and s["path"] == str(base))
+    check("ancestor-menu-selects-exact-ancestor", lambda s: "One" in s["names"] and "Other" in s["names"] and not s["pathEditing"])
+    ipc("panelWidth", "1100")
 
     open_request("open", "dev.filechooser.paths", str(base), multiple=True)
     edit("File name", '"Picture.txt" "Second.txt"'); key(28)

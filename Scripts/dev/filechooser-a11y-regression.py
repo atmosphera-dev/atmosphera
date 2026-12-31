@@ -270,11 +270,14 @@ def main():
         key(1)
         # Native child menus must expose a focused MenuItem, then return to
         # their actual trigger on Escape rather than an unrelated field.
+        ipc("panelWidth", "0")
+        wait(lambda s: any(c.get("name") == "Ancestor folders" for c in s["layoutGeometry"]["header"]))
         focus("Ancestor folders"); key(28)
         wait(lambda s: s["pathEntry"]["location"]["menuOpen"])
         check("AT-SPI-menu-current-row-focus", any(row["role"] == "menu item" and row["focused"] for row in tree()))
         key(1)
         check("AT-SPI-menu-focus-return", focused("Ancestor folders"))
+        ipc("panelWidth", "1100")
         open_request("open")
         key(102); key(106)
         key(127)

@@ -66,7 +66,7 @@ def main():
     probe = shell / "filechooser-units.qml"
     probe_text = (source / "Scripts/dev/fixtures/filechooser-units.qml").read_text().replace('"../../../Helpers/', '"Helpers/').replace('"../../../Services/', '"Services/')
     probe_text = probe_text.replace('"filechooser-preview-samples.js"', '"Scripts/dev/fixtures/filechooser-preview-samples.js"')
-    for name in ("filechooser-icon-cases.js", "filechooser-listing.js", "filechooser-locations.js", "filechooser-extensions.js", "filechooser-navigation.js", "filechooser-paths.js", "filechooser-operations.js", "filechooser-operation-files.js", "filechooser-views.js", "filechooser-places.js"):
+    for name in ("filechooser-icon-cases.js", "filechooser-listing.js", "filechooser-locations.js", "filechooser-extensions.js", "filechooser-navigation.js", "filechooser-paths.js", "filechooser-path-layout.js", "filechooser-operations.js", "filechooser-operation-files.js", "filechooser-views.js", "filechooser-places.js"):
         probe_text = probe_text.replace('"' + name + '"', '"Scripts/dev/fixtures/' + name + '"')
     probe.write_text(probe_text)
     fixtures = runtime / "fixtures"
@@ -264,6 +264,13 @@ def main():
     required.add("create.error-completes-at-ready")
     required.update("preview-samples." + name for name in ("initial", "while-growing", "first-after-growth", "until-ready", "finished", "pixel-frame", "pixel-frame-empty"))
     required.add("breadcrumbs.settings-ready")
+    required.add("look.path-separators-muted")
+    required.update("breadcrumbs." + name for name in ("measured-widths", "measured-fonts", "current-font",
+                    "overflow-fonts", "minimum-independent-of-fit", "navigation-fonts", "slots-grow",
+                    "slots-preserve-focus-owners", "single-current-font"))
+    required.update("path-layout." + name for name in ("empty", "all-fit", "exact-fit", "trailing-two",
+                    "trailing-one", "oversized-leaf", "single-leaf", "no-mutation", "minimum-empty",
+                    "minimum-single", "minimum-prefix", "minimum-short-leaf"))
     required.update(f"completion.unload-navigation-{i}" for i in range(60))
     required.update("completion." + name for name in ("inactive-query", "inactive-inputs-unwatched", "active-query", "inactive-query-clears"))
     required.add("browser.presentation-starts")
@@ -299,7 +306,9 @@ def main():
     required.update("folder-browser." + case for case in ("start", "directory-activation", "location", "file-activation",
                     "view-mode", "reject-file-location", "navigation-clears-error", "presentation-starts", "instance-api"))
     required.update("folder-browser." + case for case in ("view-closed-geometry", "view-controls", "view-initial-focus",
-                    "view-toggle-focus-return", "view-hidden-geometry", "view-dismiss", "view-Escape"))
+                    "view-toggle-focus-return", "view-hidden-geometry", "view-dismiss", "view-Escape",
+                    "Home-keeps-own-filter", "Home-and-View-present"))
+    required.update("folder-browser." + case for case in ("Alt-Left", "Alt-Right", "Alt-Up", "F5"))
     required.update("folder-browser." + case for case in ("location-key-delivered", "escape-dismisses-completion",
                     "escape-restores-listing", "escape-reaches-host", "return-submits-location"))
     required.add("tooltip.owner-lifetime")

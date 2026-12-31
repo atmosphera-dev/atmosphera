@@ -13,6 +13,7 @@ import "filechooser-locations.js" as LocationCases
 import "filechooser-navigation.js" as NavigationCases
 import "filechooser-operation-files.js" as OperationFileCases
 import "filechooser-operations.js" as OperationCases
+import "filechooser-path-layout.js" as PathLayoutCases
 import "filechooser-paths.js" as PathCases
 import "filechooser-places.js" as PlaceCases
 import "filechooser-preview-samples.js" as PreviewSamples
@@ -141,6 +142,9 @@ ShellRoot {
     step(() => listingReady(chooserPresentation.item?.browser), function () {
       var browser = chooserPresentation.item.browser;
       same("browser.presentation-starts", [browser.currentPath, browser.count, browser.entryCount(), browser.entry(-1), browser.indexOfPath(root.base + "/missing")], [root.base, 5, 5, null, -1]);
+      var sample = chooserPresentation.item.window;
+      var children = sample.layoutGeometry().header.filter(c => c.kind === "children");
+      report("look.path-separators-muted", children.length > 0 && children.every(c => c.color === String(AtmoColor.mOnSurfaceVariant)), children);
       chooserPresentation.active = false;
       gc();
     });
@@ -503,6 +507,7 @@ ShellRoot {
     sourceComponent: FloatingWindow {
       id: embeddedWindow
       readonly property string currentPath: browserLoader.item?.currentPath ?? ""
+      readonly property string filterText: browserLoader.item?.filterText ?? ""
       readonly property bool active: browserLoader.Window.active
       readonly property string focusedControl: contentItem.Window.activeFocusItem?.Accessible.name ?? ""
       readonly property var browserControls: Array.from(browserLoader.item?.children ?? []).reduce((items, item) => items.concat(Array.from(item.children ?? [])), [])
@@ -510,6 +515,14 @@ ShellRoot {
       readonly property var listing: browserControls.find(item => typeof item.focusNavigation === "function") ?? null
       property alias input: input
       property int escapeCount: 0
+      property int refreshCompletions: 0
+      Connections {
+        target: embeddedWindow.header?.request.browser ?? null
+        function onNavigationFinished(navigation, ready) {
+          if (navigation.refresh && ready)
+            embeddedWindow.refreshCompletions++;
+        }
+      }
       function unloadBrowser() {
         focusSink.forceActiveFocus();
         browserLoader.active = false;
@@ -570,6 +583,32 @@ ShellRoot {
   FileViewSettings {
     id: breadcrumbViewSettings
   }
+  Loader {
+    id: breadcrumbSample
+    active: Settings.isLoaded && I18n.isLoaded
+    sourceComponent: FileBreadcrumbs {
+      width: 1200
+      browser: ({
+                  breadcrumbs: root.breadcrumbSegments,
+                  showHidden: false
+                })
+    }
+  }
+  property var breadcrumbSegments: [
+    {
+      name: "First",
+      path: "/first"
+    },
+    {
+      name: "A wider middle folder",
+      path: "/first/middle"
+    },
+    {
+      name: "Current folder",
+      path: "/first/middle/current"
+    }
+  ]
+  property real breadcrumbMinimum: 0
   FileSelection {
     id: selection
     browser: fileBrowser
@@ -747,6 +786,34 @@ print(count)
     });
     step(() => embeddedPresentation.item.currentPath === root.base + "/folder" && !embeddedPresentation.item.header.editing, function () {
       same("folder-browser.return-submits-location", embeddedPresentation.item.currentPath, root.base + "/folder");
+      embeddedPresentation.item.input.keyClick(Qt.Key_Left, Qt.AltModifier, 0);
+    });
+    step(() => embeddedPresentation.item.currentPath === root.base, function () {
+      same("folder-browser.Alt-Left", embeddedPresentation.item.filterText, "item");
+      embeddedPresentation.item.input.keyClick(Qt.Key_Right, Qt.AltModifier, 0);
+    });
+    step(() => embeddedPresentation.item.currentPath === root.base + "/folder", function () {
+      same("folder-browser.Alt-Right", embeddedPresentation.item.filterText, "item");
+      embeddedPresentation.item.input.keyClick(Qt.Key_Up, Qt.AltModifier, 0);
+    });
+    step(() => embeddedPresentation.item.currentPath === root.base, function () {
+      same("folder-browser.Alt-Up", embeddedPresentation.item.filterText, "item");
+      embeddedPresentation.item.refreshCompletions = 0;
+      embeddedPresentation.item.input.keyClick(Qt.Key_F5, Qt.NoModifier, 0);
+    });
+    step(() => embeddedPresentation.item.refreshCompletions > 0, function () {
+      const view = embeddedPresentation.item;
+      same("folder-browser.F5", [view.currentPath, view.filterText], [root.base, "item"]);
+      view.header.editPath(root.base + "/folder");
+      view.input.keyClick(Qt.Key_Return, Qt.NoModifier, 0);
+    });
+    step(() => embeddedPresentation.item.currentPath === root.base + "/folder" && !embeddedPresentation.item.header.editing, function () {
+      embeddedPresentation.item.header.navigateHome();
+    });
+    step(() => embeddedPresentation.item.currentPath === root.base && !embeddedPresentation.item.header.editing, function () {
+      const view = embeddedPresentation.item;
+      same("folder-browser.Home-keeps-own-filter", [view.currentPath, view.filterText], [root.base, "item"]);
+      report("folder-browser.Home-and-View-present", ["Home folder", "View"].every(name => view.header.controlGeometry().some(c => c.name === name)), view.header.controlGeometry());
       embeddedPresentation.item.unloadBrowser();
     });
     step(() => embeddedPresentation.item.currentPath === "", function () {
@@ -1852,6 +1919,7 @@ ET.ElementTree(root).write(target, encoding='unicode')
     ExtensionCases.build(root, PortalPaths, FileTypes, FileChooserMemory);
     NavigationCases.build(root, fileBrowser, selection);
     PathCases.build(root, PortalPaths, FileChooserMemory, pathCompletion, fileBrowser);
+    PathLayoutCases.build(root, breadcrumbSample, Style);
     OperationCases.build(root, PortalPaths, OperationState);
     OperationFileCases.build(root, PortalPaths, I18n);
     ViewCases.build(root, PortalPaths, FileChooserMemory);
