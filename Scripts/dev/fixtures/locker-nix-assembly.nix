@@ -30,7 +30,7 @@ let
     qt6 = { qtbase = qt; wrapQtAppsHook = "qt-wrapper-hook"; qtmultimedia = prefix; };
     quickshell = dependency "quickshell";
     configqml = prefix; dbusqml = prefix; xdgiconqml = prefix; pipewirespectrum = prefix;
-    niriqml = prefix; mangowcqml = prefix; mpvqml = prefix; imvqml = prefix;
+    niriqml = prefix; mangowcqml = prefix; mpvqml = prefix; imvqml = prefix; fioqml = prefix;
     brightnessctl = prefix; cliphist = prefix; ddcutil = prefix; wlsunset = prefix;
     wl-clipboard = prefix; wlr-randr = prefix; wget = prefix; coreutils = prefix; gnused = prefix;
     util-linux = prefix; shared-mime-info = prefix; wayland-scanner = prefix;

@@ -116,7 +116,8 @@ sudo pacman -S --needed quickshell qt6-base qt6-declarative qt6-multimedia \
 
 # QML helper libs from the AUR (or build from source)
 yay -S --needed 'qt6-imvqml>=0.1.10' && pacman -T 'qt6-imvqml>=0.1.10' &&
-  yay -S --needed 'qt6-dbusqml>=1.1.0' 'qt6-configqml>=0.5.5' qt6-pipewirespectrum \
+  yay -S --needed 'qt6-dbusqml>=1.1.0' 'qt6-configqml>=0.5.5' 'qt6-fioqml>=0.1.0' \
+    qt6-pipewirespectrum \
     qt6-xdgiconqml-git 'qt6-niriqml>=0.3.0' qt6-mangowcqml
 ```
 
@@ -149,6 +150,9 @@ bindings. The Nix package doesn't include it, so add it to your own packages.
 supported through generic Wayland protocols, it turns the screens off and on
 when idle. Without it the screens stay on and the log says so once. niri,
 Hyprland, Sway and MangoWC don't need it. The Nix package doesn't include it.
+
+`qt6-fioqml` lists folders and changes files for the file chooser. The shell
+doesn't start without it.
 
 The file chooser discovers and mounts local volumes through the system UDisks2
 D-Bus service. On NixOS enable `services.udisks2.enable = true`; Home Manager

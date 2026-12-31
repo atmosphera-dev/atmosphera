@@ -4,6 +4,7 @@ depends=(
   'qt6-configqml>=0.5.5'
   'qt6-mpvqml>=0.3.0'
   'qt6-imvqml>=0.1.10'
+  'qt6-fioqml>=0.1.0'
   'qt6-pipewirespectrum'
   'qt6-xdgiconqml-git'
   'brightnessctl'

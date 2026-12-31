@@ -57,6 +57,10 @@ in {
     name = "mangowcqml"; version = "0.1.0";
     sha256 = "1e92e9ec4e7b274b2c0a4e28ee377cc08c026f1c364d6e1a66b62576578dc7b8";
   };
+  fioqml = module {
+    name = "fioqml"; version = "0.1.0";
+    sha256 = "d7a7111b53c44145b7a8de593e8b246326b50af9dcfa73bccaa9104a7b03a865";
+  };
   mpvqml = module {
     name = "mpvqml"; version = "0.3.0";
     sha256 = "ce15ef421edfb770befbe801529b2073d4f93ee5581122c6d0d1cd3ec03acfc9";
