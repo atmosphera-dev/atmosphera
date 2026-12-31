@@ -213,7 +213,11 @@ def from_the_command_line(session, shell):
             (['remove', APPS[4]], f"'{APPS[4]}' is not in the dock"),
             (['remove', 'separator:7'], "'separator:7' is not in the dock"),
             (['move', APPS[4], '1'], f"'{APPS[4]}' is not in the dock"),
-            (['move', one, '1.5'], "'1.5' is not a position (1 is the first)")):
+            (['move', one, '1.5'], "'1.5' is not a position (1 is the first)"),
+            # One line and a refusal, whatever the argument contains
+            (['add', 'no\nsuch\r\n\tapp'], "no installed app is named 'no such app'"),
+            (['remove', f'{one}\n\nok'], f"'{one} ok' is not in the dock"),
+            (['addSeparatorAt', '1\n'], "'1 ' is not a position (1 is the first)")):
         answer = atmosphera(shell, *words)
         assert answer == ('error: ' + reason, 1), (words, answer)
     has(session, items)

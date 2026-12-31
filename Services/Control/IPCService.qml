@@ -8,6 +8,7 @@ import Quickshell.Widgets
 
 import "../../Helpers/DesktopIdentity.js" as DesktopIdentity
 import "../../Helpers/DockItems.js" as DockItems
+import "../../Helpers/IpcReply.js" as IpcReply
 import qs.Commons
 import qs.Modules.Panels.Settings
 import qs.Services.Actions
@@ -67,7 +68,7 @@ Singleton {
   // with exit code 1. Any other reply is a success, so an answer to a question must
   // not start like that.
   function _result(error) {
-    return error ? "error: " + error : "ok";
+    return IpcReply.result(error);
   }
 
   // Helper for index-based notification lookups in IPC
