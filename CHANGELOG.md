@@ -19,9 +19,20 @@ Settings > About no longer freezes the shell, and release notes open at once
 however long they are. After the setup, a new install is shown the notes of its
 own release instead of every release so far. "All Done!" in the setup no longer
 stops on some first starts, where it saved nothing until "Retry" was used.
+Stopping the shell while niri checks the config leaves the config as it was.
 
+- Give back scroll bar room after a size change (`05812beb7`)
+- Keep the update dialog and About apart (`93561abb1`)
+- Never publish after a cancellation or a late change (`98a676d17`)
 - Open release notes of any length without freezing (`2276c4a52`)
 - Start over when a niri include changes during validation (`699a0ebc1`)
+
+**Tests**
+
+The release notes test shows that the shell keeps answering while the whole
+changelog is laid out. Nothing here changes the installed shell.
+
+- Prove that calls are answered during the layout (`0e389b54b`)
 
 ### 2026-12-30
 
