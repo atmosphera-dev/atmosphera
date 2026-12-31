@@ -50,24 +50,11 @@ Scope {
         value = text.slice(start + 1).replace(/\\(["\\])/g, "$1");
       }
     }
-    var uri = /^[a-z][a-z0-9+.-]*:\/\//i.test(value);
-    if (uri) {
-      var decoded = Paths.local(value, basePath, FilePlaces.home);
-      if (!decoded.ok)
-        return;
-    }
-    var slash = value.lastIndexOf("/");
-    var head = slash >= 0 ? value.slice(0, slash + 1) : "";
-    var stem = uri && !value.endsWith("/") ? Paths.leaf(decoded.path) : value.slice(slash + 1);
-    if (value === "~") {
-      head = "~/";
-      stem = "";
-    }
-    var folder = Paths.local(head || basePath, basePath, FilePlaces.home);
-    if (!folder.ok)
+    var query = Paths.completionQuery(value, basePath, FilePlaces.home);
+    if (!query.ok)
       return;
     _busy = true;
-    worker.run(["-c", _listCode, JSON.stringify([folder.path, stem, showHidden, directoriesOnly])], function (result) {
+    worker.run(["-c", _listCode, JSON.stringify([query.folder, query.stem, showHidden, directoriesOnly])], function (result) {
       root._busy = false;
       var entries = [];
       try {
@@ -78,7 +65,7 @@ Scope {
         name: entry.name,
         path: entry.path,
         directory: entry.directory,
-        text: prefix + (uri || !Paths.isText(entry.path) ? Paths.uri(entry.path).uri : head + (quoted ? entry.name.replace(/\\/g, "\\\\").replace(/"/g, '\\"') : entry.name)) + (entry.directory ? "/" : quoted ? '"' : "")
+        text: prefix + (query.uri || !Paths.isText(entry.path) ? Paths.uri(entry.path).uri : query.head + (quoted ? entry.name.replace(/\\/g, "\\\\").replace(/"/g, '\\"') : entry.name)) + (entry.directory ? "/" : quoted ? '"' : "")
       }));
     });
   }

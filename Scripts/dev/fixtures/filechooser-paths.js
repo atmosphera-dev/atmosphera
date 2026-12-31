@@ -1,3 +1,5 @@
+.import "../../../Services/Files/FilePaths.js" as LocalPaths
+
 function build(root, Paths, Memory, completion, browser) {
     var folder = root.aux + "/escaped/hash#name";
     var previousFolder, previousPrefs;
@@ -17,6 +19,15 @@ function build(root, Paths, Memory, completion, browser) {
         return (root.requestReady() && root.request.browser.currentPath === path) || requestOutcome();
     }
     root.step(() => true, function() {
+        root.same("completion.decoded-query", [
+            LocalPaths.completionQuery("file:///one%2Ftwo%2Frep", "/", "/home/me"),
+            LocalPaths.completionQuery("file:///one%2ftwo%2f", "/", "/home/me"),
+            LocalPaths.completionQuery("file:///one/two/", "/", "/home/me"),
+            LocalPaths.completionQuery("file:///one%2Ftwo%2Frep%252F", "/", "/home/me")
+        ].map(query => [query.folder, query.stem]), [
+            ["/one/two", "rep"], ["/one/two", ""], ["/one/two", ""], ["/one/two", "rep%2F"]
+        ]);
+        root.same("completion.invalid-query", LocalPaths.completionQuery("file://remote/one%2Ftwo", "/", "/home/me").ok, false);
         previousFolder = Memory.folderFor(""); previousPrefs = JSON.parse(JSON.stringify(Memory.preferences));
         request("open");
     });
@@ -51,6 +62,11 @@ function build(root, Paths, Memory, completion, browser) {
     root.step(() => root.requestReady(), function() { submit(Paths.pathToUri(folder + "/fixture.txt").uri, "name"); });
     root.step(requestOutcome, function() {
         root.same("path-entry.local-uri", root.responses.length ? root.responses[0].results.uris : [], [Paths.pathToUri(folder + "/fixture.txt").uri]);
+        request("open");
+    });
+    root.step(() => root.requestReady(), function() { submit(Paths.pathToUri(folder).uri + "%2Ffixture.txt", "name"); });
+    root.step(requestOutcome, function() {
+        root.same("path-entry.encoded-slash-uri", root.responses.length ? root.responses[0].results.uris : [], [Paths.pathToUri(folder + "/fixture.txt").uri]);
         request("save", {current_name: "keep.txt", filters: [["Text", [[0, "*.txt"]]]]});
     });
     root.step(() => root.requestReady(), function() { submit(folder, "location"); });
@@ -242,6 +258,19 @@ function build(root, Paths, Memory, completion, browser) {
     });
     root.step(() => !completion.busy && (completion.suggestions.length > 0 || Date.now() - root.staleStarted > 1500), function() {
         root.same("completion.file-uri-encoded-stem", completion.suggestions.map(entry => entry.name), ["report%20draft.txt"]);
+    });
+    for (let suffix of ["%2Frep", "%2f", "/"]) {
+        root.step(() => true, function() {
+            completion.text = Paths.pathToUri(root.aux + "/completion-uris").uri + suffix;
+            completion.refresh();
+        });
+        root.step(() => !completion.busy, function() {
+            root.report("completion.encoded-slash-" + suffix, completion.suggestions.length === 5
+                && completion.suggestions.every(entry => entry.path === root.aux + "/completion-uris/" + entry.name
+                    && Paths.uriToPath(entry.text).path === entry.path), completion.suggestions);
+        });
+    }
+    root.step(() => true, function() {
         completion.active = false;
         Memory.remember("", previousFolder, previousPrefs);
         browser.navigate(root.base);

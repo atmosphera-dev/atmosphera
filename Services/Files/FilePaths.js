@@ -81,6 +81,25 @@ function local(text, base, home) {
     return {ok: true, path: "/" + parts.join("/")};
 }
 
+function completionQuery(value, base, home) {
+    var uri = /^[a-z][a-z0-9+.-]*:\/\//i.test(value);
+    if (uri) {
+        var decoded = local(value, base, home);
+        if (!decoded.ok) return decoded;
+        // Location strips trailing separators. Preserve the typed "inside"
+        // intent, but split folder and stem only after decoding the whole URI.
+        var inside = /(?:\/|%2f)$/i.test(value);
+        return {ok: true, uri: true, head: "", folder: inside ? decoded.path : parent(decoded.path),
+            stem: inside ? "" : leaf(decoded.path)};
+    }
+    var slash = value.lastIndexOf("/");
+    var head = slash >= 0 ? value.slice(0, slash + 1) : "";
+    var stem = value.slice(slash + 1);
+    if (value === "~") { head = "~/"; stem = ""; }
+    var folder = local(head || base, base, home);
+    return folder.ok ? {ok: true, uri: false, head: head, folder: folder.path, stem: stem} : folder;
+}
+
 function quote(values) {
     if (values.length <= 1 && (!values.length || !values[0].startsWith('"'))) return values[0] || "";
     return values.map(value => '"' + value.replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '"').join(" ");
