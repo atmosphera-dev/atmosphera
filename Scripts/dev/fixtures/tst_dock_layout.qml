@@ -11,6 +11,10 @@ TestCase {
   readonly property real epsilon: 1e-6
   readonly property int iconSize: 48
 
+  function isIcon(kind) {
+    return !["divider", "separator", "closed"].includes(kind);
+  }
+
   function icons(count) {
     return Array(count).fill("app");
   }
@@ -36,6 +40,10 @@ TestCase {
           {
             tag: "mixed row",
             kinds: ["launcher"].concat(icons(5), "divider", icons(4))
+          },
+          {
+            tag: "separators, and a closed divider after one",
+            kinds: ["launcher", "app", "separator", "separator", "app", "separator", "closed", "app", "app"]
           },
           {
             tag: "sixty entries",
@@ -74,13 +82,14 @@ TestCase {
     return Math.max(0, Math.min(rest.length, cursor));
   }
 
-  function checkTouching(layout, message) {
+  // Only a closed entry has no length.
+  function checkTouching(layout, message, kinds) {
     let end = layout.start;
-    for (const cell of layout.cells) {
+    layout.cells.forEach((cell, index) => {
       near(cell.start, end, message + ", cell start");
-      verify(cell.length > 0, message + ", cell length");
+      verify(kinds[index] === "closed" ? cell.length === 0 : cell.length > 0, message + ", cell length");
       end = cell.start + cell.length;
-    }
+    });
     near(layout.start + layout.length, end, message + ", row end");
   }
 
@@ -94,7 +103,7 @@ TestCase {
     [60, 20, 60].forEach((length, index) => near(rest.cells[index].length, length, "cell " + index));
     compare(rest.start, 0);
     near(rest.length, 140, "row length");
-    checkTouching(rest, "rest");
+    checkTouching(rest, "rest", ["launcher", "divider", "app"]);
   }
 
   function test_cells_stay_ordered_and_touching_data() {
@@ -105,7 +114,7 @@ TestCase {
     const rest = Layout.restLayout(data.kinds, iconSize);
     forEachMagnified(rest, (shown, cursor, gain) => {
       compare(shown.cells.length, rest.cells.length);
-      checkTouching(shown, "cursor " + cursor + " gain " + gain);
+      checkTouching(shown, "cursor " + cursor + " gain " + gain, data.kinds);
     });
   }
 
@@ -207,10 +216,10 @@ TestCase {
     const rest = Layout.restLayout(data.kinds, iconSize);
     forEachMagnified(rest, (shown, cursor, gain) => {
       const index = Layout.cellAt(rest, cursor), sizes = iconSizes(rest, shown);
-      if (data.kinds[index] === "divider")
+      if (!isIcon(data.kinds[index]))
         return;
       data.kinds.forEach((kind, i) => {
-        if (kind !== "divider")
+        if (isIcon(kind))
           verify(sizes[i] <= sizes[index] + epsilon, "cursor " + cursor + " gain " + gain + ", icon " + i);
       });
     });
@@ -316,6 +325,27 @@ TestCase {
       compare(Layout.dropIndex(rest, cursor, 0, 4), index, "cursor " + cursor);
   }
 
+  function test_grabbed() {
+    const rest = Layout.restLayout(["app", "separator", "app"], 50);
+    for (const [index, cursor, length, grab] of [[0, 5, 50, 0], [0, 30, 50, 0.5], [0, 55, 50, 1], [1, 60, 20, 0], [1, 75, 20, 0.75], [2, 110, 50, 0.5]]) {
+      near(Layout.grabbed(rest, index, cursor, length), grab, index + " at " + cursor);
+      // Held where it was taken it is in its own place
+      near(Layout.heldMiddle(cursor, grab, length), rest.cells[index].start + rest.cells[index].length / 2, index + " held at " + cursor);
+    }
+  }
+
+  // An icon taken at its very end hasn't left its place for the separator beside it.
+  function test_held_middle() {
+    near(Layout.heldMiddle(100, 0.5, 50), 100, "taken in the middle");
+    near(Layout.heldMiddle(100, 0, 50), 125, "taken at its start");
+    near(Layout.heldMiddle(100, 1, 50), 75, "taken at its end");
+    const rest = Layout.restLayout(["app", "separator", "closed", "app"], 50), drop = (pointer, grab) => Layout.dropIndex(rest, Layout.heldMiddle(pointer, grab, 50), 0, 3);
+    compare([drop(5, 0), drop(55, 1)], [0, 0]);
+    compare([drop(85, 0), drop(135, 1)], [3, 3]);
+    // To the end of the kept ones, right after the separator, and before it
+    compare([drop(96, 0.5), drop(80, 0.5), drop(72, 0.5)], [3, 2, 1]);
+  }
+
   function test_drop_index_stays_in_its_range() {
     const rest = Layout.restLayout(["launcher", "app", "app", "divider", "app"], 50);
     for (const [cursor, index] of [[-100, 1], [30, 1], [90, 1], [150, 2], [190, 2], [900, 2]])
@@ -329,10 +359,14 @@ TestCase {
 
   function test_hover_band(data) {
     const rest = Layout.restLayout(data.kinds, iconSize), last = rest.cells.length - 1;
+    const neighbour = (index, step) => {
+      const next = Math.max(0, Math.min(last, index + step));
+      return data.kinds[next] === "closed" ? next + step : next;
+    };
     forEachMagnified(rest, (shown, cursor, gain) => {
       const message = "cursor " + cursor + " gain " + gain;
       const band = Layout.hoverBand(rest, shown, cursor, iconSize), index = Layout.cellAt(rest, cursor);
-      const from = shown.cells[Math.max(0, index - 1)], to = shown.cells[Math.min(last, index + 1)];
+      const from = shown.cells[neighbour(index, -1)], to = shown.cells[neighbour(index, 1)];
       near(band.start, from.start, message + ", start");
       near(band.start + band.length, to.start + to.length, message + ", end");
       near(band.height, iconSizes(rest, shown)[index], message + ", height");

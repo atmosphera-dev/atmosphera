@@ -4,8 +4,9 @@ import Quickshell.Wayland
 import "../../Helpers/DesktopIdentity.js" as DesktopIdentity
 import "../../Helpers/DockModel.js" as DockModel
 import qs.Commons
+import qs.Services.UI
 
-// The apps one dock shows on one output. The floating and the attached dock
+// The apps and separators one dock shows on one output. The floating and the attached dock
 // each hold one, so both follow the same windows, pins and settings.
 Scope {
   id: root
@@ -16,6 +17,8 @@ Scope {
   // Open windows, the last used one first.
   property var recentWindows: []
   property var windowNumbers: null
+  // The kept items the rows show.
+  property var knownItems: []
   // Transient order from dragging and from the first time each app was seen.
   property var sessionOrder: []
 
@@ -27,49 +30,47 @@ Scope {
     const grouped = Settings.data.dock.groupApps;
     const onlySameOutput = Settings.data.dock.onlySameOutput;
     const pinnedStatic = Settings.data.dock.pinnedStatic;
-    const pins = Settings.data.dock.pinnedApps || [];
+    const pins = DockItemsService.items();
     const open = Array.from(ToplevelManager.toplevels.values);
     const numbers = DockModel.numberWindows(windowNumbers, open);
     const recency = DockModel.noteActive(recentWindows, ToplevelManager.activeToplevel, open);
     const windows = open.filter(toplevel => DockModel.showsWindow(toplevel, onlySameOutput, root.screen));
     const built = DockModel.buildRows(windows, pins, pinnedStatic, DesktopIdentity.resolver(DesktopEntries), root.displayName);
-    const sorted = DockModel.sortRows(built, sessionOrder, grouped);
+    const placed = DockModel.placeSeparators(DockModel.sortRows(built, sessionOrder, grouped), pins, sessionOrder);
+    const sorted = DockModel.followItems(placed, knownItems, pins);
 
     const next = DockModel.orderSections(grouped ? DockModel.groupRows(sorted, recency) : sorted, pins, pinnedStatic);
     next.forEach(row => {
       row.id = DockModel.rowId(row, grouped, toplevel => numbers.byWindow.get(toplevel));
-      row.name = root.displayName(row.appId) || row.appId;
+      row.name = row.type === "separator" ? "" : root.displayName(row.appId) || row.appId;
     });
 
     windowNumbers = numbers;
     recentWindows = recency;
+    knownItems = pins;
     rows = next;
-    sessionOrder = DockModel.reconcileOrder(sessionOrder, rows, grouped);
+    // Sorted rows have the known order already, and each new one its place in it
+    sessionOrder = DockModel.reconcileOrder([], sorted, grouped);
   }
 
   function reorder(from, to) {
     const moved = DockModel.moveRow(rows, from, to);
     if (moved === rows)
       return;
-    const ordered = DesktopIdentity.orderPins(Settings.data.dock.pinnedApps, moved, DesktopIdentity.resolver(DesktopEntries));
+    const ordered = DockItemsService.arranged(moved);
     rows = DockModel.orderSections(moved, ordered, Settings.data.dock.pinnedStatic);
     sessionOrder = rows.map(row => DockModel.rowKey(row, Settings.data.dock.groupApps));
-    storePins(ordered);
+    knownItems = ordered;
+    DockItemsService.store(ordered);
   }
 
   // Keeps a row's app before another kept row, or after the last one.
   function keep(row, before) {
-    const pins = Settings.data.dock.pinnedApps || [];
-    storePins(DesktopIdentity.keepAt(pins, row.appId, before ? pins.indexOf(before.appId) : pins.length, DesktopIdentity.resolver(DesktopEntries)));
+    DockItemsService.keep(row.appId, before?.appId ?? "");
   }
 
   function remove(row) {
-    storePins(DesktopIdentity.removePin(Settings.data.dock.pinnedApps, row.appId, DesktopIdentity.resolver(DesktopEntries)));
-  }
-
-  function storePins(pins) {
-    if (JSON.stringify(pins) !== JSON.stringify(Settings.data.dock.pinnedApps || []))
-      Settings.data.dock.pinnedApps = pins;
+    DockItemsService.remove(row.appId);
   }
 
   // An app's open windows on every output.

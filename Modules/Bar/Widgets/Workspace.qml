@@ -8,7 +8,6 @@ import QtQuick.Window
 import Quickshell
 import Quickshell.Io
 import Quickshell.Widgets
-import "../../../Helpers/DesktopIdentity.js" as DesktopIdentity
 import qs.Commons
 import qs.Modules.Bar.Extras
 import qs.Services.Compositor
@@ -252,16 +251,6 @@ Item {
     const ws = localWorkspaces.get(next);
     if (ws && ws.idx !== undefined)
       CompositorService.switchToWorkspace(ws);
-  }
-
-  // The menu's label and its action resolve the app the same way.
-  function isAppPinned(appId) {
-    return DesktopIdentity.isPinned(Settings.data.dock.pinnedApps, appId, DesktopIdentity.resolver(DesktopEntries));
-  }
-
-  function toggleAppPin(appId) {
-    if (appId)
-      Settings.data.dock.pinnedApps = DesktopIdentity.togglePin(Settings.data.dock.pinnedApps, appId, DesktopIdentity.resolver(DesktopEntries));
   }
 
   // Deferred via Qt.callLater to avoid synchronous ListModel mutations during
@@ -911,7 +900,7 @@ Item {
     root.pluginApi?.showContextMenu(root, () => {
       if (!windowId)
         return [];
-      const pinned = root.isAppPinned(appId);
+      const pinned = DockItemsService.isAppKept(appId);
       const rows = [
               {
                 id: "focus",
@@ -919,7 +908,7 @@ Item {
                 action: "focus"
               },
               {
-                id: "pin",
+                id: pinned ? "unpin" : "pin",
                 label: I18n.tr(pinned ? "common.unpin" : "common.pin"),
                 icon: pinned ? "pinned-off" : "pin"
               },
@@ -954,7 +943,9 @@ Item {
             CompositorService.closeWindow(window);
         }
       } else if (action === "pin" && appId) {
-        root.toggleAppPin(appId);
+        DockItemsService.keepApp(appId);
+      } else if (action === "unpin" && appId) {
+        DockItemsService.remove(appId);
       } else if (typeof action === "number") {
         const chosen = desktopActions[action];
         if (chosen?.app && chosen.action)

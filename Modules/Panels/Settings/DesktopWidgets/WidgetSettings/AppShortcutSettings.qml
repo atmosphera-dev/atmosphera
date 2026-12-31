@@ -7,6 +7,7 @@ import Quickshell
 import Quickshell.Io
 import "../../../../../Helpers/WidgetSettingValue.js" as WidgetSettingValue
 import qs.Commons
+import qs.Modules.Panels.Settings
 import qs.Portals
 import qs.Services.Plugins
 import qs.Services.UI
@@ -84,22 +85,6 @@ ColumnLayout {
     onExited: function (exitCode) {
       if (exitCode === 0)
         root._buildIconsFromFind();
-    }
-  }
-
-  // ——— App list model (all installed apps) ———
-  ListModel {
-    id: appListModel
-  }
-
-  function rebuildAppList() {
-    appListModel.clear();
-    var apps = (DesktopEntries.applications.values || []).filter(a => a && !a.noDisplay && !a.hidden).sort((a, b) => (a.name || "").localeCompare(b.name || ""));
-    for (var i = 0; i < apps.length; i++) {
-      appListModel.append({
-                            key: apps[i].id,
-                            name: apps[i].name || apps[i].id
-                          });
     }
   }
 
@@ -185,7 +170,6 @@ ColumnLayout {
   }
 
   Component.onCompleted: {
-    rebuildAppList();
     rebuildTerminalList();
     rebuildParamsModel();
     rebuildEnvVarsModel();
@@ -197,7 +181,6 @@ ColumnLayout {
   Connections {
     target: DesktopEntries.applications
     function onValuesChanged() {
-      rebuildAppList();
       rebuildTerminalList();
     }
   }
@@ -251,13 +234,12 @@ ColumnLayout {
     description: I18n.tr("panels.desktop-widgets.app-shortcut-application-description")
   }
 
-  NSearchableComboBox {
+  InstalledAppComboBox {
     id: appCombo
     tooltipApi: root.tooltipApi
     stacked: true
     Layout.fillWidth: true
     visible: !terminalToggle.checked
-    model: appListModel
     placeholder: I18n.tr("panels.desktop-widgets.app-shortcut-application-placeholder")
     currentKey: root.valueAppId
     onSelected: k => {

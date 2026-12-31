@@ -1,8 +1,8 @@
 .pragma library
 
 // Positions and sizes along a dock. 0 is where the resting row starts, and a
-// magnified row may start before it. A row's kind is "divider", "closed" for an
-// entry without a place, or anything else, which is an icon. A layout is
+// magnified row may start before it. A row's kind is "divider" or "separator", which
+// are lines, "closed" for an entry without a place, or anything else, an icon. A layout is
 // {cells: [{start, length}], start, length}; its cells touch.
 
 // In icon sizes.
@@ -19,7 +19,7 @@ const BOUNCE = 0.5;
 function cellUnits(kind) {
   if (kind === "closed")
     return 0;
-  return kind === "divider" ? DIVIDER_CELL : ICON_CELL;
+  return kind === "divider" || kind === "separator" ? DIVIDER_CELL : ICON_CELL;
 }
 
 function restLayout(kinds, iconSize) {
@@ -86,6 +86,18 @@ function fitIconSize(wanted, kinds, available, peak, padding) {
   return Math.max(1, Math.floor(Math.min(wanted, fitting)));
 }
 
+// Where on an entry `length` long, in the middle of its cell, the cursor is: 0 at its
+// start, 1 at its end.
+function grabbed(rest, index, cursor, length) {
+  const cell = rest.cells[index];
+  return (cursor - cell.start - (cell.length - length) / 2) / length;
+}
+
+// The middle of an entry `length` long that was taken `grab` of that from its start.
+function heldMiddle(pointer, grab, length) {
+  return pointer + (0.5 - grab) * length;
+}
+
 // The slot from `first` to `last` whose center is nearest to the cursor.
 function dropIndex(rest, cursor, first, last) {
   const distance = index => Math.abs(rest.cells[index].start + rest.cells[index].length / 2 - cursor);
@@ -103,8 +115,9 @@ function hoverBand(rest, shown, cursor, iconSize) {
   const index = cellAt(rest, cursor);
   if (index < 0)
     return null;
-  const first = shown.cells[Math.max(0, index - 1)];
-  const last = shown.cells[Math.min(shown.cells.length - 1, index + 1)];
+  // A closed entry is nobody's neighbour
+  const first = shown.cells.slice(0, index).reverse().find(cell => cell.length > 0) ?? shown.cells[index];
+  const last = shown.cells.slice(index + 1).find(cell => cell.length > 0) ?? shown.cells[index];
   return {
     start: first.start,
     length: last.start + last.length - first.start,

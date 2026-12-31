@@ -6,6 +6,9 @@ import Quickshell.Io
 import Quickshell.Wayland
 import Quickshell.Widgets
 
+import "../../Helpers/DesktopIdentity.js" as DesktopIdentity
+import "../../Helpers/DockItems.js" as DockItems
+import "../../Helpers/IpcReply.js" as IpcReply
 import qs.Commons
 import qs.Modules.Panels.Settings
 import qs.Services.Actions
@@ -58,6 +61,14 @@ Singleton {
       return root._pluginTargetError(id, target, "plugin not found");
     Service.invokePluginPanel(target.key, operation, screen);
     return "";
+  }
+
+  // What a function that can refuse replies: "ok" or "error: <reason>". For every
+  // target, a reply of one line that starts with "error: " makes `atmosphera ipc` end
+  // with exit code 1. Any other reply is a success, so an answer to a question must
+  // not start like that.
+  function _result(error) {
+    return IpcReply.result(error);
   }
 
   // Helper for index-based notification lookups in IPC
@@ -639,10 +650,62 @@ Singleton {
     }
   }
 
+  // The dock's items by IPC. Positions are counted from 1. A refused call changes
+  // nothing.
+  function _dockPlace(position) {
+    return DockItems.parsePosition(position, DockItemsService.items().length);
+  }
+
+  function _dockAdd(app, index) {
+    const entry = DesktopIdentity.lookup(app, DesktopEntries);
+    if (!entry)
+      return root._result("no installed app is named '" + app + "'");
+    DockItemsService.placeAt(entry.id, index);
+    return root._result("");
+  }
+
+  function _dockChange(item, change) {
+    if (!DockItemsService.find(item))
+      return root._result("'" + item + "' is not in the dock");
+    change();
+    return root._result("");
+  }
+
+  function _dockPositionError(position) {
+    return root._result("'" + position + "' is not a position (1 is the first)");
+  }
+
   IpcHandler {
     target: "dock"
     function toggle() {
       Settings.data.dock.enabled = !Settings.data.dock.enabled;
+    }
+
+    // One item per line: a desktop file name, or "separator:N"
+    function list(): string {
+      return DockItemsService.items().join("\n");
+    }
+    // One that is there already stays where it is
+    function add(app: string): string {
+      return DockItemsService.isAppKept(app) ? root._result("") : root._dockAdd(app, DockItemsService.items().length);
+    }
+    function addAt(app: string, position: string): string {
+      const place = root._dockPlace(position);
+      return place < 0 ? root._dockPositionError(position) : root._dockAdd(app, place);
+    }
+    function addSeparator(): string {
+      return DockItemsService.addSeparator();
+    }
+    function addSeparatorAt(position: string): string {
+      const place = root._dockPlace(position);
+      return place < 0 ? root._dockPositionError(position) : DockItemsService.addSeparator(place);
+    }
+    function remove(item: string): string {
+      return root._dockChange(item, () => DockItemsService.remove(item));
+    }
+    function move(item: string, position: string): string {
+      const place = root._dockPlace(position);
+      return place < 0 ? root._dockPositionError(position) : root._dockChange(item, () => DockItemsService.move(item, place));
     }
   }
 
@@ -1058,13 +1121,9 @@ Singleton {
     }
   }
 
-  // "ok" or "error: <reason>" for the inputmethod target. A refused request is
-  // reported here; a switch that is dispatched but fails on D-Bus is logged by
-  // InputMethodService and is visible in state().
-  function _imResult(error) {
-    return error ? "error: " + error : "ok";
-  }
-
+  // For the inputmethod target: a refused request is reported by the reply; a switch
+  // that is dispatched but fails on D-Bus is logged by InputMethodService and is
+  // visible in state().
   IpcHandler {
     target: "inputmethod"
 
@@ -1075,10 +1134,10 @@ Singleton {
       return "ok";
     }
     function setIM(name: string): string {
-      return root._imResult(InputMethodService.switchTo(name, null));
+      return root._result(InputMethodService.switchTo(name, null));
     }
     function setGroup(name: string): string {
-      return root._imResult(InputMethodService.setGroup(name, null));
+      return root._result(InputMethodService.setGroup(name, null));
     }
 
     // The queried fcitx5 state, as JSON (refreshed while fcitx5 is up).
@@ -1096,7 +1155,7 @@ Singleton {
 
     // Next input method of the current group, wrapping around.
     function next(): string {
-      return root._imResult(InputMethodService.next(null));
+      return root._result(InputMethodService.next(null));
     }
 
     // First press switches to `name`; pressing it again returns to what was
@@ -1105,7 +1164,7 @@ Singleton {
     function toggleIM(name: string, group: string): string {
       if (group)
         InputMethodService.noteGroupHint(name, group);
-      return root._imResult(InputMethodService.toggleTo(name, null));
+      return root._result(InputMethodService.toggleTo(name, null));
     }
   }
 }

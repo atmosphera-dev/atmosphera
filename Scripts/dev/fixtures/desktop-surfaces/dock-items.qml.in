@@ -1,0 +1,250 @@
+  Loader {
+    id: surfaceDock
+    active: Settings.isLoaded
+    sourceComponent: Dock {}
+  }
+  ApplicationsProvider {
+    id: surfaceProvider
+  }
+  PanelWindow {
+    id: surfaceWindow
+    visible: Settings.isLoaded
+    implicitWidth: 700
+    implicitHeight: 500
+    WlrLayershell.keyboardFocus: WlrKeyboardFocus.Exclusive
+    Loader {
+      anchors.fill: parent
+      active: Settings.isLoaded
+      sourceComponent: AppsSubTab {}
+      onLoaded: surfacePage = item
+    }
+  }
+  property var surfacePage: null
+  property var surfaceButton: null
+  property var surfaceActed: []
+
+  // What the floating dock draws, its apps and separators by their names.
+  function dockShown() {
+    const dock = surfaceDock.item?.item?.instances?.[0] ?? null;
+    return (dock?.dockView?.entries ?? []).map(entry => entry.row?.appId ?? entry.kind);
+  }
+
+  function _all(item, accept, found = []) {
+    if (item.visible === false)
+      return found;
+    if (accept(item))
+      found.push(item);
+    Array.from(item.children || []).forEach(child => _all(child, accept, found));
+    return found;
+  }
+
+  function rows() {
+    return _all(surfacePage, item => item.modelData !== undefined && item.isSeparator !== undefined);
+  }
+
+  function rowNames() {
+    return rows().map(row => row.name);
+  }
+
+  function picker() {
+    return _find(surfacePage, item => item.without !== undefined);
+  }
+
+  function offered() {
+    const model = picker().model, names = [];
+    for (let i = 0; i < model.count; i++)
+      names.push(model.get(i).name);
+    return names.filter(name => name.startsWith("Surface"));
+  }
+
+  // The button of a row, or the one with this text.
+  function button(row, tip) {
+    return _find(row, item => (item.tooltipText || item.text) === tip && item.clicked !== undefined);
+  }
+
+  // Which button has the keyboard, as [the row it is in, what it does].
+  function focused() {
+    const item = surfaceWindow.contentItem.Window.activeFocusItem;
+    return [rows().find(row => _find(row, child => child === item))?.name ?? "", item?.tooltipText || item?.text || ""];
+  }
+
+  function press(item) {
+    item.forceActiveFocus();
+    pointer.keyClick(Qt.Key_Space, Qt.NoModifier, -1);
+  }
+
+  // Opens the list by keyboard; typeName() then fills the field that got the focus.
+  function pick(name) {
+    // Before the key: that handles events, and the next action can be one of them
+    _typed = name;
+    surfaceButton = _find(picker(), item => item.popup !== undefined);
+    surfaceButton.forceActiveFocus();
+    pointer.keyClick(Qt.Key_Down, Qt.NoModifier, -1);
+  }
+  property string _typed: ""
+
+  // Letters from QtTest carry no text here, so they go into the focused field at once.
+  function typeName() {
+    surfaceWindow.contentItem.Window.activeFocusItem.insert(0, _typed);
+  }
+
+  function surfacesStill() {
+    // The list's field gets the keyboard a moment after it opened, and the list gives
+    // it back a moment after it closed
+    const item = surfaceWindow.contentItem.Window.activeFocusItem, popup = surfaceButton?.popup;
+    return !picker()._filterPending && (!popup || (popup.visible === popup.opened && popup.opened === (item?.cursorPosition !== undefined)));
+  }
+
+  function surfacesReady() {
+    return !!surfacePage && !!surfaceDock.item && !!DesktopEntries.byId("surface-one") && !!surfaceWindow.contentItem.Window.active;
+  }
+
+  function surfaceSteps() {
+    const items = () => DockItemsService.items(), dock = Settings.data.dock;
+    const all = () => [rowNames(), items(), dockShown()];
+    return [
+      {
+        name: "without kept items the page says so, and offers every app",
+        actual: () => [rowNames(), !!_find(surfacePage, item => item.text === "The dock keeps no apps yet." && item.visible), offered()],
+        expected: [[], true, ["Surface One", "Surface Three", "Surface Two"]]
+      },
+      {
+        name: "going through the list adds nothing",
+        act: [() => pick("Surface"), typeName, () => pointer.keyClick(Qt.Key_Down, Qt.NoModifier, -1)],
+        settle: 3,
+        actual: () => [surfaceButton.popup.visible, items()],
+        expected: [true, []]
+      },
+      {
+        name: "Escape leaves it",
+        act: () => pointer.keyClick(Qt.Key_Escape, Qt.NoModifier, -1),
+        actual: () => [surfaceButton.popup.visible, items()],
+        expected: [false, []]
+      },
+      {
+        name: "Enter keeps the app that was found, in the dock at once",
+        act: [() => pick("Surface Two"), typeName, () => pointer.keyClick(Qt.Key_Return, Qt.NoModifier, -1)],
+        actual: all,
+        expected: [["Surface Two"], ["surface-two"], ["surface-two"]]
+      },
+      {
+        name: "it isn't offered again, and the next one goes to the end",
+        act: [() => pick("Surface One"), typeName, () => pointer.keyClick(Qt.Key_Return, Qt.NoModifier, -1)],
+        actual: () => all().concat([offered()]),
+        expected: [["Surface Two", "Surface One"], ["surface-two", "surface-one"], ["surface-two", "surface-one"], ["Surface Three"]]
+      },
+      {
+        name: "a separator is added by keyboard",
+        act: () => press(button(surfacePage, "Add separator")),
+        actual: all,
+        expected: [["Surface Two", "Surface One", "Separator"], ["surface-two", "surface-one", "separator:1"], ["surface-two", "surface-one", "separator:1"]]
+      },
+      {
+        name: "Move up moves it, and the keyboard stays with it",
+        act: () => press(button(rows()[2], "Move up")),
+        actual: () => all().concat([focused()]),
+        expected: [["Surface Two", "Separator", "Surface One"], ["surface-two", "separator:1", "surface-one"], ["surface-two", "separator:1", "surface-one"], ["Separator", "Move up"]]
+      },
+      {
+        name: "at the top there is no more of that, and the keyboard is still on this row",
+        act: () => pointer.keyClick(Qt.Key_Space, Qt.NoModifier, -1),
+        actual: () => [items(), focused(), rows()[0].name, button(rows()[0], "Move up").enabled],
+        expected: [["separator:1", "surface-two", "surface-one"], ["Separator", "Remove separator"], "Separator", false]
+      },
+      {
+        name: "Move down by pointer",
+        act: () => _click(button(rows()[1], "Move down"), Qt.LeftButton),
+        actual: all,
+        expected: [["Separator", "Surface One", "Surface Two"], ["separator:1", "surface-one", "surface-two"], ["separator:1", "surface-one", "surface-two"]]
+      },
+      {
+        name: "nothing goes below the last one",
+        act: () => _click(button(rows()[2], "Move down"), Qt.LeftButton),
+        settle: 3,
+        actual: () => [items(), button(rows()[2], "Move down").enabled],
+        expected: [["separator:1", "surface-one", "surface-two"], false]
+      },
+      {
+        name: "every button says what it does and to which item",
+        actual: () => rows().slice(0, 2).map(row => _all(row, item => item.clicked !== undefined && item.tooltipText).map(item => [item.Accessible.role === Accessible.Button, item.Accessible.name, item.Accessible.description])),
+        expected: [["Move up", "Move down", "Remove separator"].map(name => [true, name, "Separator"]), ["Move up", "Move down", "Remove from Dock"].map(name => [true, name, "Surface One"])]
+      },
+      {
+        name: "Remove takes one out, and the keyboard goes to the next",
+        act: () => press(button(rows()[0], "Remove separator")),
+        actual: () => all().concat([focused()]),
+        expected: [["Surface One", "Surface Two"], ["surface-one", "surface-two"], ["surface-one", "surface-two"], ["Surface One", "Remove from Dock"]]
+      },
+      {
+        name: "a change made elsewhere shows here",
+        act: () => DockItemsService.addSeparatorAfter("surface-one"),
+        actual: rowNames,
+        expected: ["Surface One", "Separator", "Surface Two"]
+      },
+      {
+        name: "an app that was kept elsewhere while the list was open isn't moved by choosing it",
+        act: () => {
+          DockItemsService.placeAt("surface-three", 0);
+          picker().selected("surface-three");
+        },
+        settle: 3,
+        actual: items,
+        expected: ["surface-three", "surface-one", "separator:1", "surface-two"]
+      },
+      {
+        name: "and is gone again",
+        act: () => DockItemsService.remove("surface-three"),
+        actual: rowNames,
+        expected: ["Surface One", "Separator", "Surface Two"]
+      },
+      ...[["surface-three", "Keep in Dock", ["surface-one", "separator:1", "surface-two", "surface-three"]], ["surface-three", "Remove from Dock", ["surface-one", "separator:1", "surface-two"]]].map(([app, label, wanted]) => ({
+        name: `the launcher's ${label} does that, and nothing more once it has happened`,
+        act: () => {
+          const action = surfaceProvider.getItemActions({
+                                                          appId: app
+                                                        })[1];
+          action.action();
+          surfaceActed = [action.tooltip, items()];
+          action.action();
+        },
+        settle: 3,
+        actual: () => surfaceActed.concat([items()]),
+        expected: [label, wanted, wanted]
+      })),
+      {
+        name: "without a dock everything still works",
+        act: [() => dock.enabled = false, () => press(button(rows()[2], "Remove from Dock")), () => press(button(rows()[1], "Move up"))],
+        actual: () => [rowNames(), items(), dockShown()],
+        expected: [["Separator", "Surface One"], ["separator:1", "surface-one"], []]
+      },
+      {
+        name: "and the dock has it once it is back",
+        act: () => dock.enabled = true,
+        actual: dockShown,
+        expected: ["separator:1", "surface-one"]
+      },
+      {
+        name: "a new order shows at once where running apps stand among the kept ones, too",
+        act: [() => {
+          dock.pinnedStatic = false;
+          DockItemsService.store(["surface-one", "surface-two"]);
+        }, () => FixtureToplevels.toplevels.values = [surfaceToplevel.createObject(shellRoot)], () => _click(button(rows()[1], "Move up"), Qt.LeftButton)],
+        actual: () => [items(), dockShown()],
+        expected: [["surface-two", "surface-one"], ["surface-two", "surface-one", "running"]]
+      },
+      {
+        name: "removing the last one leaves the page as it was",
+        act: [() => press(button(rows()[0], "Remove from Dock")), () => press(button(rows()[0], "Remove from Dock"))],
+        actual: () => [rowNames(), items(), focused()],
+        expected: [[], [], ["", "Add separator"]]
+      }
+    ];
+  }
+  Component {
+    id: surfaceToplevel
+    QtObject {
+      property string appId: "running"
+      property string title: "Running"
+      property var screens: [surfaceScreen]
+    }
+  }

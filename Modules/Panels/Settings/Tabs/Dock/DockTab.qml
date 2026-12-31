@@ -33,6 +33,12 @@ ColumnLayout {
       tabIndex: 1
       checked: subTabBar.currentIndex === 1
     }
+    // Last, so "settings openTab dock/1" still opens the monitors
+    NTabButton {
+      text: I18n.tr("panels.dock.apps-title")
+      tabIndex: 2
+      checked: subTabBar.currentIndex === 2
+    }
   }
 
   Item {
@@ -48,5 +54,8 @@ ColumnLayout {
       feedback: root.feedback
     }
     MonitorsSubTab {}
+    AppsSubTab {
+      feedback: root.feedback
+    }
   }
 }
