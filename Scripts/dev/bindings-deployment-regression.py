@@ -2346,6 +2346,12 @@ class Runner:
         self.check(ordered == ["terminal-original", "terminal-retry"], "new Retry callback preceded original callback delivery")
         self.check(not retry["success"] and retry["requestId"] == original["requestId"] and retry["attemptId"] == 2,
                    "explicit reentrant Retry did not retain immutable head/new attempt")
+        if startup:
+            # Unlike another request, a start that failed lets explicit choices pass.
+            self.check(self.wait_callback("terminal-enqueued")["success"], "the failed start held up an explicit choice")
+            state = self.status("terminal-final-applied")["detail"]["owner"]
+            self.check(state["state"] == "Idle" and state["queueCount"] == 0, "the applied choice did not replace the failed start")
+            return
         self.check(self.callback("terminal-enqueued") is None, "failed reentrant Retry advanced enqueued tail")
         state = self.status("terminal-final-retained")["detail"]["owner"]
         self.check(state["state"] == "Stopped" and state["queueCount"] == 2, "terminal reentry lost stopped head or tail")
