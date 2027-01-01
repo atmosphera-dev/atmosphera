@@ -13,7 +13,7 @@ import subprocess
 import sys
 
 from helper_session import (AdmissionError, atomic_text, call, compositor_peer, helper_environment, process_environment,
-                            proc_identity, runtime_dir, session_profile, systemd_properties, validate_request)
+                            proc_identity, program_path, runtime_dir, session_profile, systemd_properties, validate_request)
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'niri'))
 from kdl_nodes import kdl_nodes
@@ -232,7 +232,7 @@ def current_owner():
     pid = bus_call('GetConnectionUnixProcessID', 's', unique)[0]
     start, cgroup = proc_identity(pid)
     env = process_environment(pid)
-    executable = os.readlink(f'/proc/{pid}/exe')
+    executable = program_path(pid)
     if (start, cgroup) != proc_identity(pid) or unique != current_owner_name():
         raise AdmissionError('The fcitx5 owner changed while checking its identity')
     return Owner(unique, pid, start, executable, uid, cgroup, env.get('WAYLAND_DISPLAY', ''), env.get('DISPLAY', ''))
