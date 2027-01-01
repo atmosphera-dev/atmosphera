@@ -147,6 +147,7 @@ class KeydLayerTest(TreeTest):
         tree.singleton("Services/Keyboard/InputMethodBinds.qml", "function regenerate() {}")
         tree.singleton("Services/Compositor/NiriSessionInit.qml", 'function regenerate(environment, done) { done(true, "", false); }')
         tree.singleton("Services/UI/ToastService.qml", "function showError(title, text) {}")
+        tree.singleton("Commons/I18n.qml", "function tr(key) { return key; }")
         # `atmosphera bindings apply ...` without a session: the deployment script itself, offline.
         tree.write("Scripts/bash/atmosphera", '#!/bin/sh\nshift 2\nATMOSPHERA_APPLY_MODE=offline exec bash "$TREE/' + APPLY
                    + '" --apply-with-profile "$@"\n').chmod(0o755)

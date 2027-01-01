@@ -301,6 +301,23 @@
     "time-left": "Demê mayî: {time}",
     "time-until-full": "Dem mayî bo tijîbûnê: {time}"
   },
+  "bindings": {
+    "status": {
+      "running": "Kurteriyên klavyeyê tên sepandin...",
+      "slow": "Ev ji her carê dirêjtir dikişîne. Tu dikarî derbas bikî: hilbijartinên te yên din hatine tomarkirin û kurterê di têketina din de dê dîsa bên ceribandin.",
+      "failed": "Kurteriyên klavyeyê nehatin sepandin.",
+      "setup-failed": "Hilbijartinên te nehatin tomarkirin.",
+      "unapplied": "Kurteriyên hilbijartî hê nayên bikaranîn. Di têketina din de dê dîsa bên ceribandin.",
+      "waiting": "Hilbijartina te ya dawî li benda çareseriya vê ye."
+    },
+    "reason": {
+      "keyd": "Bikarhênerê te nikare pelê /etc/keyd/atmosphera biguherîne.",
+      "wallpaper": "Dîwarpera hilbijartî nehat barkirin.",
+      "unsaved": "Mîhengên te li ser dîskê nehatin nivîsandin.",
+      "service": "Xizmeteke pergalê ya ku ji bo kurteriyan pêwîst e dest pê nekir.",
+      "unexpected": "Tiştekî nediyar çewt çû. Hûragahî di têketinoka Atmosphera de ne."
+    }
+  },
   "bluetooth": {
     "panel": {
       "available-devices": "Amûrên heyî",
@@ -497,7 +514,8 @@
     "windows": "Çarçove",
     "yes": "Erê",
     "icons": "Icons",
-    "changelog": "Changelog"
+    "changelog": "Changelog",
+    "try-again": "Dîsa biceribîne"
   },
   "control-center": {
     "power-profile": {
@@ -1628,6 +1646,10 @@
       "disconnected": "Ji '{ssid}' qut bû",
       "incorrect-password": "Borînpeyva şaş e",
       "network-not-found": "Tor nehat dîtin"
+    },
+    "bindings": {
+      "not-applied": "Kurteriyên klavyeyê nehatin sepandin",
+      "kept": "Hilbijartina te hat tomarkirin û di têketina din de dê dîsa bê ceribandin. Tu dikarî wê di {place} de jî dîsa hilbijêrî."
     }
   },
   "tooltips": {

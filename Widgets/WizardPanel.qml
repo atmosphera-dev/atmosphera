@@ -17,7 +17,11 @@ import qs.Commons
 //       "content": Component { ... } }     // the step's controls
 //   ]
 //
-// Signals: finished() (primary button on the last step), skipped().
+// Signals: finished() (primary button on the last step, and "Try again"), skipped().
+//
+// While controlsLocked is set, something runs that the steps have to wait for.
+// retryAvailable says that it has failed: it can be tried again or skipped, and Back
+// emits withdrawn() and gives the steps free. skipAvailable only allows the skip.
 ColumnLayout {
   id: root
   property var tooltipApi: null
@@ -27,9 +31,11 @@ ColumnLayout {
   property bool showSkip: true
   property bool controlsLocked: false
   property bool retryAvailable: false
+  property bool skipAvailable: false
 
   signal finished
   signal skipped
+  signal withdrawn
 
   readonly property int totalSteps: steps.length
   readonly property var currentStepData: (currentStep >= 0 && currentStep < totalSteps) ? steps[currentStep] : ({})
@@ -243,7 +249,8 @@ ColumnLayout {
       Layout.maximumWidth: Math.ceil(implicitWidth)
       Layout.preferredHeight: 44
       visible: root.showSkip
-      enabled: !root.controlsLocked
+      enabled: !root.controlsLocked || root.retryAvailable || root.skipAvailable
+      keyboardAccessible: true
       onClicked: root.skipped()
     }
 
@@ -270,10 +277,13 @@ ColumnLayout {
     NButton {
       text: "← " + I18n.tr("common.back")
       outlined: true
-      visible: root.currentStep > 0
-      enabled: !root.controlsLocked
+      visible: root.currentStep > 0 || root.retryAvailable
+      enabled: !root.controlsLocked || root.retryAvailable
+      keyboardAccessible: true
       Layout.preferredHeight: 44
       onClicked: {
+        if (root.retryAvailable)
+          root.withdrawn();
         if (root.currentStep > 0) {
           root.currentStep--;
         }
@@ -281,8 +291,9 @@ ColumnLayout {
     }
 
     NButton {
-      text: root.retryAvailable ? "Retry retained head" : root.currentStep === root.totalSteps - 1 ? I18n.tr("setup.all-done") : I18n.tr("common.continue") + " →"
+      text: root.retryAvailable ? I18n.tr("common.try-again") : root.currentStep === root.totalSteps - 1 ? I18n.tr("setup.all-done") : I18n.tr("common.continue") + " →"
       enabled: !root.controlsLocked || root.retryAvailable
+      keyboardAccessible: true
       Layout.preferredHeight: 44
       onClicked: {
         if (root.retryAvailable) {

@@ -27,6 +27,7 @@ import Quickshell.Io
 import Quickshell.Wayland
 import qs.Commons
 import qs.Modules.Panels.SetupWizard
+import qs.Services.Keyboard
 import qs.Services.UI
 import qs.Widgets
 
@@ -47,6 +48,9 @@ ShellRoot {
   function bounds(item) {
     const place = item.mapToItem(null, 0, 0);
     return [place.x, place.y, item.width, item.height].map(value => Math.round(value * 100) / 100);
+  }
+  function scrollOf(item) {
+    return item instanceof NScrollView ? item : scrollOf(item.parent);
   }
   function panel() {
     return one(wizard, item => item instanceof WizardPanel);
@@ -78,6 +82,15 @@ ShellRoot {
       Settings.data.general.language = language;
       Settings.data.general.scaleRatio = scale;
     }
+    // Somebody else's request has failed, and the wizard's own waits behind it.
+    function fail(): void {
+      BindingsService.init((environment, done) => done(true, ""));
+      BindingsService.requestEnvironment("none", null, {
+        work: {},
+        prepare: (work, done) => done({status: "failed", error: {code: "setup-wallpaper-unavailable"}})
+      });
+      wizard.completeSetup();
+    }
     function step(index: int): void { root.panel().currentStep = index; }
     function state(): string {
       const steps = root.panel();
@@ -103,6 +116,8 @@ ShellRoot {
         buttons: root.collect(steps, item => item instanceof NButton && item.visible && !root.one(row, child => child === item), [])
           .filter(item => item.mapToItem(steps, 0, 0).y > steps.height - item.height - 1).map(root.bounds),
         cutButtons: root.collect(steps, item => item instanceof NButton && item.visible && item.textElided, []).map(item => item.text),
+        failed: wizard.failed,
+        notice: root.collect(wizard, item => item instanceof NBindingsQueueStatus && item.visible, []).map(item => [root.bounds(root.scrollOf(item)), item.implicitHeight])[0] ?? null,
         scrolled: root.collect(steps, item => item instanceof NScrollView && item.visible, []).map(root.bounds)
       });
     }
@@ -144,6 +159,36 @@ class WizardFitTest(OutputTest):
         for rectangle in state["circles"] + state["nameBounds"] + state["buttons"] + state["scrolled"]:
             self.assertTrue(inside(rectangle, frame), (rectangle, state))
         self.assertIn(state["names"], (state["allNames"], [state["current"]] if state["current"] else []), state)
+
+    def check_failed(self, state):
+        self.check_step(state)
+        (area, height), frame = state["notice"], state["panel"]
+        self.assertTrue(inside(area, frame), state)
+        self.assertGreaterEqual(area[1], state["content"][1] + state["content"][3], "below the buttons")
+        self.assertLessEqual(area[3], height + .5, state)
+        return area[3] >= height - .5
+
+    def test_after_a_failure(self):
+        self.started(SCREENS[0])
+        self.call("fail")
+        for language in ("en", "de"):
+            for scale in (1, 1.2):
+                self.call("configure", language, str(scale))
+                for size in SCREENS:
+                    self.output.resize(*size)
+                    with self.subTest(size=size, language=language, scale=scale):
+                        state = self.shown(size, language, scale, 5)
+                        self.assertTrue(state["failed"])
+                        whole = self.check_failed(state)
+                        self.assertTrue(whole, ("the whole text is visible", state))
+
+    def test_after_a_failure_in_every_language_on_the_smallest_screen(self):
+        self.started(SCREENS[-1])
+        self.call("fail")
+        for path in sorted((self.source / "Assets/Translations").glob("*.json")):
+            self.call("configure", path.stem, "1.2")
+            with self.subTest(language=path.stem):
+                self.check_failed(self.shown(SCREENS[-1], path.stem, 1.2, 5))
 
     def check_screens(self, language, scale, screens=SCREENS):
         self.call("configure", language, str(scale))

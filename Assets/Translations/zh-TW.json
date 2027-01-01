@@ -349,6 +349,23 @@
     "time-left": "剩餘時間: {time}",
     "time-until-full": "還有多久充滿: {time}"
   },
+  "bindings": {
+    "status": {
+      "running": "正在套用快捷鍵...",
+      "slow": "這比平常花的時間更久。您可以跳過：其他選擇已儲存，快捷鍵將在下次登入時重試。",
+      "failed": "無法套用快捷鍵。",
+      "setup-failed": "無法儲存您的選擇。",
+      "unapplied": "所選快捷鍵尚未啟用，將在下次登入時重試。",
+      "waiting": "您最近的選擇會等到此問題解決後再套用。"
+    },
+    "reason": {
+      "keyd": "您的使用者無法變更檔案 /etc/keyd/atmosphera。",
+      "wallpaper": "無法載入所選桌布。",
+      "unsaved": "無法將設定寫入磁碟。",
+      "service": "快捷鍵所需的系統服務未啟動。",
+      "unexpected": "發生意外問題。詳細資訊請查看 Atmosphera 的日誌。"
+    }
+  },
   "bluetooth": {
     "panel": {
       "available-devices": "可用裝置",
@@ -572,7 +589,8 @@
     "windows": "視窗",
     "yes": "是",
     "icons": "Icons",
-    "changelog": "Changelog"
+    "changelog": "Changelog",
+    "try-again": "重試"
   },
   "control-center": {
     "power-profile": {
@@ -1984,6 +2002,10 @@
       "disconnected": "已自 '{ssid}' 斷開連線",
       "incorrect-password": "密碼錯誤",
       "network-not-found": "找不到網路"
+    },
+    "bindings": {
+      "not-applied": "快捷鍵未套用",
+      "kept": "您的選擇已儲存，將在下次登入時重試。您也可以在 {place} 中重新選擇。"
     }
   },
   "tooltips": {

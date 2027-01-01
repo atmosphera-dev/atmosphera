@@ -350,6 +350,23 @@
     "time-left": "Time left: {time}",
     "time-until-full": "Time until full: {time}"
   },
+  "bindings": {
+    "status": {
+      "running": "Applying the keyboard shortcuts...",
+      "slow": "This takes longer than usual. You can skip it: your other choices are saved, and the shortcuts are tried again at the next login.",
+      "failed": "The keyboard shortcuts couldn't be applied.",
+      "setup-failed": "Your choices couldn't be saved.",
+      "unapplied": "The chosen shortcuts aren't in use yet. They are tried again at the next login.",
+      "waiting": "Your latest choice waits until this is solved."
+    },
+    "reason": {
+      "keyd": "Your user can't change the file /etc/keyd/atmosphera.",
+      "wallpaper": "The chosen wallpaper couldn't be loaded.",
+      "unsaved": "Your settings couldn't be written to disk.",
+      "service": "A system service that the shortcuts need didn't start.",
+      "unexpected": "Something unexpected went wrong. The log of Atmosphera has the details."
+    }
+  },
   "bluetooth": {
     "panel": {
       "available-devices": "Available devices",
@@ -573,7 +590,8 @@
     "windows": "Windows",
     "yes": "Yes",
     "icons": "Icons",
-    "changelog": "Changelog"
+    "changelog": "Changelog",
+    "try-again": "Try again"
   },
   "control-center": {
     "power-profile": {
@@ -1985,6 +2003,10 @@
       "disconnected": "Disconnected from '{ssid}'",
       "incorrect-password": "Incorrect password",
       "network-not-found": "Network not found"
+    },
+    "bindings": {
+      "not-applied": "Keyboard shortcuts not applied",
+      "kept": "Your choice is saved and tried again at the next login. You can also choose it again in {place}."
     }
   },
   "tooltips": {

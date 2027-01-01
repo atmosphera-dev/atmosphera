@@ -349,6 +349,23 @@
     "time-left": "Thời gian còn lại: {time}",
     "time-until-full": "Thời gian sạc đầy: {time}"
   },
+  "bindings": {
+    "status": {
+      "running": "Đang áp dụng phím tắt...",
+      "slow": "Việc này lâu hơn bình thường. Bạn có thể bỏ qua: các lựa chọn khác đã được lưu và phím tắt sẽ được thử lại ở lần đăng nhập tới.",
+      "failed": "Không thể áp dụng phím tắt.",
+      "setup-failed": "Không thể lưu các lựa chọn của bạn.",
+      "unapplied": "Phím tắt đã chọn chưa được dùng. Chúng sẽ được thử lại ở lần đăng nhập tới.",
+      "waiting": "Lựa chọn mới nhất của bạn sẽ chờ cho đến khi việc này được giải quyết."
+    },
+    "reason": {
+      "keyd": "Người dùng của bạn không thể thay đổi tệp /etc/keyd/atmosphera.",
+      "wallpaper": "Không thể tải hình nền đã chọn.",
+      "unsaved": "Không thể ghi cài đặt vào ổ đĩa.",
+      "service": "Một dịch vụ hệ thống mà phím tắt cần đã không khởi động.",
+      "unexpected": "Đã xảy ra lỗi không mong muốn. Chi tiết có trong nhật ký của Atmosphera."
+    }
+  },
   "bluetooth": {
     "panel": {
       "available-devices": "Thiết bị khả dụng",
@@ -572,7 +589,8 @@
     "windows": "Cửa sổ",
     "yes": "Có",
     "icons": "Icons",
-    "changelog": "Changelog"
+    "changelog": "Changelog",
+    "try-again": "Thử lại"
   },
   "control-center": {
     "power-profile": {
@@ -1984,6 +2002,10 @@
       "disconnected": "Đã ngắt kết nối khỏi '{ssid}'",
       "incorrect-password": "Mật khẩu không đúng",
       "network-not-found": "Không tìm thấy mạng"
+    },
+    "bindings": {
+      "not-applied": "Phím tắt chưa được áp dụng",
+      "kept": "Lựa chọn của bạn đã được lưu và sẽ được thử lại ở lần đăng nhập tới. Bạn cũng có thể chọn lại trong {place}."
     }
   },
   "tooltips": {

@@ -349,6 +349,23 @@
     "time-left": "Zbývající čas: {time}",
     "time-until-full": "Čas do úplného nabití: {time}"
   },
+  "bindings": {
+    "status": {
+      "running": "Používají se klávesové zkratky...",
+      "slow": "Trvá to déle než obvykle. Můžete to přeskočit: ostatní volby jsou uloženy a zkratky se zkusí použít znovu při příštím přihlášení.",
+      "failed": "Klávesové zkratky se nepodařilo použít.",
+      "setup-failed": "Vaše volby se nepodařilo uložit.",
+      "unapplied": "Vybrané zkratky se zatím nepoužívají. Zkusí se znovu při příštím přihlášení.",
+      "waiting": "Vaše poslední volba čeká, dokud se to nevyřeší."
+    },
+    "reason": {
+      "keyd": "Váš uživatel nemůže změnit soubor /etc/keyd/atmosphera.",
+      "wallpaper": "Vybranou tapetu se nepodařilo načíst.",
+      "unsaved": "Nastavení se nepodařilo zapsat na disk.",
+      "service": "Systémová služba, kterou zkratky potřebují, se nespustila.",
+      "unexpected": "Došlo k neočekávané chybě. Podrobnosti jsou v protokolu Atmosphery."
+    }
+  },
   "bluetooth": {
     "panel": {
       "available-devices": "Dostupná zařízení",
@@ -572,7 +589,8 @@
     "windows": "Okna",
     "yes": "Ano",
     "icons": "Icons",
-    "changelog": "Changelog"
+    "changelog": "Changelog",
+    "try-again": "Zkusit znovu"
   },
   "control-center": {
     "power-profile": {
@@ -1984,6 +2002,10 @@
       "disconnected": "Odpojeno od '{ssid}'",
       "incorrect-password": "Nesprávné heslo",
       "network-not-found": "Síť nenalezena"
+    },
+    "bindings": {
+      "not-applied": "Klávesové zkratky nejsou použity",
+      "kept": "Vaše volba je uložena a zkusí se znovu při příštím přihlášení. Můžete ji také znovu vybrat v {place}."
     }
   },
   "tooltips": {

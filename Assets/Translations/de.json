@@ -349,6 +349,23 @@
     "time-left": "Verbleibende Zeit: {time}",
     "time-until-full": "Verbleibende Ladezeit: {time}"
   },
+  "bindings": {
+    "status": {
+      "running": "Die Tastenkombinationen werden angewendet...",
+      "slow": "Das dauert länger als üblich. Sie können es überspringen: Ihre übrigen Einstellungen sind gespeichert, und die Tastenkombinationen werden bei der nächsten Anmeldung erneut angewendet.",
+      "failed": "Die Tastenkombinationen konnten nicht angewendet werden.",
+      "setup-failed": "Ihre Auswahl konnte nicht gespeichert werden.",
+      "unapplied": "Die gewählten Tastenkombinationen sind noch nicht aktiv. Bei der nächsten Anmeldung wird es erneut versucht.",
+      "waiting": "Ihre letzte Auswahl wartet, bis das behoben ist."
+    },
+    "reason": {
+      "keyd": "Ihr Benutzer kann die Datei /etc/keyd/atmosphera nicht ändern.",
+      "wallpaper": "Das gewählte Hintergrundbild konnte nicht geladen werden.",
+      "unsaved": "Ihre Einstellungen konnten nicht auf die Festplatte geschrieben werden.",
+      "service": "Ein Systemdienst, den die Tastenkombinationen brauchen, ist nicht gestartet.",
+      "unexpected": "Ein unerwarteter Fehler ist aufgetreten. Einzelheiten stehen im Protokoll von Atmosphera."
+    }
+  },
   "bluetooth": {
     "panel": {
       "available-devices": "Verfügbare Geräte",
@@ -572,7 +589,8 @@
     "windows": "Fenster",
     "yes": "Ja",
     "icons": "Icons",
-    "changelog": "Changelog"
+    "changelog": "Changelog",
+    "try-again": "Erneut versuchen"
   },
   "control-center": {
     "power-profile": {
@@ -1984,6 +2002,10 @@
       "disconnected": "Getrennt von '{ssid}'",
       "incorrect-password": "Falsches Passwort",
       "network-not-found": "Netzwerk nicht gefunden"
+    },
+    "bindings": {
+      "not-applied": "Tastenkombinationen nicht angewendet",
+      "kept": "Ihre Auswahl ist gespeichert und wird bei der nächsten Anmeldung erneut versucht. Sie können sie auch unter {place} noch einmal wählen."
     }
   },
   "tooltips": {

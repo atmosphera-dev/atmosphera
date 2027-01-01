@@ -349,6 +349,23 @@
     "time-left": "Hátralévő idő: {time}",
     "time-until-full": "Teljes feltöltésig hátralévő idő: {time}"
   },
+  "bindings": {
+    "status": {
+      "running": "Gyorsbillentyűk alkalmazása...",
+      "slow": "Ez a szokásosnál tovább tart. Kihagyhatod: a többi választásod el van mentve, a gyorsbillentyűket pedig a következő bejelentkezéskor újrapróbáljuk.",
+      "failed": "A gyorsbillentyűket nem sikerült alkalmazni.",
+      "setup-failed": "A választásaidat nem sikerült menteni.",
+      "unapplied": "A kiválasztott gyorsbillentyűk még nincsenek használatban. A következő bejelentkezéskor újrapróbáljuk.",
+      "waiting": "A legutóbbi választásod megvárja, amíg ez megoldódik."
+    },
+    "reason": {
+      "keyd": "A felhasználód nem módosíthatja a(z) /etc/keyd/atmosphera fájlt.",
+      "wallpaper": "A kiválasztott háttérképet nem sikerült betölteni.",
+      "unsaved": "A beállításokat nem sikerült a lemezre írni.",
+      "service": "Nem indult el egy rendszerszolgáltatás, amelyre a gyorsbillentyűknek szükségük van.",
+      "unexpected": "Váratlan hiba történt. A részletek az Atmosphera naplójában vannak."
+    }
+  },
   "bluetooth": {
     "panel": {
       "available-devices": "Elérhető eszközök",
@@ -572,7 +589,8 @@
     "windows": "Ablakok",
     "yes": "Igen",
     "icons": "Icons",
-    "changelog": "Changelog"
+    "changelog": "Changelog",
+    "try-again": "Újrapróbálás"
   },
   "control-center": {
     "power-profile": {
@@ -1984,6 +2002,10 @@
       "disconnected": "Kapcsolat megszakadt a(z) „{ssid}” hálózattal",
       "incorrect-password": "Helytelen jelszó.",
       "network-not-found": "Hálózat nem található"
+    },
+    "bindings": {
+      "not-applied": "A gyorsbillentyűk nincsenek alkalmazva",
+      "kept": "A választásod el van mentve, és a következő bejelentkezéskor újrapróbáljuk. Itt is újra kiválaszthatod: {place}."
     }
   },
   "tooltips": {

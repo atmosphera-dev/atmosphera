@@ -349,6 +349,23 @@
     "time-left": "Återstående tid: {time}",
     "time-until-full": "Tid till full laddning: {time}"
   },
+  "bindings": {
+    "status": {
+      "running": "Kortkommandona aktiveras...",
+      "slow": "Det här tar längre tid än vanligt. Du kan hoppa över det: dina andra val är sparade och kortkommandona provas igen vid nästa inloggning.",
+      "failed": "Kortkommandona kunde inte aktiveras.",
+      "setup-failed": "Dina val kunde inte sparas.",
+      "unapplied": "De valda kortkommandona används inte än. De provas igen vid nästa inloggning.",
+      "waiting": "Ditt senaste val väntar tills det här är löst."
+    },
+    "reason": {
+      "keyd": "Din användare kan inte ändra filen /etc/keyd/atmosphera.",
+      "wallpaper": "Den valda bakgrunden kunde inte läsas in.",
+      "unsaved": "Dina inställningar kunde inte skrivas till disken.",
+      "service": "En systemtjänst som kortkommandona behöver startade inte.",
+      "unexpected": "Något oväntat gick fel. Detaljerna finns i Atmospheras logg."
+    }
+  },
   "bluetooth": {
     "panel": {
       "available-devices": "Tillgängliga enheter",
@@ -572,7 +589,8 @@
     "windows": "Fönster",
     "yes": "Ja",
     "icons": "Icons",
-    "changelog": "Changelog"
+    "changelog": "Changelog",
+    "try-again": "Försök igen"
   },
   "control-center": {
     "power-profile": {
@@ -1984,6 +2002,10 @@
       "disconnected": "Kopplade från '{ssid}'",
       "incorrect-password": "Felaktigt lösenord",
       "network-not-found": "Nätverket hittades inte"
+    },
+    "bindings": {
+      "not-applied": "Kortkommandona är inte aktiverade",
+      "kept": "Ditt val är sparat och provas igen vid nästa inloggning. Du kan också välja det igen i {place}."
     }
   },
   "tooltips": {

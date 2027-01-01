@@ -349,6 +349,23 @@
     "time-left": "Tiempo restante: {time}",
     "time-until-full": "Tiempo hasta carga completa: {time}"
   },
+  "bindings": {
+    "status": {
+      "running": "Aplicando los atajos de teclado...",
+      "slow": "Esto tarda más de lo habitual. Puedes omitirlo: tus demás opciones están guardadas y los atajos se volverán a intentar en el próximo inicio de sesión.",
+      "failed": "No se pudieron aplicar los atajos de teclado.",
+      "setup-failed": "No se pudieron guardar tus opciones.",
+      "unapplied": "Los atajos elegidos aún no están en uso. Se volverán a intentar en el próximo inicio de sesión.",
+      "waiting": "Tu última elección espera hasta que esto se resuelva."
+    },
+    "reason": {
+      "keyd": "Tu usuario no puede modificar el archivo /etc/keyd/atmosphera.",
+      "wallpaper": "No se pudo cargar el fondo de pantalla elegido.",
+      "unsaved": "No se pudieron escribir los ajustes en el disco.",
+      "service": "Un servicio del sistema que necesitan los atajos no se inició.",
+      "unexpected": "Se produjo un error inesperado. Los detalles están en el registro de Atmosphera."
+    }
+  },
   "bluetooth": {
     "panel": {
       "available-devices": "Dispositivos disponibles",
@@ -572,7 +589,8 @@
     "windows": "Ventanas",
     "yes": "Sí",
     "icons": "Icons",
-    "changelog": "Changelog"
+    "changelog": "Changelog",
+    "try-again": "Intentar de nuevo"
   },
   "control-center": {
     "power-profile": {
@@ -1984,6 +2002,10 @@
       "disconnected": "Desconectado de '{ssid}'",
       "incorrect-password": "Contraseña incorrecta",
       "network-not-found": "Red no encontrada"
+    },
+    "bindings": {
+      "not-applied": "Atajos de teclado no aplicados",
+      "kept": "Tu elección está guardada y se volverá a intentar en el próximo inicio de sesión. También puedes elegirla de nuevo en {place}."
     }
   },
   "tooltips": {

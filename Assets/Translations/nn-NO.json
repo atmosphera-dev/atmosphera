@@ -332,6 +332,23 @@
     "time-left": "Tid att: {time}",
     "time-until-full": "Tid til full: {time}"
   },
+  "bindings": {
+    "status": {
+      "running": "Tek i bruk beinknappane...",
+      "slow": "Dette tek lengre tid enn vanleg. Du kan hoppe over det: dei andre vala dine er lagra, og beinknappane blir prøvde igjen ved neste innlogging.",
+      "failed": "Beinknappane kunne ikkje takast i bruk.",
+      "setup-failed": "Vala dine kunne ikkje lagrast.",
+      "unapplied": "Dei valde beinknappane er ikkje i bruk enno. Dei blir prøvde igjen ved neste innlogging.",
+      "waiting": "Det siste valet ditt ventar til dette er løyst."
+    },
+    "reason": {
+      "keyd": "Brukaren din kan ikkje endra fila /etc/keyd/atmosphera.",
+      "wallpaper": "Den valde bakgrunnen kunne ikkje lastast.",
+      "unsaved": "Innstillingane dine kunne ikkje skrivast til disken.",
+      "service": "Ei systemteneste som beinknappane treng, starta ikkje.",
+      "unexpected": "Noko uventa gjekk gale. Detaljane står i loggen til Atmosphera."
+    }
+  },
   "bluetooth": {
     "panel": {
       "available-devices": "Tilgjengelege einingar",
@@ -550,7 +567,8 @@
     "windows": "Vindauge",
     "yes": "Ja",
     "icons": "Icons",
-    "changelog": "Changelog"
+    "changelog": "Changelog",
+    "try-again": "Prøv igjen"
   },
   "control-center": {
     "power-profile": {
@@ -1798,6 +1816,10 @@
       "disconnected": "Kopla frå '{ssid}'",
       "incorrect-password": "Gale passord",
       "network-not-found": "Nettverk ikkje funne"
+    },
+    "bindings": {
+      "not-applied": "Beinknappane er ikkje tekne i bruk",
+      "kept": "Valet ditt er lagra og blir prøvd igjen ved neste innlogging. Du kan òg velja det på nytt i {place}."
     }
   },
   "tooltips": {

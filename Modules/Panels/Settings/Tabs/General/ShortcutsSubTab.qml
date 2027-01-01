@@ -102,9 +102,8 @@ ColumnLayout {
   NBindingsQueueStatus {
     Layout.fillWidth: true
     queueStatus: BindingsService.status
-    retry: function () {
-      BindingsService.retryHead();
-    }
+    reason: BindingsService.reasonText(queueStatus.stage, queueStatus.error)
+    retry: BindingsService.tryAgain
   }
 
   // ——— Input method switching ———

@@ -3,6 +3,7 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import "../../Helpers/BindingsDeployment.js" as BindingsDeployment
+import "../../Helpers/BindingsStatus.js" as BindingsStatus
 import "../../Helpers/OwnedProcess.js" as OwnedProcess
 import qs.Commons
 import qs.Services.Compositor
@@ -32,6 +33,8 @@ Singleton {
   property var _deferredStart: null
   // A withdrawn request whose current step has not ended yet
   property var _leaving: null
+  // The style that is in use, "" while that isn't known
+  property string _applied: ""
 
   readonly property string state: root._state
   readonly property bool isApplying: root._state === "Running"
@@ -55,11 +58,13 @@ Singleton {
       "state": root._state,
       "queueCount": root._queue.length,
       "waitingCount": Math.max(0, root._queue.length - 1),
+      "choiceWaits": root._queue.some((record, index) => index > 0 && record.kind !== "startup"),
       "headRequestId": root.headRequestId,
       "headEnvironment": root.headEnvironment,
       "requestedEnvironment": root._latestChoice,
       "stage": root._phase,
-      "error": root._error
+      "error": root._error,
+      "applied": root._applied === root._storedChoice()
     };
   }
 
@@ -84,6 +89,7 @@ Singleton {
       "resetPath": options && options.resetPath ? JSON.parse(JSON.stringify(options.resetPath)) : null,
       "setupReceipt": null,
       "settingsReceipt": null,
+      "quiet": !!options?.quiet,
       "attemptId": 0,
       "status": "Waiting",
       "error": "",
@@ -103,7 +109,7 @@ Singleton {
     root._initialized = true;
     root._startupRunner = startupRunner;
     Settings.beginManagedBindings();
-    var environment = Settings.data.bindings.environment || "none";
+    var environment = root._storedChoice();
     if (root._serial === 0)
       root._latestChoice = environment;
     var startup = root._record(environment, onComplete, null, "startup");
@@ -211,7 +217,11 @@ Singleton {
   }
 
   function _newestChoice() {
-    return root._newestRequest()?.environment ?? (Settings.data.bindings.environment || "none");
+    return root._newestRequest()?.environment ?? root._storedChoice();
+  }
+
+  function _storedChoice() {
+    return Settings.data.bindings.environment || "none";
   }
 
   // Goes on with the head of the queue, after another one has left it. One that had
@@ -241,7 +251,7 @@ Singleton {
   }
 
   function applyCurrentEnvironment(onComplete) {
-    return root.requestEnvironment(Settings.data.bindings.environment || "none", onComplete);
+    return root.requestEnvironment(root._storedChoice(), onComplete);
   }
 
   function requestStatus(identity) {
@@ -253,6 +263,9 @@ Singleton {
                       "context": record.context,
                       "work": record.work ? JSON.parse(JSON.stringify(record.work)) : null,
                       "status": record.status,
+                      "outstanding": root._outstanding(record),
+                      "setupSaved": !!record.setupReceipt,
+                      "styleSaved": !!record.settingsReceipt,
                       "attemptId": record.attemptId,
                       "error": record.error,
                       "handoff": record.handoff
@@ -268,6 +281,11 @@ Singleton {
     return identity;
   }
 
+  function reasonText(stage, error) {
+    const key = BindingsStatus.reason(stage, error);
+    return key ? I18n.tr(key) : error;
+  }
+
   function _notify(callback, success, error, record, attempt) {
     if (typeof callback !== "function")
       return;
@@ -276,6 +294,14 @@ Singleton {
     } catch (exception) {
       Logger.e("Bindings", "Completion callback failed for request", record.id);
     }
+  }
+
+  // Applies what has failed once more, or a stored style that isn't in use.
+  function tryAgain() {
+    if (root._state === "Stopped")
+      root.retryHead();
+    else
+      root.applyCurrentEnvironment();
   }
 
   function retryHead(onComplete) {
@@ -312,7 +338,7 @@ Singleton {
     var attempt = record.attemptId;
     if (record.kind === "startup") {
       // A later choice can have been saved since this request was made.
-      record.environment = Settings.data.bindings.environment || "none";
+      record.environment = root._storedChoice();
       root._stage(record, attempt, "startup");
       try {
         if (typeof root._startupRunner !== "function") {
@@ -409,12 +435,13 @@ Singleton {
     root._stage(record, attempt, "deploy");
     if (!root._goesOn(record, attempt))
       return;
+    root._applied = "";
     try {
       OwnedProcess.run(root, ["env", "ATMOSPHERA_SETTINGS_FILE=" + Settings.settingsFile, "ATMOSPHERA_SHELL_DIR=" + Quickshell.shellDir, Quickshell.shellDir + "/Scripts/bash/atmosphera", "bindings", "apply", "--environment", record.environment], null, function (result) {
         if (!root._goesOn(record, attempt))
           return;
         if (!result.success) {
-          root._settle(record, attempt, false, "Bindings deployment failed: " + result.error);
+          root._settle(record, attempt, false, BindingsDeployment.problem(result));
           return;
         }
         const zedProblem = BindingsDeployment.zedKeymapProblem(result.stderr);
@@ -469,6 +496,7 @@ Singleton {
       record.status = success ? "Succeeded" : "Stopped";
       if (success) {
         root._queue.shift();
+        root._applied = record.environment;
         if (record.kind !== "startup") {
           Settings.releaseManagedRequest(record.id);
           Settings.releaseManagedRequest(record.saveId);
@@ -488,7 +516,11 @@ Singleton {
       }
       if (!success) {
         Logger.e("Bindings", "Queue stopped at request", terminal.id, terminal.error);
-        ToastService.showError("Bindings queue stopped", terminal.error);
+        if (!record.quiet)
+          ToastService.showError(I18n.tr(BindingsStatus.message({
+                                                                  "state": "Stopped",
+                                                                  "stage": record.stage
+                                                                })), root.reasonText(record.stage, terminal.error));
       }
       root._phase = success ? "" : root._phase;
       root._changed();

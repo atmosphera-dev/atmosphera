@@ -349,6 +349,23 @@
     "time-left": "Temps restant : {time}",
     "time-until-full": "Temps jusqu'à charge complète : {time}"
   },
+  "bindings": {
+    "status": {
+      "running": "Application des raccourcis clavier...",
+      "slow": "Cela prend plus de temps que d'habitude. Vous pouvez passer cette étape : vos autres choix sont enregistrés et les raccourcis seront réessayés à la prochaine connexion.",
+      "failed": "Les raccourcis clavier n'ont pas pu être appliqués.",
+      "setup-failed": "Vos choix n'ont pas pu être enregistrés.",
+      "unapplied": "Les raccourcis choisis ne sont pas encore actifs. Un nouvel essai aura lieu à la prochaine connexion.",
+      "waiting": "Votre dernier choix attend que ce problème soit résolu."
+    },
+    "reason": {
+      "keyd": "Votre utilisateur ne peut pas modifier le fichier /etc/keyd/atmosphera.",
+      "wallpaper": "Le fond d'écran choisi n'a pas pu être chargé.",
+      "unsaved": "Vos paramètres n'ont pas pu être écrits sur le disque.",
+      "service": "Un service système nécessaire aux raccourcis n'a pas démarré.",
+      "unexpected": "Une erreur inattendue s'est produite. Les détails se trouvent dans le journal d'Atmosphera."
+    }
+  },
   "bluetooth": {
     "panel": {
       "available-devices": "Appareils disponibles",
@@ -572,7 +589,8 @@
     "windows": "Fenêtres",
     "yes": "Oui",
     "icons": "Icons",
-    "changelog": "Changelog"
+    "changelog": "Changelog",
+    "try-again": "Réessayer"
   },
   "control-center": {
     "power-profile": {
@@ -1984,6 +2002,10 @@
       "disconnected": "Déconnecté de '{ssid}'",
       "incorrect-password": "Mot de passe incorrect",
       "network-not-found": "Réseau introuvable"
+    },
+    "bindings": {
+      "not-applied": "Raccourcis clavier non appliqués",
+      "kept": "Votre choix est enregistré et sera réessayé à la prochaine connexion. Vous pouvez aussi le refaire dans {place}."
     }
   },
   "tooltips": {

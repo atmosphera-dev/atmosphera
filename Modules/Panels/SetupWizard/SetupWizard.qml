@@ -40,7 +40,26 @@ SmartPanel {
   property int _seenAttempt: 0
   readonly property string submissionContext: "setup-wizard:" + (root.screen ? root.screen.name : "default")
   readonly property var submittedStatus: BindingsService.requestStatus(root._submittedId)
-  readonly property bool workOutstanding: root.submittedStatus && root.submittedStatus.status !== "Succeeded"
+  readonly property bool workOutstanding: root.submittedStatus?.outstanding ?? false
+  readonly property bool failed: root.workOutstanding && BindingsService.state === "Stopped"
+  // Something else has failed before it. The other choices don't wait for that.
+  readonly property bool heldUp: root.failed && root.submittedStatus.status === "Waiting"
+  onHeldUpChanged: {
+    if (root.heldUp)
+      SetupService.saveAhead(root._submittedWork, root._submittedId);
+  }
+  // A system service can take minutes, and the deployment waits without a limit for
+  // other programs that change the session's helpers.
+  property int patience: 20000
+  property bool slow: false
+  readonly property bool busy: root.workOutstanding && !root.failed
+  onBusyChanged: {
+    root.slow = false;
+    if (root.busy)
+      patienceTimer.restart();
+    else
+      patienceTimer.stop();
+  }
 
   signal wallpaperReset
 
@@ -48,7 +67,7 @@ SmartPanel {
     root.suggestedWallpaper = "";
     var existing = BindingsService.latestRequestForContext(root.submissionContext);
     var status = existing ? BindingsService.requestStatus(existing) : null;
-    if (status && status.status !== "Succeeded") {
+    if (status?.outstanding) {
       root._submittedId = existing;
       root._submittedWork = status.work;
       root.selectedBindingEnvironment = status.environment;
@@ -96,25 +115,45 @@ SmartPanel {
     BindingsService.retryHead();
   }
 
-  function completeSetup(skipped = false) {
-    if (root.workOutstanding) {
-      root.retryRetainedHead();
-      return;
-    }
-    const choice = WallpaperSelection.setupChoice(root.selectedWallpaper, root.suggestedWallpaper, !skipped && SetupService.suggestionAllowed());
-    root._seenAttempt = 0;
-    root._submittedWork = {
+  function capturedWork(withSuggestion) {
+    const choice = WallpaperSelection.setupChoice(root.selectedWallpaper, root.suggestedWallpaper, withSuggestion && SetupService.suggestionAllowed());
+    return {
       "scaleRatio": root.selectedScaleRatio,
       "barPosition": root.selectedBarPosition,
       "wallpaperDirectory": root.selectedWallpaperDirectory,
       "wallpaper": choice.path,
       "automaticWallpaper": choice.automatic
     };
+  }
+
+  function completeSetup() {
+    if (root.workOutstanding) {
+      root.retryRetainedHead();
+      return;
+    }
+    root._seenAttempt = 0;
+    root._submittedWork = root.capturedWork(true);
     root._submittedId = BindingsService.requestEnvironment(root.selectedBindingEnvironment, null, {
                                                              "context": root.submissionContext,
                                                              "work": root._submittedWork,
                                                              "prepare": SetupService.prepareCapturedSetup
                                                            });
+  }
+
+  // Leaves the wizard, also after a failure and while a step takes too long.
+  function skipSetup() {
+    const given = root.workOutstanding;
+    const work = given ? root._submittedWork : root.capturedWork(false);
+    SetupService.skip(work, given ? root.submittedStatus.environment : root.selectedBindingEnvironment, given ? root._submittedId : "");
+    root.close();
+  }
+
+  // Back to the steps after a failure. What is chosen then replaces this request.
+  function withdrawRequest() {
+    BindingsService.withdraw(root._submittedId);
+    root._submittedId = "";
+    root._submittedWork = null;
+    root._seenAttempt = 0;
   }
 
   function applyWallpaperSettings() {
@@ -160,6 +199,12 @@ SmartPanel {
     }
   }
 
+  Timer {
+    id: patienceTimer
+    interval: root.patience
+    onTriggered: root.slow = true
+  }
+
   panelContent: Item {
     id: panelContent
 
@@ -175,7 +220,8 @@ SmartPanel {
         Layout.fillWidth: true
         Layout.fillHeight: true
         controlsLocked: root.workOutstanding
-        retryAvailable: root.workOutstanding && BindingsService.state === "Stopped"
+        retryAvailable: root.failed
+        skipAvailable: root.slow
 
         steps: [
           {
@@ -224,14 +270,35 @@ SmartPanel {
           }
         ]
 
-        onFinished: root.completeSetup()
-        onSkipped: root.completeSetup(true)
+        // The buttons can still be pressed while the wizard closes.
+        onFinished: {
+          if (root.interactionActive)
+            root.completeSetup();
+        }
+        onSkipped: {
+          if (root.interactionActive)
+            root.skipSetup();
+        }
+        onWithdrawn: root.withdrawRequest()
       }
-      NBindingsQueueStatus {
+      // As high as its text; where there is no room for that it scrolls.
+      NScrollView {
+        id: statusView
         Layout.fillWidth: true
+        Layout.fillHeight: true
+        Layout.preferredHeight: queueStatus.implicitHeight
+        Layout.maximumHeight: queueStatus.implicitHeight
         visible: root.workOutstanding
-        queueStatus: BindingsService.status
-        retry: root.retryRetainedHead
+        horizontalPolicy: ScrollBar.AlwaysOff
+        contentWidth: availableWidth
+
+        NBindingsQueueStatus {
+          id: queueStatus
+          width: statusView.availableWidth
+          queueStatus: BindingsService.status
+          reason: BindingsService.reasonText(BindingsService.status.stage, BindingsService.status.error)
+          slow: root.slow
+        }
       }
     }
 
