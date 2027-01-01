@@ -1856,9 +1856,16 @@
     "appearance": {
       "subheader": "A sötét mód és a színforrások állítása (háttérkép vagy előre meghatározott)."
     },
+    "bindings": {
+      "subtitle": "Gyorsbillentyű-stílus kiválasztása",
+      "macos-description": "Cmd az alkalmazásokhoz és ablakokhoz, Option a különleges karakterekhez, Ctrl+nyilak az ablakok és munkaterületek közötti váltáshoz. Szükséges hozzá az xremap és az input csoport; az utóbbi minden elindított programnak lehetővé teszi az összes billentyűleütés olvasását."
+    },
     "customize": {
       "header": "Tapasztalat testreszabása",
       "subheader": "A sáv pozíciója, sűrűsége, méretezése és egyebek."
+    },
+    "dock": {
+      "subheader": "A dokk használatának, megjelenésének és viselkedésének beállítása."
     },
     "skip-setup": "Beállítás kihagyása",
     "wallpaper": {

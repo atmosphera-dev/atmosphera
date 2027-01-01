@@ -1856,9 +1856,16 @@
     "appearance": {
       "subheader": "Koyu modu ve renk kaynaklarını (duvar kağıdı veya önceden tanımlanmış) seçin."
     },
+    "bindings": {
+      "subtitle": "Bir klavye kısayolu stili seçin",
+      "macos-description": "Uygulamalar ve pencereler için Cmd, özel karakterler için Option, pencereler ve çalışma alanları arasında geçiş için Ctrl+ok tuşları. xremap ve input grubu gerekir; bu grup, çalıştırdığınız her programın tüm tuş vuruşlarınızı okumasına izin verir."
+    },
     "customize": {
       "header": "Deneyiminizi özelleştirin",
       "subheader": "Araç çubuğu konumunu, yoğunluğunu, ölçeğini ve daha fazlasını ayarlayın."
+    },
+    "dock": {
+      "subheader": "Dock’u kullanıp kullanmayacağınızı, nasıl görüneceğini ve nasıl davranacağını seçin."
     },
     "skip-setup": "Kurulumu Atla",
     "wallpaper": {

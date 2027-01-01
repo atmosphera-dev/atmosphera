@@ -1856,9 +1856,16 @@
     "appearance": {
       "subheader": "Wählen Sie den Dunkelmodus und Farbquellen (Hintergrundbild oder vordefiniert)."
     },
+    "bindings": {
+      "subtitle": "Wählen Sie einen Stil für Tastenkombinationen",
+      "macos-description": "Cmd für Apps und Fenster, Option für Sonderzeichen, Strg+Pfeiltasten zum Wechseln zwischen Fenstern und Arbeitsflächen. Benötigt xremap und die Gruppe input, durch die jedes Programm, das Sie ausführen, alle Ihre Tastatureingaben lesen kann."
+    },
     "customize": {
       "header": "Erlebnis anpassen",
       "subheader": "Leistenposition, Dichte, Skalierung und mehr einstellen."
+    },
+    "dock": {
+      "subheader": "Wählen Sie, ob Sie das Dock verwenden möchten und wie es aussieht und sich verhält."
     },
     "skip-setup": "Einrichtung überspringen",
     "wallpaper": {

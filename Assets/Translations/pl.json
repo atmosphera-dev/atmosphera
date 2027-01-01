@@ -1856,9 +1856,16 @@
     "appearance": {
       "subheader": "Wybierz tryb ciemny i źródła kolorów (tapeta lub predefiniowane)."
     },
+    "bindings": {
+      "subtitle": "Wybierz styl skrótów klawiszowych",
+      "macos-description": "Cmd do aplikacji i okien, Option do znaków specjalnych, Ctrl+strzałki do przechodzenia między oknami i obszarami roboczymi. Wymaga xremap i grupy input, która pozwala każdemu uruchomionemu programowi odczytywać wszystkie naciśnięcia klawiszy."
+    },
     "customize": {
       "header": "Dostosuj swoje doświadczenie",
       "subheader": "Dostosuj pozycję paska, zagęszczenie, skalowanie i inne."
+    },
+    "dock": {
+      "subheader": "Wybierz, czy chcesz używać doku oraz jak ma wyglądać i działać."
     },
     "skip-setup": "Pomiń konfigurację",
     "wallpaper": {

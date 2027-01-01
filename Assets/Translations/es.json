@@ -1856,9 +1856,16 @@
     "appearance": {
       "subheader": "Elige el modo oscuro y las fuentes de color (fondo de pantalla o predefinidas)."
     },
+    "bindings": {
+      "subtitle": "Elige un estilo de atajos de teclado",
+      "macos-description": "Cmd para aplicaciones y ventanas, Option para caracteres especiales, Ctrl+flechas para moverte entre ventanas y espacios de trabajo. Requiere xremap y el grupo input, que permite que cualquier programa que ejecutes lea todas tus pulsaciones de teclas."
+    },
     "customize": {
       "header": "Personaliza tu experiencia",
       "subheader": "Ajusta la posición de la barra, densidad, escala y más."
+    },
+    "dock": {
+      "subheader": "Elige si quieres usar el dock y cómo se ve y se comporta."
     },
     "skip-setup": "Omitir la configuración",
     "wallpaper": {

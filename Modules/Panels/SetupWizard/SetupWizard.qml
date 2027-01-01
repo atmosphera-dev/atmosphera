@@ -218,7 +218,7 @@ SmartPanel {
           {
             "icon": "device-desktop",
             "label": I18n.tr("panels.dock.title"),
-            "description": I18n.tr("panels.dock.monitors-desc"),
+            "description": I18n.tr("setup.dock.subheader"),
             "resetKey": "dock",
             "content": dockContent
           }

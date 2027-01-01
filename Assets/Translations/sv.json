@@ -1856,9 +1856,16 @@
     "appearance": {
       "subheader": "Välj mörkt läge och färgkällor (bakgrundsbild eller fördefinierade)."
     },
+    "bindings": {
+      "subtitle": "Välj en stil för kortkommandon",
+      "macos-description": "Cmd för appar och fönster, Option för specialtecken, Ctrl+piltangenter för att växla mellan fönster och arbetsytor. Kräver xremap och gruppen input, som låter varje program du kör läsa alla dina tangenttryckningar."
+    },
     "customize": {
       "header": "Anpassa din upplevelse",
       "subheader": "Justera fältets position, densitet, skalning och mer."
+    },
+    "dock": {
+      "subheader": "Välj om du vill använda dockningsstationen och hur den ser ut och beter sig."
     },
     "skip-setup": "Hoppa över inställningar",
     "wallpaper": {

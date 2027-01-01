@@ -1508,9 +1508,16 @@
     "appearance": {
       "subheader": "Moda tarî û çavkaniyên rengan hilbijêre (wallpaper an pêşdiyarkirî)."
     },
+    "bindings": {
+      "subtitle": "Şêwazeke kurteriyan hilbijêre",
+      "macos-description": "Cmd ji bo sepan û pencereyan, Option ji bo tîpên taybet, Ctrl+tîr ji bo çûyîna di navbera pencere û cihên kar de. xremap û koma input pêwîst in; ev kom dihêle ku her bernameya ku tu dimeşînî hemû bişkokên ku tu lê didî bixwîne."
+    },
     "customize": {
       "header": "Xweserkirina ezmûna xwe bike",
       "subheader": "Rewşa bar, dendikbûn, pîvan û hwd. eyar bike."
+    },
+    "dock": {
+      "subheader": "Hilbijêre ka tu dixwazî dockê bi kar bînî û ew çawa xuya bike û tevbigere."
     },
     "skip-setup": "Sazkirinê Derbas Bike",
     "wallpaper": {

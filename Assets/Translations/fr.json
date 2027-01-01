@@ -1856,9 +1856,16 @@
     "appearance": {
       "subheader": "Choisissez le mode sombre et les sources de couleur (fond d'écran ou prédéfinies)."
     },
+    "bindings": {
+      "subtitle": "Choisissez un style de raccourcis clavier",
+      "macos-description": "Cmd pour les applications et les fenêtres, Option pour les caractères spéciaux, Ctrl+flèches pour passer d'une fenêtre ou d'un espace de travail à l'autre. Nécessite xremap et le groupe input, qui permet à chaque programme que vous lancez de lire toutes vos frappes au clavier."
+    },
     "customize": {
       "header": "Personnaliser votre expérience",
       "subheader": "Ajustez la position de la barre, la densité, l'échelle et plus encore."
+    },
+    "dock": {
+      "subheader": "Choisissez si vous voulez utiliser le dock, ainsi que son apparence et son comportement."
     },
     "skip-setup": "Ignorer la configuration",
     "wallpaper": {

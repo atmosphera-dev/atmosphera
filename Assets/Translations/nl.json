@@ -1856,9 +1856,16 @@
     "appearance": {
       "subheader": "Kies donkere modus en kleurbronnen (achtergrond of voorgedefinieerd)."
     },
+    "bindings": {
+      "subtitle": "Kies een stijl voor sneltoetsen",
+      "macos-description": "Cmd voor apps en vensters, Option voor speciale tekens, Ctrl+pijltjestoetsen om tussen vensters en werkruimten te wisselen. Vereist xremap en de groep input, waardoor elk programma dat je uitvoert al je toetsaanslagen kan lezen."
+    },
     "customize": {
       "header": "Pas je ervaring aan",
       "subheader": "Pas balkpositie, dichtheid, schaal en meer aan."
+    },
+    "dock": {
+      "subheader": "Kies of je de dock wilt gebruiken en hoe deze eruitziet en zich gedraagt."
     },
     "skip-setup": "Setup overslaan",
     "wallpaper": {

@@ -1857,9 +1857,16 @@
     "appearance": {
       "subheader": "Choose Dark Mode and colour sources (wallpaper or predefined)."
     },
+    "bindings": {
+      "subtitle": "Choose a shortcut style",
+      "macos-description": "Cmd for apps and windows, Option for special characters, Ctrl+arrows to move between windows and workspaces. Needs xremap and the input group, which lets every program you run read all your keystrokes."
+    },
     "customize": {
       "header": "Customise your experience",
       "subheader": "Adjust bar position, density, scaling and more."
+    },
+    "dock": {
+      "subheader": "Choose whether to use the dock, and how it looks and behaves."
     },
     "skip-setup": "Skip Setup",
     "wallpaper": {

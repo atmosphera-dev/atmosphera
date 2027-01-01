@@ -1856,9 +1856,16 @@
     "appearance": {
       "subheader": "Scegli la modalità scura e le sorgenti colore (sfondo o predefinite)."
     },
+    "bindings": {
+      "subtitle": "Scegli uno stile di scorciatoie",
+      "macos-description": "Cmd per app e finestre, Option per i caratteri speciali, Ctrl+frecce per spostarti tra finestre e workspace. Richiede xremap e il gruppo input, che permette a ogni programma che avvii di leggere tutti i tasti che premi."
+    },
     "customize": {
       "header": "Personalizza la tua esperienza",
       "subheader": "Regola posizione barra, densità, scala e altro."
+    },
+    "dock": {
+      "subheader": "Scegli se usare il dock, che aspetto ha e come si comporta."
     },
     "skip-setup": "Salta configurazione",
     "wallpaper": {

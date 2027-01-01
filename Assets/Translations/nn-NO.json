@@ -1680,9 +1680,16 @@
     "appearance": {
       "subheader": "Vel mørkemodus og fargekjelder (bakgrunnsbilete eller eigendefinert)."
     },
+    "bindings": {
+      "subtitle": "Vel ein stil for beinknappar",
+      "macos-description": "Cmd for appar og vindaugo, Option for særteikn, Ctrl+piltastar for å byta mellom vindaugo og arbeidsrom. Krev xremap og gruppa input, som lèt kvart program du køyrer lesa alle tastetrykka dine."
+    },
     "customize": {
       "header": "Skreddersy opplevinga di",
       "subheader": "Endra kvar oppgåvelina er, tettleik, skalering og meir."
+    },
+    "dock": {
+      "subheader": "Vel om du vil bruka festepunktet, og korleis det ser ut og ter seg."
     },
     "skip-setup": "Hopp over oppsett",
     "wallpaper": {

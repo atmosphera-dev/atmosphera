@@ -1856,9 +1856,16 @@
     "appearance": {
       "subheader": "Vyberte tmavý režim a zdroje barev (tapeta nebo předdefinované)."
     },
+    "bindings": {
+      "subtitle": "Vyberte styl klávesových zkratek",
+      "macos-description": "Cmd pro aplikace a okna, Option pro speciální znaky, Ctrl+šipky pro přechod mezi okny a pracovními plochami. Vyžaduje xremap a skupinu input, která každému spuštěnému programu umožňuje číst všechny vaše stisky kláves."
+    },
     "customize": {
       "header": "Přizpůsobte si zážitek",
       "subheader": "Upravte pozici lišty, hustotu, škálování a další."
+    },
+    "dock": {
+      "subheader": "Vyberte, zda chcete dock používat a jak má vypadat a chovat se."
     },
     "skip-setup": "Přeskočit nastavení",
     "wallpaper": {

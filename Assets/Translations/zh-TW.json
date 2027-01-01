@@ -1856,9 +1856,16 @@
     "appearance": {
       "subheader": "選擇深色模式和顏色來源（桌布或預設）。"
     },
+    "bindings": {
+      "subtitle": "選擇快捷鍵風格",
+      "macos-description": "Cmd 用於程式和視窗，Option 用於輸入特殊字元，Ctrl+方向鍵用於在視窗和工作區之間移動。需要 xremap 和 input 群組；加入該群組後，你執行的每個程式都能讀取你的所有按鍵。"
+    },
     "customize": {
       "header": "客製你的使用體驗",
       "subheader": "調整工具列的位置, 密度, 比例等等"
+    },
+    "dock": {
+      "subheader": "選擇是否使用 Dock，以及它的外觀及行為"
     },
     "skip-setup": "跳過設定",
     "wallpaper": {

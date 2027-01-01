@@ -1856,9 +1856,16 @@
     "appearance": {
       "subheader": "Escolha o modo escuro e as fontes de cor (papel de parede ou predefinidas)."
     },
+    "bindings": {
+      "subtitle": "Escolha um estilo de atalhos de teclado",
+      "macos-description": "Cmd para aplicativos e janelas, Option para caracteres especiais, Ctrl+setas para alternar entre janelas e áreas de trabalho. Requer o xremap e o grupo input, que permite que qualquer programa que você execute leia todas as teclas que você digita."
+    },
     "customize": {
       "header": "Personalizar a sua experiência",
       "subheader": "Ajuste a posição da barra, densidade, escala e mais."
+    },
+    "dock": {
+      "subheader": "Escolha se quer usar o dock e como será sua aparência e seu comportamento."
     },
     "skip-setup": "Ignorar configuração",
     "wallpaper": {

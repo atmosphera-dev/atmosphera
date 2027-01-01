@@ -1856,9 +1856,16 @@
     "appearance": {
       "subheader": "选择深色模式和颜色来源（壁纸或预设）。"
     },
+    "bindings": {
+      "subtitle": "选择快捷键风格",
+      "macos-description": "Cmd 用于应用和窗口，Option 用于输入特殊字符，Ctrl+方向键用于在窗口和工作区之间移动。需要 xremap 和 input 用户组；加入该组后，你运行的每个程序都能读取你的所有按键。"
+    },
     "customize": {
       "header": "自定义体验",
       "subheader": "调整状态栏位置、密度、缩放等。"
+    },
+    "dock": {
+      "subheader": "选择是否使用 Dock 栏，以及它的外观和行为。"
     },
     "skip-setup": "跳过设置",
     "wallpaper": {

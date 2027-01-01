@@ -1856,9 +1856,16 @@
     "appearance": {
       "subheader": "Chọn Chế độ tối và nguồn màu (hình nền hoặc cài đặt sẵn)."
     },
+    "bindings": {
+      "subtitle": "Chọn kiểu phím tắt",
+      "macos-description": "Cmd cho ứng dụng và cửa sổ, Option cho ký tự đặc biệt, Ctrl+phím mũi tên để di chuyển giữa các cửa sổ và không gian làm việc. Cần có xremap và nhóm input, nhóm này cho phép mọi chương trình bạn chạy đọc tất cả các phím bạn nhấn."
+    },
     "customize": {
       "header": "Tùy chỉnh trải nghiệm của bạn",
       "subheader": "Điều chỉnh vị trí, mật độ, tỉ lệ của Thanh Bar và nhiều hơn nữa."
+    },
+    "dock": {
+      "subheader": "Chọn có dùng Dock hay không, cũng như giao diện và hành vi của Dock."
     },
     "skip-setup": "Bỏ qua thiết lập",
     "wallpaper": {
