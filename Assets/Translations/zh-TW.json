@@ -1844,7 +1844,7 @@
     },
     "bindings": {
       "subtitle": "選擇快捷鍵風格",
-      "macos-description": "Cmd 用於程式和視窗，Option 用於輸入特殊字元，Ctrl+方向鍵用於在視窗和工作區之間移動。需要 xremap 和 input 群組；加入該群組後，你執行的每個程式都能讀取你的所有按鍵。"
+      "macos-description": "Cmd 用於程式和視窗，Option 用於輸入特殊字元，Ctrl+方向鍵用於在視窗和工作區之間移動（niri）。需要 xremap 和 input 群組；加入該群組後，你執行的每個程式都能讀取你的所有按鍵。"
     },
     "customize": {
       "header": "客製你的使用體驗",

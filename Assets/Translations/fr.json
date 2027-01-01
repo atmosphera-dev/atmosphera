@@ -1844,7 +1844,7 @@
     },
     "bindings": {
       "subtitle": "Choisissez un style de raccourcis clavier",
-      "macos-description": "Cmd pour les applications et les fenêtres, Option pour les caractères spéciaux, Ctrl+flèches pour passer d'une fenêtre ou d'un espace de travail à l'autre. Nécessite xremap et le groupe input, qui permet à chaque programme que vous lancez de lire toutes vos frappes au clavier."
+      "macos-description": "Cmd pour les applications et les fenêtres, Option pour les caractères spéciaux, Ctrl+flèches pour passer d'une fenêtre ou d'un espace de travail à l'autre (niri). Nécessite xremap et le groupe input, qui permet à chaque programme que vous lancez de lire toutes vos frappes au clavier."
     },
     "customize": {
       "header": "Personnaliser votre expérience",

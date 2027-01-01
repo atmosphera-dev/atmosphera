@@ -1844,7 +1844,7 @@
     },
     "bindings": {
       "subtitle": "Kies een stijl voor sneltoetsen",
-      "macos-description": "Cmd voor apps en vensters, Option voor speciale tekens, Ctrl+pijltjestoetsen om tussen vensters en werkruimten te wisselen. Vereist xremap en de groep input, waardoor elk programma dat je uitvoert al je toetsaanslagen kan lezen."
+      "macos-description": "Cmd voor apps en vensters, Option voor speciale tekens, Ctrl+pijltjestoetsen om tussen vensters en werkruimten te wisselen (niri). Vereist xremap en de groep input, waardoor elk programma dat je uitvoert al je toetsaanslagen kan lezen."
     },
     "customize": {
       "header": "Pas je ervaring aan",

@@ -1844,7 +1844,7 @@
     },
     "bindings": {
       "subtitle": "Vyberte styl klávesových zkratek",
-      "macos-description": "Cmd pro aplikace a okna, Option pro speciální znaky, Ctrl+šipky pro přechod mezi okny a pracovními plochami. Vyžaduje xremap a skupinu input, která každému spuštěnému programu umožňuje číst všechny vaše stisky kláves."
+      "macos-description": "Cmd pro aplikace a okna, Option pro speciální znaky, Ctrl+šipky pro přechod mezi okny a pracovními plochami (niri). Vyžaduje xremap a skupinu input, která každému spuštěnému programu umožňuje číst všechny vaše stisky kláves."
     },
     "customize": {
       "header": "Přizpůsobte si zážitek",

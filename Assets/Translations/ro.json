@@ -1844,7 +1844,7 @@
     },
     "bindings": {
       "subtitle": "Alege un stil de scurtături de tastatură",
-      "macos-description": "Cmd pentru aplicații și ferestre, Option pentru caractere speciale, Ctrl+săgeți pentru a trece între ferestre și spații de lucru. Necesită xremap și grupul input, care permite fiecărui program pe care îl rulezi să citească toate tastele apăsate."
+      "macos-description": "Cmd pentru aplicații și ferestre, Option pentru caractere speciale, Ctrl+săgeți pentru a trece între ferestre și spații de lucru (niri). Necesită xremap și grupul input, care permite fiecărui program pe care îl rulezi să citească toate tastele apăsate."
     },
     "customize": {
       "header": "Personalizează-ți experiența",

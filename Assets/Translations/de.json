@@ -1844,7 +1844,7 @@
     },
     "bindings": {
       "subtitle": "Wählen Sie einen Stil für Tastenkombinationen",
-      "macos-description": "Cmd für Apps und Fenster, Option für Sonderzeichen, Strg+Pfeiltasten zum Wechseln zwischen Fenstern und Arbeitsflächen. Benötigt xremap und die Gruppe input, durch die jedes Programm, das Sie ausführen, alle Ihre Tastatureingaben lesen kann."
+      "macos-description": "Cmd für Apps und Fenster, Option für Sonderzeichen, Strg+Pfeiltasten zum Wechseln zwischen Fenstern und Arbeitsflächen (niri). Benötigt xremap und die Gruppe input, durch die jedes Programm, das Sie ausführen, alle Ihre Tastatureingaben lesen kann."
     },
     "customize": {
       "header": "Erlebnis anpassen",

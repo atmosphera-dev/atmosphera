@@ -1844,7 +1844,7 @@
     },
     "bindings": {
       "subtitle": "Gyorsbillentyű-stílus kiválasztása",
-      "macos-description": "Cmd az alkalmazásokhoz és ablakokhoz, Option a különleges karakterekhez, Ctrl+nyilak az ablakok és munkaterületek közötti váltáshoz. Szükséges hozzá az xremap és az input csoport; az utóbbi minden elindított programnak lehetővé teszi az összes billentyűleütés olvasását."
+      "macos-description": "Cmd az alkalmazásokhoz és ablakokhoz, Option a különleges karakterekhez, Ctrl+nyilak az ablakok és munkaterületek közötti váltáshoz (niri). Szükséges hozzá az xremap és az input csoport; az utóbbi minden elindított programnak lehetővé teszi az összes billentyűleütés olvasását."
     },
     "customize": {
       "header": "Tapasztalat testreszabása",

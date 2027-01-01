@@ -1844,7 +1844,7 @@
     },
     "bindings": {
       "subtitle": "Escolha um estilo de atalhos de teclado",
-      "macos-description": "Cmd para aplicativos e janelas, Option para caracteres especiais, Ctrl+setas para alternar entre janelas e áreas de trabalho. Requer o xremap e o grupo input, que permite que qualquer programa que você execute leia todas as teclas que você digita."
+      "macos-description": "Cmd para aplicativos e janelas, Option para caracteres especiais, Ctrl+setas para alternar entre janelas e áreas de trabalho (niri). Requer o xremap e o grupo input, que permite que qualquer programa que você execute leia todas as teclas que você digita."
     },
     "customize": {
       "header": "Personalizar a sua experiência",

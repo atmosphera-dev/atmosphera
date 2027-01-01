@@ -1844,7 +1844,7 @@
     },
     "bindings": {
       "subtitle": "Välj en stil för kortkommandon",
-      "macos-description": "Cmd för appar och fönster, Option för specialtecken, Ctrl+piltangenter för att växla mellan fönster och arbetsytor. Kräver xremap och gruppen input, som låter varje program du kör läsa alla dina tangenttryckningar."
+      "macos-description": "Cmd för appar och fönster, Option för specialtecken, Ctrl+piltangenter för att växla mellan fönster och arbetsytor (niri). Kräver xremap och gruppen input, som låter varje program du kör läsa alla dina tangenttryckningar."
     },
     "customize": {
       "header": "Anpassa din upplevelse",

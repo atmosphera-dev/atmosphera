@@ -1844,7 +1844,7 @@
     },
     "bindings": {
       "subtitle": "Chọn kiểu phím tắt",
-      "macos-description": "Cmd cho ứng dụng và cửa sổ, Option cho ký tự đặc biệt, Ctrl+phím mũi tên để di chuyển giữa các cửa sổ và không gian làm việc. Cần có xremap và nhóm input, nhóm này cho phép mọi chương trình bạn chạy đọc tất cả các phím bạn nhấn."
+      "macos-description": "Cmd cho ứng dụng và cửa sổ, Option cho ký tự đặc biệt, Ctrl+phím mũi tên để di chuyển giữa các cửa sổ và không gian làm việc (niri). Cần có xremap và nhóm input, nhóm này cho phép mọi chương trình bạn chạy đọc tất cả các phím bạn nhấn."
     },
     "customize": {
       "header": "Tùy chỉnh trải nghiệm của bạn",

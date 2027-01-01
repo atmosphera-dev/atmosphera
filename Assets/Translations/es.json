@@ -1844,7 +1844,7 @@
     },
     "bindings": {
       "subtitle": "Elige un estilo de atajos de teclado",
-      "macos-description": "Cmd para aplicaciones y ventanas, Option para caracteres especiales, Ctrl+flechas para moverte entre ventanas y espacios de trabajo. Requiere xremap y el grupo input, que permite que cualquier programa que ejecutes lea todas tus pulsaciones de teclas."
+      "macos-description": "Cmd para aplicaciones y ventanas, Option para caracteres especiales, Ctrl+flechas para moverte entre ventanas y espacios de trabajo (niri). Requiere xremap y el grupo input, que permite que cualquier programa que ejecutes lea todas tus pulsaciones de teclas."
     },
     "customize": {
       "header": "Personaliza tu experiencia",

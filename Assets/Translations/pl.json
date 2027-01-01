@@ -1844,7 +1844,7 @@
     },
     "bindings": {
       "subtitle": "Wybierz styl skrótów klawiszowych",
-      "macos-description": "Cmd do aplikacji i okien, Option do znaków specjalnych, Ctrl+strzałki do przechodzenia między oknami i obszarami roboczymi. Wymaga xremap i grupy input, która pozwala każdemu uruchomionemu programowi odczytywać wszystkie naciśnięcia klawiszy."
+      "macos-description": "Cmd do aplikacji i okien, Option do znaków specjalnych, Ctrl+strzałki do przechodzenia między oknami i obszarami roboczymi (niri). Wymaga xremap i grupy input, która pozwala każdemu uruchomionemu programowi odczytywać wszystkie naciśnięcia klawiszy."
     },
     "customize": {
       "header": "Dostosuj swoje doświadczenie",

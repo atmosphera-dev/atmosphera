@@ -1845,7 +1845,7 @@
     },
     "bindings": {
       "subtitle": "Choose a shortcut style",
-      "macos-description": "Cmd for apps and windows, Option for special characters, Ctrl+arrows to move between windows and workspaces. Needs xremap and the input group, which lets every program you run read all your keystrokes."
+      "macos-description": "Cmd for apps and windows, Option for special characters, Ctrl+arrows to move between windows and workspaces (niri). Needs xremap and the input group, which lets every program you run read all your keystrokes."
     },
     "customize": {
       "header": "Customise your experience",

@@ -1844,7 +1844,7 @@
     },
     "bindings": {
       "subtitle": "选择快捷键风格",
-      "macos-description": "Cmd 用于应用和窗口，Option 用于输入特殊字符，Ctrl+方向键用于在窗口和工作区之间移动。需要 xremap 和 input 用户组；加入该组后，你运行的每个程序都能读取你的所有按键。"
+      "macos-description": "Cmd 用于应用和窗口，Option 用于输入特殊字符，Ctrl+方向键用于在窗口和工作区之间移动（niri）。需要 xremap 和 input 用户组；加入该组后，你运行的每个程序都能读取你的所有按键。"
     },
     "customize": {
       "header": "自定义体验",

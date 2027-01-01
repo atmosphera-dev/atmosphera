@@ -1844,7 +1844,7 @@
     },
     "bindings": {
       "subtitle": "Bir klavye kısayolu stili seçin",
-      "macos-description": "Uygulamalar ve pencereler için Cmd, özel karakterler için Option, pencereler ve çalışma alanları arasında geçiş için Ctrl+ok tuşları. xremap ve input grubu gerekir; bu grup, çalıştırdığınız her programın tüm tuş vuruşlarınızı okumasına izin verir."
+      "macos-description": "Uygulamalar ve pencereler için Cmd, özel karakterler için Option, pencereler ve çalışma alanları arasında geçiş için Ctrl+ok tuşları (niri). xremap ve input grubu gerekir; bu grup, çalıştırdığınız her programın tüm tuş vuruşlarınızı okumasına izin verir."
     },
     "customize": {
       "header": "Deneyiminizi özelleştirin",
