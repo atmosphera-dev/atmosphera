@@ -369,12 +369,9 @@ ColumnLayout {
     Layout.alignment: Qt.AlignHCenter
     spacing: Style.marginXL
 
-    // Atmosphera logo: the brand glyph shipped in the shell's icon set
-    AtmoIcon {
-      icon: Icon.atmosphera
-      pointSize: 72
-      color: AtmoColor.mPrimary
-      Layout.alignment: Qt.AlignBottom
+    AtmoLogo {
+      size: Math.round(107 * Style.uiScaleRatio)
+      Layout.alignment: Qt.AlignVCenter
       rotation: Settings.isDebug ? 180 : 0
 
       Behavior on rotation {

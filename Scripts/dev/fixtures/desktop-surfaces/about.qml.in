@@ -1,0 +1,65 @@
+  PanelWindow {
+    screen: shellRoot.surfaceScreen
+    implicitWidth: 680
+    implicitHeight: 550
+    Loader {
+      id: surfaceAbout
+      anchors.fill: parent
+      active: Settings.isLoaded
+      sourceComponent: VersionSubTab {}
+    }
+  }
+
+  // What is drawn beside the name, and takes the clicks.
+  function emblem() {
+    return _find(surfaceAbout.item, item => item.debugTapCount !== undefined);
+  }
+
+  function clicks(count) {
+    return Array(count).fill(() => _click(_pointerArea(emblem()), Qt.LeftButton));
+  }
+
+  function surfacesReady() {
+    return !!emblem() && emblem().width > 0;
+  }
+
+  function surfaceSteps() {
+    const debug = () => [Settings.isDebug, emblem().rotation];
+    return [
+      {
+        name: "Settings > About shows the logo",
+        actual: () => {
+          const logo = _find(emblem(), child => child.imageState !== undefined);
+          return [logo.source.split("/Assets/")[1], logo.imageState, logo.visible && logo.width > 0 && logo.height > 0];
+        },
+        expected: ["Logo/atmosphera-round.png", "ready", true]
+      },
+      {
+        name: "it stands beside the middle of the name and versions",
+        actual: () => {
+          const logo = emblem(), block = logo.parent.children[1];
+          return [logo.width === logo.height, logo.x + logo.width < block.x, Math.abs(logo.y + logo.height / 2 - block.y - block.height / 2) <= 1];
+        },
+        expected: [true, true, true]
+      },
+      {
+        name: "seven clicks on it change nothing",
+        act: clicks(7),
+        settle: 10,
+        actual: debug,
+        expected: [false, 0]
+      },
+      {
+        name: "the eighth switches debug mode on, and it turns upside down",
+        act: clicks(1),
+        actual: debug,
+        expected: [true, 180]
+      },
+      {
+        name: "eight more switch it off, and it turns back",
+        act: clicks(8),
+        actual: debug,
+        expected: [false, 0]
+      }
+    ];
+  }
