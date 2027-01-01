@@ -4,7 +4,7 @@ import deploy_probe
 from qml_tree import TreeTest
 
 SCENARIOS = ('wellSkip', 'failedSkip', 'failedBack', 'failedAgain', 'failedLater', 'startFailed', 'startHangs', 'foreignFailed', 'foreignFailsLater',
-             'slow', 'wallpaperGone', 'unsaved', 'reopened', 'plainWords')
+             'slow', 'wallpaperGone', 'wallpaperGoneAhead', 'suggestionGoneAhead', 'unsaved', 'reopened', 'plainWords')
 RULES = r'''
   Component.onCompleted: {
     const on = (state, more) => Status.message(Object.assign({state: state}, more), false);

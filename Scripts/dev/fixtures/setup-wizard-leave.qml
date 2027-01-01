@@ -296,6 +296,47 @@ ShellRoot {
     });
   }
 
+  // The wizard's request waits behind one that fails, so its settings are saved ahead.
+  // Then the other one is solved, and the preparation of the wizard's own runs.
+  function heldUp(choose: var, next: var): void {
+    openedToFail(() => {
+      const other = probe.request("foreign", "none");
+      probe.waitFor("the other request fails", () => BindingsService.state === "Stopped", () => {
+        choose();
+        finishSetup();
+        probe.waitFor("bar and scale are saved ahead", () => SetupService._savedAhead[wizard._submittedId] === true, () => probe.sh("rm fail", () => {
+          press("common.try-again");
+          probe.waitFor("the other one is solved", () => probe.status(other) === "Succeeded", next);
+        }));
+      });
+    });
+  }
+
+  // A picked wallpaper that can't be read fails then as well.
+  function wallpaperGoneAhead(): void {
+    heldUp(() => wizard.selectedWallpaper = "/nowhere/picture.png", () => {
+      probe.waitFor("the wizard's own request ends", () => failed() || closed(), () => {
+        probe.expect("with the wallpaper as the reason", [closed(), wizard.submittedStatus?.error, probe.deploys()], [false, "setup-wallpaper-unavailable", ["start none", "end none", "start none", "end none"]]);
+        press("setup.skip-setup");
+        probe.waitFor("it closes", closed, () => probe.waitFor("the others stay saved", () => saved("macos"), probe.finish));
+      });
+    });
+  }
+
+  // A suggested one doesn't.
+  function suggestionGoneAhead(): void {
+    ImageCacheService.init();
+    WallpaperService.init();
+    heldUp(() => {
+      wizard.selectedWallpaper = "";
+      wizard.suggestedWallpaper = "/nowhere/picture.png";
+      probe.expect("it is submitted as a suggestion", [wizard.capturedWork(true).wallpaper, wizard.capturedWork(true).automaticWallpaper], ["/nowhere/picture.png", true]);
+    }, () => probe.waitFor("the wizard finishes without it", () => closed() && probe.atRest(), () => {
+      probe.expect("saved and applied", [choices(), BindingsService.status.applied], [["bottom", 1.1, "macos"], true]);
+      probe.finish();
+    }));
+  }
+
   // The settings can't be written. The wizard closes, and says so.
   function unsaved(): void {
     opened(() => probe.lockSettings(() => {

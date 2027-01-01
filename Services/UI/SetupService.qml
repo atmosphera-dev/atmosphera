@@ -14,7 +14,8 @@ import qs.Services.UI
 Singleton {
   id: root
 
-  // Requests whose other choices were saved while they still waited
+  // Requests whose settings were saved while they still waited. That says nothing
+  // about their wallpaper.
   property var _savedAhead: ({})
   property int _serial: 0
   // The shortcut request of a setup that was skipped, while it can still fail
@@ -27,12 +28,6 @@ Singleton {
   }
 
   function prepareCapturedSetup(work, complete, requestId) {
-    if (root._savedAhead[requestId]) {
-      complete({
-                 status: "saved"
-               });
-      return;
-    }
     // Only a wallpaper the user picked can hold up the shared queue.
     root._applyWallpaper(work, function (error) {
       if (error && !work.automaticWallpaper) {
@@ -44,7 +39,12 @@ Singleton {
       }
       if (error)
         Logger.w("SetupService", "Setup goes on without the suggested wallpaper:", error.code, error.reason || "");
-      root._save(work, complete, requestId);
+      if (root._savedAhead[requestId])
+        complete({
+                   status: "saved"
+                 });
+      else
+        root._save(work, complete, requestId);
     });
   }
 
