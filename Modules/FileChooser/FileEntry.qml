@@ -32,7 +32,7 @@ Rectangle {
   property Component fileAccessory: null
   property real fileAccessoryWidth: 0
   readonly property bool renaming: !!operations && operations.renamePath === path
-  readonly property var iconDescriptor: FileTypes.artwork(name, directory, path)
+  readonly property var iconDescriptor: FileTypes.artwork(name, directory, directory ? path : "")
   readonly property var columnGeometry: listMode && visual.item ? visual.item.geometry : []
   readonly property var thumbnailState: visual.item ? visual.item.thumbnailState : ({})
   signal pressed(int modifiers)

@@ -95,6 +95,7 @@ def main():
     probe = shell / "filechooser-units.qml"
     probe_text = (source / "Scripts/dev/fixtures/filechooser-units.qml").read_text().replace('"../../../Helpers/', '"Helpers/').replace('"../../../Services/', '"Services/')
     probe_text = probe_text.replace('"filechooser-preview-samples.js"', '"Scripts/dev/fixtures/filechooser-preview-samples.js"')
+    probe_text = probe_text.replace('"../../../Modules/', '"Modules/')
     for name in ("filechooser-icon-cases.js", "filechooser-listing.js", "filechooser-locations.js", "filechooser-extensions.js", "filechooser-navigation.js", "filechooser-paths.js", "filechooser-path-layout.js", "filechooser-bar-layout.js", "filechooser-questions.js", "filechooser-preview-layout.js", "filechooser-empty-menu.js", "filechooser-overlay.js", "filechooser-operations.js", "filechooser-operation-files.js", "filechooser-views.js", "filechooser-places.js"):
         probe_text = probe_text.replace('"' + name + '"', '"Scripts/dev/fixtures/' + name + '"')
     probe.write_text(shell_settings((source / "shell.qml").read_text(), probe_text))

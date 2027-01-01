@@ -5,6 +5,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import "FileChooserLayout.js" as ChooserLayout
 import "FileEmptyState.js" as EmptyState
+import "FileScroll.js" as FileScroll
 import qs.Commons
 import qs.Services.Files
 import qs.Widgets
@@ -105,6 +106,11 @@ FocusScope {
   onCompactRowsChanged: _preferredLane = -1
   property bool _movingCursor: false
   readonly property var activeView: request.viewMode === "list" ? list : grid
+  readonly property var shownRange: FileScroll.shownRange(compact ? activeView.contentX - activeView.originX : activeView.contentY - activeView.originY, compact ? activeView.width : activeView.height, compact ? grid.cellWidth : request.viewMode === "list" ? rowHeight : grid.cellHeight, compact ? compactRows : request.viewMode === "list" ? 1 : columns,
+                                                          request.browser.count)
+  readonly property int firstShown: shownRange.first
+  readonly property int lastShown: shownRange.last
+  readonly property bool picturesActive: !request.settled && settings.thumbnails && activeView.visible
   readonly property int pageStep: compact ? compactRows * Math.max(1, Math.floor(grid.width / grid.cellWidth)) : Math.max(1, Math.floor((request.viewMode === "list" ? list.height : grid.height) / (request.viewMode === "list" ? rowHeight : tileSize))) * (request.viewMode === "list" ? 1 : columns)
   readonly property var cursorItem: {
     void request.browser.listingRevision;
@@ -160,9 +166,18 @@ FocusScope {
   }
     function thumbnailState() {
     return {
-    tiles: activeEntries(activeView).filter(item => item.thumbnailActive).map(item => item.thumbnailState),
-    entries: activeEntries(activeView).map(item => item.thumbnailState)
+    tiles: activeEntries(activeView).filter(item => item.thumbnailActive).map(thumbnailEntryState),
+    entries: activeEntries(activeView).map(thumbnailEntryState)
   };
+  }
+    function thumbnailEntryState(item) {
+    var rect = item.mapToItem(activeView, 0, 0, item.width, item.height);
+    return Object.assign({}, item.thumbnailState, {
+    index: item.index,
+    firstShown: firstShown,
+    lastShown: lastShown,
+    visibleInViewport: rect.x < activeView.width && rect.x + rect.width > 0 && rect.y < activeView.height && rect.y + rect.height > 0
+  });
   }
 
     function scrollState() {
@@ -643,7 +658,7 @@ FocusScope {
     fileAccessoryWidth: root.fileAccessoryWidth
     iconSize: root.iconSize
     operations: root.fileActions
-    thumbnailActive: !root.request.settled && root.settings.thumbnails && !inPool && visible && grid.visible && x + width > grid.contentX && x < grid.contentX + grid.width && y + height > grid.contentY && y < grid.contentY + grid.height
+    thumbnailActive: root.picturesActive && !inPool && index >= root.firstShown && index <= root.lastShown
     onPressed: modifiers => {
     root.focusNavigation();
     root.request.selection.click(index, modifiers);
@@ -691,7 +706,7 @@ FocusScope {
     fileAccessoryWidth: root.fileAccessoryWidth
     iconSize: root.iconSize
     columnWidths: listHeaders.widths
-    thumbnailActive: !root.request.settled && root.settings.thumbnails && !inPool && visible && list.visible && y + height > list.contentY && y < list.contentY + list.height
+    thumbnailActive: root.picturesActive && !inPool && index >= root.firstShown && index <= root.lastShown
     operations: root.fileActions
     selected: root.request.selection.selectedPaths.includes(path)
     selectable: directory === (root.request.selection.selectable === "folders")

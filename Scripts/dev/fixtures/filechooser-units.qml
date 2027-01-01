@@ -5,6 +5,7 @@ import QtTest
 import Quickshell
 import Quickshell.Io
 import "../../../Helpers/PortalPaths.js" as PortalPaths
+import "../../../Modules/FileChooser/FileScroll.js" as FileScroll
 import "../../../Services/Files/FileOperationState.js" as OperationState
 import "../../../Services/Files/FilePaths.js" as LocalPaths
 import "filechooser-bar-layout.js" as BarLayoutCases
@@ -49,6 +50,70 @@ ShellRoot {
   property bool appearingArmed: false
   property bool appearedAfterCheck: false
   property var favoriteActions: []
+  property var descriptorSample: null
+  Component {
+    id: descriptorComponent
+    FileEntry {
+      name: "before.txt"
+      path: "/before.txt"
+      directory: false
+      bytes: 0
+      modified: 0
+      property int descriptorChanges: 0
+      onIconDescriptorChanged: descriptorChanges++
+    }
+  }
+  function buildScrollWorkTests() {
+    step(() => true, function () {
+      same("scroll.range-grid-start", FileScroll.shownRange(0, 200, 100, 4, 100), {
+             first: 0,
+             last: 11
+           });
+      same("scroll.range-grid-middle", FileScroll.shownRange(250, 200, 100, 4, 100), {
+             first: 4,
+             last: 23
+           });
+      same("scroll.range-grid-end", FileScroll.shownRange(2300, 200, 100, 4, 100), {
+             first: 88,
+             last: 99
+           });
+      same("scroll.range-short", FileScroll.shownRange(0, 200, 100, 4, 2), {
+             first: 0,
+             last: 1
+           });
+      same("scroll.range-compact", FileScroll.shownRange(500 - 100, 600, 200, 3, 100), {
+             first: 3,
+             last: 17
+           });
+      same("scroll.range-list", FileScroll.shownRange(100, 200, 50, 1, 100), {
+             first: 1,
+             last: 6
+           });
+      same("scroll.range-empty", FileScroll.shownRange(0, 200, 100, 4, 0), {
+             first: 0,
+             last: -1
+           });
+      descriptorSample = descriptorComponent.createObject(favoriteWindow.contentItem);
+      descriptorSample.descriptorChanges = 0;
+      descriptorSample.name = "after.png";
+    });
+    step(() => descriptorSample.iconDescriptor.type === "image", function () {
+      descriptorSample.path = "/after.png";
+    });
+    step(() => true, function () {
+      same("icons.one-descriptor-per-file", descriptorSample.descriptorChanges, 1);
+      descriptorSample.directory = true;
+    });
+    step(() => descriptorSample.iconDescriptor.type === "folder", function () {
+      descriptorSample.descriptorChanges = 0;
+      descriptorSample.path = "/different-folder";
+    });
+    step(() => true, function () {
+      same("icons.folder-reads-path", descriptorSample.descriptorChanges, 1);
+      descriptorSample.destroy();
+      descriptorSample = null;
+    });
+  }
   FloatingWindow {
     id: favoriteWindow
     visible: favoriteSample.active
@@ -2412,6 +2477,7 @@ print(count)
     }
 
     function buildTests() {
+      buildScrollWorkTests();
       buildPreviewSampleTests();
       buildLookReviewTests();
       same("listing.readiness", [listingReady(null), listingReady({

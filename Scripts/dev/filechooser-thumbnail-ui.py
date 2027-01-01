@@ -39,7 +39,7 @@ def main():
     fixtures.mkdir()
     videos = fixtures / "Coast surveys"
     videos.mkdir()
-    for index in range(30):
+    for index in range(60):
         subprocess.run(["timeout", "12", "ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i",
                         f"testsrc2=size=320x180:rate=8:duration=1,hue=h={index * 11}",
                         "-c:v", "libx264", "-threads", "1", "-pix_fmt", "yuv420p", str(videos / f"Coast {index + 1:02}.mp4")], check=True, timeout=15)
@@ -90,8 +90,10 @@ def main():
         # concrete thumbnail state before asserting about decoding or pixels.
         return wait(lambda s: s["ready"] and s["nativeActive"] and s["focus"] == "listing"
                     and bool(s["thumbnails"]["tiles"]) and all("ready" in t for t in s["thumbnails"]["tiles"]))
+    def visible_tiles(s):
+        return [tile for tile in s["thumbnails"]["tiles"] if tile["visibleInViewport"]]
     def visible_ready(s):
-        tiles = s["thumbnails"]["tiles"]
+        tiles = visible_tiles(s)
         return bool(tiles) and all(tile["ready"] and tile["opacity"] == 1 if not tile["path"].endswith("00 Corrupt.mp4") else not tile["ready"] for tile in tiles)
     def capture(name):
         command(["grim", evidence / (name + ".png")])
@@ -102,7 +104,7 @@ def main():
     try:
         wait(lambda s: s["ready"], 60)
         s = open_videos()
-        check("31-files-listed-before-decoding-finishes", s["count"] == 31 and any(not t["ready"] for t in s["thumbnails"]["tiles"]))
+        check("61-files-listed-before-decoding-finishes", s["count"] == 61 and any(not t["ready"] for t in visible_tiles(s)))
         capture("F7-icons")
         key(102)
         wait(lambda s: any(t["ready"] for t in s["thumbnails"]["tiles"]) and any(not t["ready"] and not t["path"].endswith("00 Corrupt.mp4") for t in s["thumbnails"]["tiles"]))
@@ -133,14 +135,15 @@ def main():
         check("play-badges-inside-painted-frames", all(abs(t["playGeometry"]["right"] - t["playGeometry"]["frameWidth"]) < .5
               and abs(t["playGeometry"]["bottom"] - t["playGeometry"]["frameHeight"]) < .5 for t in first_visible["thumbnails"]["tiles"] if t["ready"]))
         check("corrupt-file-keeps-icon", any(t["path"].endswith("00 Corrupt.mp4") and t["unavailable"] and t["reveal"] == 0 and t["fallbackOpacity"] == 1 for t in first_visible["thumbnails"]["tiles"]))
-        check("only-visible-work", 0 < sum(map(bool, decoded("request").values())) < 30, decoded("request"))
+        entries = first_visible["thumbnails"]["entries"]
+        check("only-buffered-range-work", all(not t["source"] for t in entries if t["index"] < t["firstShown"] or t["index"] > t["lastShown"]), entries)
         for _ in range(12):
             key(108)
             wait(visible_ready)
         key(107)
         wait(visible_ready)
         # A clip that left the view early may be asked for again, but its frame is only made once.
-        check("all-30-video-frames-decoded-once", all(count == 1 for count in decoded().values()), decoded())
+        check("all-60-video-frames-decoded-once", all(count == 1 for count in decoded().values()), decoded())
         key(1)
         wait(lambda s: s["settled"])
         before_reopen = decoded("request")
