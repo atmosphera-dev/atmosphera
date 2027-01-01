@@ -66,6 +66,10 @@ its `shell.qml` can be read and that `qs` is on `PATH`, and only then stops the
 running one. The name means the installation `atmosphera run` would start. It
 also refuses the installed shell while Developer Mode is mounted over another
 tree. This doesn't prove that the next shell loads.
+With Developer Mode on, every start checks that its overlay was mounted over the
+installed files as they are now. After an update, a reinstall or a downgrade it
+mounts anew, and the edits stay. If a program still uses the old overlay, the
+system shell starts in Safe Mode and names the folder that is in use.
 A development-tree switch carrying the same `ShellId` stays
 inside Atmosphera and does not restore niri's base config. The switcher waits
 for the departing process as well as name release before starting its successor.
