@@ -246,5 +246,14 @@
   },
   "panels": {
     "wallpaper": {}
+  },
+  "setup": {
+    "bindings": {
+      "subtitle": "Kjos ein stil åt snøggtastar",
+      "macos-description": "Cmd åt nøytende og rutor, Option åt særteikn, Ctrl+piltastar til å skifta millom rutor og arbeidsrom (niri). Krev xremap og flokken input, som let kvart eit nøytende du køyrer lesa alle tastetrykki dine."
+    },
+    "dock": {
+      "subheader": "Kjos um du vil nytta festet, og korleis det ser ut og ter seg."
+    }
   }
 }

@@ -737,26 +737,13 @@
   },
   "panels": {
     "about": {
-      "become-supporter": "サポーターになる",
       "changelog-on-startup": "アップデート時に変更履歴を表示",
       "changelog-on-startup-desc": "Atmospheraが更新されたときに、自動的に変更履歴を表示する。",
-      "contributors-description": "{count}人の<b>素晴らしい</b>コントリビューターに感謝！",
-      "contributors-description-plural": "{count}人の<b>素晴らしい</b>コントリビューターに感謝！",
       "copy-info": "情報をコピー",
       "debug-disabled": "デバッグモードが無効になりました",
       "debug-enabled": "デバッグモードが有効です",
       "info-copied": "クリップボードにコピーしました",
       "atmosphera-available": "利用可能:",
-      "atmosphera-desc": "Wayland のために丁寧に作り込まれた、Quickshell 製の洗練されたミニマルなデスクトップシェル。",
-      "atmosphera-git-commit": "Git コミット：",
-      "atmosphera-installed-version": "現在のバージョン：",
-      "atmosphera-latest-version": "最新のバージョン：",
-      "atmosphera-qs-version": "Noctalia QS バージョン:",
-      "atmosphera-title": "Atmosphera shell",
-      "privacy-policy": "プライバシーポリシー",
-      "support": "支援する",
-      "supporters-desc": "素晴らしいサポーターに心からの感謝を！",
-      "supporters-desc-plural": "<b>{count}名の素晴らしい</b>サポーターの皆様に心より感謝いたします！",
       "system-board": "マザーボード:",
       "system-cpu": "CPU：",
       "system-disk": "ディスク：",
@@ -764,7 +751,6 @@
       "system-host": "ホスト：",
       "system-install-hint": "fastfetch をインストールしてシステム情報を表示する",
       "system-kernel": "カーネル：",
-      "system-loading": "システム情報を読み込み中...",
       "system-memory": "メモリ：",
       "system-monitor": "モニター：",
       "system-not-installed": "fastfetch がインストールされていません",
@@ -1856,9 +1842,16 @@
     "appearance": {
       "subheader": "ダークモードと色のソース（壁紙または事前定義）を選択します。"
     },
+    "bindings": {
+      "subtitle": "ショートカットキーのスタイルを選択",
+      "macos-description": "Cmd はアプリとウィンドウの操作、Option は特殊文字の入力、Ctrl+矢印キーはウィンドウ間やワークスペース間の移動に使います（niri）。xremap と input グループが必要です。このグループに入ると、実行するすべてのプログラムがあなたのキー入力をすべて読み取れるようになります。"
+    },
     "customize": {
       "header": "自分好みにカスタマイズ",
       "subheader": "バーの位置や密度、インターフェースのスケールなどを調整します。"
+    },
+    "dock": {
+      "subheader": "ドックを使用するかどうかと、その外観や動作を選択します。"
     },
     "skip-setup": "セットアップをスキップ",
     "wallpaper": {
@@ -1871,12 +1864,10 @@
       "no-dir": "壁紙フォルダが選択されていません",
       "no-valid": "有効な画像ファイルが見つかりませんでした：{dir}",
       "none-in-dir": "ディレクトリに壁紙が見つかりませんでした",
-      "preview-error": "画像を読み込めませんでした",
       "select-prompt": "以下から壁紙を選択します",
       "subheader": "美しい背景で雰囲気を演出しましょう。"
     },
     "welcome": "ようこそ",
-    "welcome-note": "まずは基本設定から始めましょう。詳細なオプションは「設定」にあります。",
     "welcome-subtitle": "デスクトップをあなただけのものにしましょう",
     "welcome-title": "Atmospheraへようこそ！"
   },

@@ -654,24 +654,14 @@
   },
   "panels": {
     "about": {
-      "contributors-description": "Silav ji {count} beşkdarên me yên <b>gewre</b> re!",
-      "contributors-description-plural": "Spas ji {count} beşdarên me yên <b>ecêb</b>!",
       "copy-info": "Zanyariyan jê bigire",
       "info-copied": "Agahî li clipboardê hat kopîkirin",
-      "atmosphera-desc": "Şêlekek sermaseyê ya spehî û mînîmal ku bi baldarî ji bo Waylandê hatiye çêkirin, bi Quickshellê hatiye avakirin.",
-      "atmosphera-git-commit": "Pêşkêşkirina Git:",
-      "atmosphera-installed-version": "Guhertoya sazkirî:",
-      "atmosphera-latest-version": "Guhertoya herî dawî:",
-      "atmosphera-title": "Atmosphera qalik",
-      "privacy-policy": "Siyaseta nepenîtiyê",
-      "support": "Piştgiriya me bike",
       "system-cpu": "YKN:",
       "system-disk": "Dîsk:",
       "system-gpu": "YKG:",
       "system-host": "Host:",
       "system-install-hint": "Fastfetch saz bike da ku agahiyên pergalê bibîne",
       "system-kernel": "Kernel:",
-      "system-loading": "Agahiyên pergalê bar dikin...",
       "system-memory": "Bîr:",
       "system-monitor": "Dîmender:",
       "system-not-installed": "fastfetch nehatiye sazkirin",
@@ -1508,9 +1498,16 @@
     "appearance": {
       "subheader": "Moda tarî û çavkaniyên rengan hilbijêre (wallpaper an pêşdiyarkirî)."
     },
+    "bindings": {
+      "subtitle": "Şêwazeke kurteriyan hilbijêre",
+      "macos-description": "Cmd ji bo sepan û pencereyan, Option ji bo tîpên taybet, Ctrl+tîr ji bo çûyîna di navbera pencere û cihên kar de (niri). xremap û koma input pêwîst in; ev kom dihêle ku her bernameya ku tu dimeşînî hemû bişkokên ku tu lê didî bixwîne."
+    },
     "customize": {
       "header": "Xweserkirina ezmûna xwe bike",
       "subheader": "Rewşa bar, dendikbûn, pîvan û hwd. eyar bike."
+    },
+    "dock": {
+      "subheader": "Hilbijêre ka tu dixwazî dockê bi kar bînî û ew çawa xuya bike û tevbigere."
     },
     "skip-setup": "Sazkirinê Derbas Bike",
     "wallpaper": {
@@ -1523,11 +1520,9 @@
       "no-dir": "Tuwalxaneyek dîwêr nehatiye hilbijartin",
       "no-valid": "Di {dir} de pelên wêneyan ên derbasdar nehatin dîtin",
       "none-in-dir": "Di wê peldankê de tu dîwarên dîwaran nehatin dîtin",
-      "preview-error": "Wêne barkirin têk çû",
       "select-prompt": "Wêneyekî dîwarê jêrîn hilbijêre",
       "subheader": "Bi dîmenek xweşik hestê saz bike."
     },
-    "welcome-note": "Tenê çend bingehîn ji bo ku hûn dest pê bikin — vebijarkên tevahî di mîhengan de ne",
     "welcome-subtitle": "Werin em sermaseya we bêhempa bikin",
     "welcome-title": "Bi xêr hatî Atmosphera!"
   },

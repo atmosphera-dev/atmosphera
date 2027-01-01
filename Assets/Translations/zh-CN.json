@@ -737,26 +737,13 @@
   },
   "panels": {
     "about": {
-      "become-supporter": "成为支持者",
       "changelog-on-startup": "更新时显示更新日志",
       "changelog-on-startup-desc": "Atmosphera 更新时自动显示更新日志。",
-      "contributors-description": "向我们 {count} 位<b>超棒的</b>贡献者致敬！",
-      "contributors-description-plural": "向我们 {count} 位<b>超棒的</b>贡献者致敬！",
       "copy-info": "复制信息",
       "debug-disabled": "调试模式已禁用",
       "debug-enabled": "调试模式已启用",
       "info-copied": "信息已复制到剪贴板",
       "atmosphera-available": "可用:",
-      "atmosphera-desc": "一款为 Wayland 精心打造的时尚简约桌面 shell，基于 Quickshell 构建。",
-      "atmosphera-git-commit": "Git 提交:",
-      "atmosphera-installed-version": "已安装版本：",
-      "atmosphera-latest-version": "最新版本：",
-      "atmosphera-qs-version": "Noctalia QS 版本:",
-      "atmosphera-title": "Atmosphera shell",
-      "privacy-policy": "隐私政策",
-      "support": "支持我们",
-      "supporters-desc": "非常感谢我们出色的支持者！",
-      "supporters-desc-plural": "非常感谢我们的<b>{count}位出色</b>支持者！",
       "system-board": "主板:",
       "system-cpu": "中央处理器：",
       "system-disk": "磁盘：",
@@ -764,7 +751,6 @@
       "system-host": "设备型号：",
       "system-install-hint": "安装 fastfetch 以查看系统信息",
       "system-kernel": "内核：",
-      "system-loading": "正在加载系统信息...",
       "system-memory": "内存：",
       "system-monitor": "监视器：",
       "system-not-installed": "未安装 fastfetch",
@@ -1856,9 +1842,16 @@
     "appearance": {
       "subheader": "选择深色模式和颜色来源（壁纸或预设）。"
     },
+    "bindings": {
+      "subtitle": "选择快捷键风格",
+      "macos-description": "Cmd 用于应用和窗口，Option 用于输入特殊字符，Ctrl+方向键用于在窗口和工作区之间移动（niri）。需要 xremap 和 input 用户组；加入该组后，你运行的每个程序都能读取你的所有按键。"
+    },
     "customize": {
       "header": "自定义体验",
       "subheader": "调整状态栏位置、密度、缩放等。"
+    },
+    "dock": {
+      "subheader": "选择是否使用 Dock 栏，以及它的外观和行为。"
     },
     "skip-setup": "跳过设置",
     "wallpaper": {
@@ -1871,12 +1864,10 @@
       "no-dir": "未选择壁纸目录",
       "no-valid": "在 {dir} 中未找到有效图片文件",
       "none-in-dir": "目录中未找到壁纸",
-      "preview-error": "图片加载失败",
       "select-prompt": "在下方选择一张壁纸",
       "subheader": "用精美壁纸营造氛围。"
     },
     "welcome": "欢迎",
-    "welcome-note": "先进行一些基础设置——更多选项可在“设置”中找到",
     "welcome-subtitle": "让我们一起打造独一无二的桌面",
     "welcome-title": "欢迎来到 Atmosphera！"
   },

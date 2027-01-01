@@ -737,26 +737,13 @@
   },
   "panels": {
     "about": {
-      "become-supporter": "Werde Unterstützer",
       "changelog-on-startup": "Änderungsprotokoll bei Update anzeigen",
       "changelog-on-startup-desc": "Automatisch den Changelog anzeigen, wenn Atmosphera aktualisiert wird.",
-      "contributors-description": "Ein Dankeschön an unseren {count} <b>großartigen</b> Mitwirkenden!",
-      "contributors-description-plural": "Ein Dankeschön an unsere {count} <b>großartigen</b> Mitwirkenden!",
       "copy-info": "Informationen kopieren",
       "debug-disabled": "Debug-Modus deaktiviert",
       "debug-enabled": "Debug-Modus aktiviert",
       "info-copied": "Info in die Zwischenablage kopiert",
       "atmosphera-available": "Verfügbar:",
-      "atmosphera-desc": "Eine elegante und minimalistische Desktop-Shell, sorgfältig für Wayland entwickelt, gebaut mit Quickshell.",
-      "atmosphera-git-commit": "Git-Commit:",
-      "atmosphera-installed-version": "Installierte Version:",
-      "atmosphera-latest-version": "Neueste Version:",
-      "atmosphera-qs-version": "Noctalia QS Version:",
-      "atmosphera-title": "Atmosphera Shell",
-      "privacy-policy": "Datenschutzbestimmungen",
-      "support": "Unterstütze uns",
-      "supporters-desc": "Ein riesiges Dankeschön an unseren großartigen Unterstützer!",
-      "supporters-desc-plural": "Ein riesiges Dankeschön an unsere <b>{count} großartigen</b> Unterstützer!",
       "system-board": "Motherboard:",
       "system-cpu": "CPU:",
       "system-disk": "Festplatte:",
@@ -764,7 +751,6 @@
       "system-host": "Host:",
       "system-install-hint": "Installieren Sie fastfetch, um Systeminformationen anzuzeigen",
       "system-kernel": "Kernel:",
-      "system-loading": "Systeminformationen werden geladen...",
       "system-memory": "Speicher:",
       "system-monitor": "Monitor:",
       "system-not-installed": "fastfetch ist nicht installiert",
@@ -1856,9 +1842,16 @@
     "appearance": {
       "subheader": "Wählen Sie den Dunkelmodus und Farbquellen (Hintergrundbild oder vordefiniert)."
     },
+    "bindings": {
+      "subtitle": "Wählen Sie einen Stil für Tastenkombinationen",
+      "macos-description": "Cmd für Apps und Fenster, Option für Sonderzeichen, Strg+Pfeiltasten zum Wechseln zwischen Fenstern und Arbeitsflächen (niri). Benötigt xremap und die Gruppe input, durch die jedes Programm, das Sie ausführen, alle Ihre Tastatureingaben lesen kann."
+    },
     "customize": {
       "header": "Erlebnis anpassen",
       "subheader": "Leistenposition, Dichte, Skalierung und mehr einstellen."
+    },
+    "dock": {
+      "subheader": "Wählen Sie, ob Sie das Dock verwenden möchten und wie es aussieht und sich verhält."
     },
     "skip-setup": "Einrichtung überspringen",
     "wallpaper": {
@@ -1871,12 +1864,10 @@
       "no-dir": "Kein Hintergrundbild-Verzeichnis ausgewählt",
       "no-valid": "Keine gültigen Bilddateien gefunden in: {dir}",
       "none-in-dir": "Keine Hintergrundbilder im Verzeichnis gefunden",
-      "preview-error": "Bild konnte nicht geladen werden",
       "select-prompt": "Wählen Sie unten ein Hintergrundbild",
       "subheader": "Bestimmen Sie die Stimmung mit einem schönen Hintergrund."
     },
     "welcome": "Willkommen",
-    "welcome-note": "Nur ein paar Grundeinstellungen — alle Optionen befinden sich in den Einstellungen",
     "welcome-subtitle": "Gestalten wir Ihren Desktop einzigartig",
     "welcome-title": "Willkommen bei Atmosphera!"
   },

@@ -737,26 +737,13 @@
   },
   "panels": {
     "about": {
-      "become-supporter": "Legyél támogató",
       "changelog-on-startup": "Változási napló megjelenítése frissítéskor",
       "changelog-on-startup-desc": "Automatikusan jelenítse meg a változási naplót, amikor a Atmosphera frissül.",
-      "contributors-description": "Köszönet a(z) {count} <b>fantasztikus</b> közreműködőnknek!",
-      "contributors-description-plural": "Köszönet a(z) {count} <b>fantasztikus</b> közreműködőnknek!",
       "copy-info": "Információk másolása",
       "debug-disabled": "Hibakeresési mód letiltva",
       "debug-enabled": "Hibakeresési mód engedélyezve",
       "info-copied": "Információ a vágólapra másolva",
       "atmosphera-available": "Elérhető:",
-      "atmosphera-desc": "Egy elegáns és minimalista asztali felület, Waylandra tervezve, Quickshell-en alapulva.",
-      "atmosphera-git-commit": "Git commit:",
-      "atmosphera-installed-version": "Telepített verzió:",
-      "atmosphera-latest-version": "Legújabb verzió:",
-      "atmosphera-qs-version": "Noctalia QS verzió:",
-      "atmosphera-title": "Atmosphera shell",
-      "privacy-policy": "Adatvédelmi irányelvek",
-      "support": "Támogass minket",
-      "supporters-desc": "Hatalmas köszönet csodálatos támogatóinknak!",
-      "supporters-desc-plural": "Hatalmas köszönet a <b>{count} csodálatos</b> támogatóinknak!",
       "system-board": "Alaplap:",
       "system-cpu": "CPU:",
       "system-disk": "Lemez:",
@@ -764,7 +751,6 @@
       "system-host": "Gépnév:",
       "system-install-hint": "Telepítsd a fastfetch programot a rendszerinformációk megtekintéséhez",
       "system-kernel": "Kernel:",
-      "system-loading": "Rendszerinformációk betöltése…",
       "system-memory": "Memória:",
       "system-monitor": "Monitor:",
       "system-not-installed": "A fastfetch nincs telepítve",
@@ -1856,9 +1842,16 @@
     "appearance": {
       "subheader": "A sötét mód és a színforrások állítása (háttérkép vagy előre meghatározott)."
     },
+    "bindings": {
+      "subtitle": "Gyorsbillentyű-stílus kiválasztása",
+      "macos-description": "Cmd az alkalmazásokhoz és ablakokhoz, Option a különleges karakterekhez, Ctrl+nyilak az ablakok és munkaterületek közötti váltáshoz (niri). Szükséges hozzá az xremap és az input csoport; az utóbbi minden elindított programnak lehetővé teszi az összes billentyűleütés olvasását."
+    },
     "customize": {
       "header": "Tapasztalat testreszabása",
       "subheader": "A sáv pozíciója, sűrűsége, méretezése és egyebek."
+    },
+    "dock": {
+      "subheader": "A dokk használatának, megjelenésének és viselkedésének beállítása."
     },
     "skip-setup": "Beállítás kihagyása",
     "wallpaper": {
@@ -1871,12 +1864,10 @@
       "no-dir": "Nincs kiválasztott háttérkép könyvtár",
       "no-valid": "Nincsenek érvényes képfájlok a következőben: {dir}",
       "none-in-dir": "Nincs háttérkép a könyvtárban",
-      "preview-error": "A kép betöltése sikertelen",
       "select-prompt": "Válassz egy háttérképet alább",
       "subheader": "Teremts hangulatot egy gyönyörű háttérrel."
     },
     "welcome": "Üdvözlünk",
-    "welcome-note": "Csak néhány alapvető dolog az induláshoz — a teljes beállítási lehetőség a beállításokban található",
     "welcome-subtitle": "Tegyük egyedivé az asztalod",
     "welcome-title": "Üdvözöl a Atmosphera!"
   },

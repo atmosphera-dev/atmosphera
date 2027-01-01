@@ -737,26 +737,13 @@
   },
   "panels": {
     "about": {
-      "become-supporter": "Trở thành người ủng hộ",
       "changelog-on-startup": "Hiển thị nhật ký thay đổi khi cập nhật",
       "changelog-on-startup-desc": "Tự động hiển thị nhật ký thay đổi khi Atmosphera được cập nhật",
-      "contributors-description": "Lời cảm ơn đến {count} <b>người đóng góp tuyệt vời</b> của chúng tôi!",
-      "contributors-description-plural": "Xin gửi lời cảm ơn đến {count} người đóng góp <b>tuyệt vời</b> của chúng tôi!",
       "copy-info": "Sao chép thông tin",
       "debug-disabled": "Chế độ gỡ lỗi đã tắt",
       "debug-enabled": "Chế độ gỡ lỗi đã bật",
       "info-copied": "Thông tin đã sao chép vào bảng tạm",
       "atmosphera-available": "Khả dụng:",
-      "atmosphera-desc": "Một giao diện desktop gọn gàng và tối giản, được chế tác tỉ mỉ dành cho Wayland, xây dựng bằng Quickshell.",
-      "atmosphera-git-commit": "Git commit:",
-      "atmosphera-installed-version": "Phiên bản đã cài đặt:",
-      "atmosphera-latest-version": "Phiên bản mới nhất:",
-      "atmosphera-qs-version": "Noctalia QS phiên bản:",
-      "atmosphera-title": "Giao diện Atmosphera",
-      "privacy-policy": "Chính sách quyền riêng tư",
-      "support": "Ủng hộ chúng tôi",
-      "supporters-desc": "Xin chân thành cảm ơn người ủng hộ tuyệt vời của chúng tôi!",
-      "supporters-desc-plural": "Cảm ơn rất nhiều tới <b>{count}</b> người ủng hộ tuyệt vời của chúng tôi!",
       "system-board": "Bảng:",
       "system-cpu": "CPU:",
       "system-disk": "Ổ đĩa:",
@@ -764,7 +751,6 @@
       "system-host": "Máy chủ:",
       "system-install-hint": "Cài đặt fastfetch để xem thông tin hệ thống",
       "system-kernel": "Nhân:",
-      "system-loading": "Đang tải thông tin hệ thống...",
       "system-memory": "Bộ nhớ:",
       "system-monitor": "Màn hình:",
       "system-not-installed": "fastfetch chưa được cài đặt",
@@ -1856,9 +1842,16 @@
     "appearance": {
       "subheader": "Chọn Chế độ tối và nguồn màu (hình nền hoặc cài đặt sẵn)."
     },
+    "bindings": {
+      "subtitle": "Chọn kiểu phím tắt",
+      "macos-description": "Cmd cho ứng dụng và cửa sổ, Option cho ký tự đặc biệt, Ctrl+phím mũi tên để di chuyển giữa các cửa sổ và không gian làm việc (niri). Cần có xremap và nhóm input, nhóm này cho phép mọi chương trình bạn chạy đọc tất cả các phím bạn nhấn."
+    },
     "customize": {
       "header": "Tùy chỉnh trải nghiệm của bạn",
       "subheader": "Điều chỉnh vị trí, mật độ, tỉ lệ của Thanh Bar và nhiều hơn nữa."
+    },
+    "dock": {
+      "subheader": "Chọn có dùng Dock hay không, cũng như giao diện và hành vi của Dock."
     },
     "skip-setup": "Bỏ qua thiết lập",
     "wallpaper": {
@@ -1871,12 +1864,10 @@
       "no-dir": "Chưa chọn thư mục hình nền",
       "no-valid": "Không tìm thấy tệp hình ảnh hợp lệ trong: {dir}",
       "none-in-dir": "Không tìm thấy hình nền nào trong thư mục",
-      "preview-error": "Không thể tải hình ảnh",
       "select-prompt": "Chọn một hình nền bên dưới",
       "subheader": "Tạo không khí với một hình nền đẹp."
     },
     "welcome": "Chào mừng",
-    "welcome-note": "Chỉ một vài điều cơ bản để bạn bắt đầu — các tùy chọn đầy đủ nằm trong cài đặt",
     "welcome-subtitle": "Hãy cùng cá nhân hóa màn hình của bạn một cách độc đáo.",
     "welcome-title": "Chào mừng đến với Atmosphera!"
   },

@@ -15,7 +15,6 @@ REPAIRED = [
     ('nn-NO', 'battery.time-until-full', {'time': 'T1'}),
     ('pl', 'panels.plugins.updating', {}),
     ('pl', 'tooltips.move-to-section', {'section': 'S1'}),
-    ('pt', 'panels.about.contributors-description', {'count': 'C1'}),
     ('ro', 'toast.power-profile.profile-name', {'profile': 'P1'}),
     ('sv', 'panels.color-scheme.download-success-description', {'scheme': 'S1'}),
     ('sv', 'panels.indicator.default-value', {'value': 'V1'}),

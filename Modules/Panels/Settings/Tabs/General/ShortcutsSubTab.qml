@@ -38,7 +38,7 @@ ColumnLayout {
     delegate: Rectangle {
       required property var modelData
       Layout.fillWidth: true
-      Layout.preferredHeight: 72
+      Layout.preferredHeight: Math.max(72, choice.implicitHeight + Style.margin2L)
       radius: Style.radiusL
       color: BindingsService.requestedEnvironment === modelData.value ? (AtmoColor.mPrimaryContainer || AtmoColor.mSurfaceVariant) : AtmoColor.mSurfaceVariant
       border.color: BindingsService.requestedEnvironment === modelData.value ? AtmoColor.mPrimary : AtmoColor.mOutline
@@ -53,6 +53,7 @@ ColumnLayout {
       }
 
       RowLayout {
+        id: choice
         anchors.fill: parent
         anchors.margins: Style.marginL
         spacing: Style.marginM

@@ -26,7 +26,7 @@ ColumnLayout {
     ]
     delegate: Rectangle {
       Layout.fillWidth: true
-      Layout.preferredHeight: 80
+      Layout.preferredHeight: Math.max(80, choice.implicitHeight + Style.margin2L)
       radius: Style.radiusL
       color: root.selection === modelData.value ? (AtmoColor.mPrimaryContainer || "transparent") : (AtmoColor.mSurfaceVariant || "transparent")
       border.color: root.selection === modelData.value ? (AtmoColor.mPrimary || "transparent") : (AtmoColor.mOutline || "transparent")
@@ -43,6 +43,7 @@ ColumnLayout {
       }
 
       RowLayout {
+        id: choice
         anchors.fill: parent
         anchors.margins: Style.marginL
         spacing: Style.marginM

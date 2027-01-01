@@ -9,7 +9,7 @@ import qs.Commons
 import qs.Services.UI
 
 // Version service: installed-version detection, upstream GitHub data fetching
-// (releases, main commit, contributors), version math, and changelog UX.
+// (releases, main commit), version math, and changelog UX.
 Singleton {
   id: root
 
@@ -103,7 +103,7 @@ Singleton {
   }
 
   // ─────────────────────────────────────────────────────────────
-  // GitHub data (latest release, latest QS release, main commit, contributors)
+  // GitHub data (latest release, latest QS release, main commit)
   property string githubDataFile: Quickshell.env("ATMOSPHERA_GITHUB_FILE") || (Settings.cacheDir + "github.json")
   property int githubUpdateFrequency: 60 * 60 // 1 hour expressed in seconds
   property bool isFetchingData: false
@@ -113,7 +113,6 @@ Singleton {
   property string latestVersion: I18n.tr("common.unknown")
   property string latestQSVersion: I18n.tr("common.unknown")
   property string latestMainCommit: ""
-  property var contributors: []
 
   property bool isInitialized: false
 
@@ -144,7 +143,6 @@ Singleton {
 
       property string version: I18n.tr("common.unknown")
       property string qsVersion: I18n.tr("common.unknown")
-      property var contributors: []
       property real timestamp: 0
     }
   }
@@ -168,10 +166,6 @@ Singleton {
     if (data.qsVersion) {
       root.latestQSVersion = data.qsVersion;
     }
-    if (data.contributors && data.contributors.length > 0) {
-      root.contributors = data.contributors;
-      Logger.d("GitHub", "Loaded", data.contributors.length, "contributors from cache");
-    }
 
     if (needsRefetch) {
       fetchFromGitHub();
@@ -187,7 +181,6 @@ Singleton {
     isFetchingData = true;
     versionProcess.running = true;
     qsVersionProcess.running = true;
-    contributorsProcess.running = true;
     mainCommitProcess.running = true;
   }
 
@@ -225,7 +218,7 @@ Singleton {
   function saveData() {
     data.timestamp = Time.timestamp;
     Logger.d("GitHub", "Saving data to cache file:", githubDataFile, "with timestamp:", data.timestamp);
-    Logger.d("GitHub", "Data to save - version:", data.version, "qsVersion:", data.qsVersion, "contributors:", data.contributors.length);
+    Logger.d("GitHub", "Data to save - version:", data.version, "qsVersion:", data.qsVersion);
 
     // Ensure cache directory exists
     Quickshell.execDetached(["mkdir", "-p", Settings.cacheDir]);
@@ -241,12 +234,12 @@ Singleton {
 
   function checkAndSaveData() {
     // Only save when all processes are finished
-    if (!versionProcess.running && !qsVersionProcess.running && !contributorsProcess.running) {
+    if (!versionProcess.running && !qsVersionProcess.running) {
       root.isFetchingData = false;
 
       // Check results
-      var anySucceeded = versionProcess.fetchSucceeded || qsVersionProcess.fetchSucceeded || contributorsProcess.fetchSucceeded;
-      var wasRateLimited = versionProcess.wasRateLimited || qsVersionProcess.wasRateLimited || contributorsProcess.wasRateLimited;
+      var anySucceeded = versionProcess.fetchSucceeded || qsVersionProcess.fetchSucceeded;
+      var wasRateLimited = versionProcess.wasRateLimited || qsVersionProcess.wasRateLimited;
 
       if (anySucceeded) {
         root.saveData();
@@ -263,15 +256,12 @@ Singleton {
       versionProcess.wasRateLimited = false;
       qsVersionProcess.fetchSucceeded = false;
       qsVersionProcess.wasRateLimited = false;
-      contributorsProcess.fetchSucceeded = false;
-      contributorsProcess.wasRateLimited = false;
     }
   }
 
   function resetCache() {
     data.version = I18n.tr("common.unknown");
     data.qsVersion = I18n.tr("common.unknown");
-    data.contributors = [];
     data.timestamp = 0;
 
     // Try to fetch immediately
@@ -348,47 +338,6 @@ Singleton {
           }
         } catch (e) {
           Logger.e("GitHub", "Failed to parse QS version response:", e);
-        }
-
-        // Check if all processes are done
-        checkAndSaveData();
-      }
-    }
-  }
-
-  Process {
-    id: contributorsProcess
-
-    property bool fetchSucceeded: false
-    property bool wasRateLimited: false
-
-    command: root._githubApiCommand("noctalia-dev/noctalia-shell/contributors?per_page=100")
-
-    stdout: StdioCollector {
-      onStreamFinished: {
-        try {
-          const response = text;
-          Logger.d("GitHub", "Raw contributors response length:", response ? response.length : 0);
-          if (response && response.trim()) {
-            const data = JSON.parse(response);
-            Logger.d("GitHub", "Parsed contributors data type:", typeof data, "length:", Array.isArray(data) ? data.length : "not array");
-            // Only update if we got a valid array
-            if (Array.isArray(data)) {
-              root.data.contributors = data;
-              root.contributors = root.data.contributors;
-              contributorsProcess.fetchSucceeded = true;
-              Logger.d("GitHub", "Contributors fetched:", root.contributors.length);
-            } else if (data.message) {
-              // Check if it's a rate limit error
-              if (data.message.includes("rate limit")) {
-                contributorsProcess.wasRateLimited = true;
-              } else {
-                Logger.w("GitHub", "Contributors API error:", data.message);
-              }
-            }
-          }
-        } catch (e) {
-          Logger.e("GitHub", "Failed to parse contributors response:", e);
         }
 
         // Check if all processes are done

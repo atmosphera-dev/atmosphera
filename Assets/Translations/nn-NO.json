@@ -715,26 +715,13 @@
   },
   "panels": {
     "about": {
-      "become-supporter": "Vert med og støtt",
       "changelog-on-startup": "Syn endringshistorikk etter oppdatering",
       "changelog-on-startup-desc": "Syn endringshistorikken automatisk når Atmosphera er oppdatert",
-      "contributors-description": "Takk og ære til den {count} <b>framifrå</b> medverkaren vår!",
-      "contributors-description-plural": "Takk og ære til alle dei {count} <b>framifrå</b> medverkarane våre!",
       "copy-info": "Kopier info",
       "debug-disabled": "Feilsøking av",
       "debug-enabled": "Feilsøking på",
       "info-copied": "Info kopiert til utklippstavla",
       "atmosphera-available": "Tilgjengeleg:",
-      "atmosphera-desc": "Eit lettfram og minimalistisk skrivebordsskal skapa med omhug for Wayland, bygt med Quickshell.",
-      "atmosphera-git-commit": "Git commit:",
-      "atmosphera-installed-version": "Installert versjon:",
-      "atmosphera-latest-version": "Nyaste versjon:",
-      "atmosphera-qs-version": "Noctalia QS versjon:",
-      "atmosphera-title": "Atmospheraskal",
-      "privacy-policy": "Personvernfråsegn",
-      "support": "Støtt oss",
-      "supporters-desc": "Ein stor takk til alle framifrå støttarar!",
-      "supporters-desc-plural": "Ein stor takk til alle <b>{count} framifrå</b> støttarar!",
       "system-board": "Brett:",
       "system-cpu": "Prosessor:",
       "system-disk": "Disk:",
@@ -742,7 +729,6 @@
       "system-host": "Vert:",
       "system-install-hint": "Installer fastfetch for å sjå systemopplysningar",
       "system-kernel": "Kjerne:",
-      "system-loading": "Lastar inn systemopplysningar...",
       "system-memory": "Minne:",
       "system-monitor": "Skjerm:",
       "system-not-installed": "fasfetch er ikkje installert",
@@ -1680,9 +1666,16 @@
     "appearance": {
       "subheader": "Vel mørkemodus og fargekjelder (bakgrunnsbilete eller eigendefinert)."
     },
+    "bindings": {
+      "subtitle": "Vel ein stil for beinknappar",
+      "macos-description": "Cmd for appar og vindaugo, Option for særteikn, Ctrl+piltastar for å byta mellom vindaugo og arbeidsrom (niri). Krev xremap og gruppa input, som lèt kvart program du køyrer lesa alle tastetrykka dine."
+    },
     "customize": {
       "header": "Skreddersy opplevinga di",
       "subheader": "Endra kvar oppgåvelina er, tettleik, skalering og meir."
+    },
+    "dock": {
+      "subheader": "Vel om du vil bruka festepunktet, og korleis det ser ut og ter seg."
     },
     "skip-setup": "Hopp over oppsett",
     "wallpaper": {
@@ -1695,11 +1688,9 @@
       "no-dir": "Inga bakgrunnsmappe vald",
       "no-valid": "Fann ikkje gilde biletefiler i: {dir}",
       "none-in-dir": "Fann ikkje bakgrunnsbilete i mappa",
-      "preview-error": "Kunne ikkje lasta inn biletet",
       "select-prompt": "Vel bakgrunnsbilete under",
       "subheader": "Måta til stemninga med eit fagert bakgrunnsbilete."
     },
-    "welcome-note": "Berre nokre lette ting for å få deg opp og gåande — alle vala finn du i innstillingane.",
     "welcome-subtitle": "Lat oss gjera skrivebordet ditt",
     "welcome-title": "Velkomen åt Atmosphera!"
   },

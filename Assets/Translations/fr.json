@@ -737,26 +737,13 @@
   },
   "panels": {
     "about": {
-      "become-supporter": "Devenir un soutien",
       "changelog-on-startup": "Afficher le journal des modifications lors de la mise à jour",
       "changelog-on-startup-desc": "Afficher automatiquement le journal des modifications lors de la mise à jour de Atmosphera.",
-      "contributors-description": "Un grand merci à notre {count} <b>super</b> contributeur !",
-      "contributors-description-plural": "Un grand merci à nos {count} <b>super</b> contributeurs !",
       "copy-info": "Copier les informations",
       "debug-disabled": "Mode débogage désactivé",
       "debug-enabled": "Mode débogage activé",
       "info-copied": "Info copiée dans le presse-papiers",
       "atmosphera-available": "Disponible :",
-      "atmosphera-desc": "Un shell de bureau élégant et minimaliste, conçu avec soin pour Wayland et bâti avec Quickshell.",
-      "atmosphera-git-commit": "Commit Git :",
-      "atmosphera-installed-version": "Version installée :",
-      "atmosphera-latest-version": "Dernière version :",
-      "atmosphera-qs-version": "Noctalia QS version :",
-      "atmosphera-title": "Shell Atmosphera",
-      "privacy-policy": "Politique de confidentialité",
-      "support": "Soutenez-nous",
-      "supporters-desc": "Un immense merci à notre incroyable soutien !",
-      "supporters-desc-plural": "Un grand merci à nos <b>{count} incroyables</b> supporters !",
       "system-board": "Carte mère :",
       "system-cpu": "Processeur :",
       "system-disk": "Disque :",
@@ -764,7 +751,6 @@
       "system-host": "Hôte :",
       "system-install-hint": "Installer fastfetch pour afficher les informations système",
       "system-kernel": "Noyau :",
-      "system-loading": "Chargement des informations système...",
       "system-memory": "Mémoire :",
       "system-monitor": "Moniteur :",
       "system-not-installed": "fastfetch n'est pas installé",
@@ -1856,9 +1842,16 @@
     "appearance": {
       "subheader": "Choisissez le mode sombre et les sources de couleur (fond d'écran ou prédéfinies)."
     },
+    "bindings": {
+      "subtitle": "Choisissez un style de raccourcis clavier",
+      "macos-description": "Cmd pour les applications et les fenêtres, Option pour les caractères spéciaux, Ctrl+flèches pour passer d'une fenêtre ou d'un espace de travail à l'autre (niri). Nécessite xremap et le groupe input, qui permet à chaque programme que vous lancez de lire toutes vos frappes au clavier."
+    },
     "customize": {
       "header": "Personnaliser votre expérience",
       "subheader": "Ajustez la position de la barre, la densité, l'échelle et plus encore."
+    },
+    "dock": {
+      "subheader": "Choisissez si vous voulez utiliser le dock, ainsi que son apparence et son comportement."
     },
     "skip-setup": "Ignorer la configuration",
     "wallpaper": {
@@ -1871,12 +1864,10 @@
       "no-dir": "Aucun répertoire de fonds d'écran sélectionné",
       "no-valid": "Aucun fichier image valide trouvé dans : {dir}",
       "none-in-dir": "Aucun fond d'écran trouvé dans le répertoire",
-      "preview-error": "Échec du chargement de l'image",
       "select-prompt": "Sélectionnez un fond ci-dessous",
       "subheader": "Définissez l'ambiance avec un joli fond."
     },
     "welcome": "Bienvenue",
-    "welcome-note": "Quelques réglages de base pour démarrer — toutes les options sont dans paramètres",
     "welcome-subtitle": "Personnalisons votre bureau pour qu'il soit unique",
     "welcome-title": "Bienvenue dans Atmosphera !"
   },

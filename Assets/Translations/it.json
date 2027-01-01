@@ -737,26 +737,13 @@
   },
   "panels": {
     "about": {
-      "become-supporter": "Diventa sostenitore",
       "changelog-on-startup": "Mostra il changelog all'aggiornamento",
       "changelog-on-startup-desc": "Mostra automaticamente il changelog quando Atmosphera viene aggiornato.",
-      "contributors-description": "Un ringraziamento al nostro {count} contributore <b>fantastico</b>!",
-      "contributors-description-plural": "Un ringraziamento ai nostri {count} contributori <b>fantastici</b>!",
       "copy-info": "Copia info",
       "debug-disabled": "Modalità debug disattivata",
       "debug-enabled": "Modalità debug attivata",
       "info-copied": "Info copiate negli appunti",
       "atmosphera-available": "Disponibile:",
-      "atmosphera-desc": "Una shell desktop elegante e minimale, progettata con cura per Wayland, costruita con Quickshell.",
-      "atmosphera-git-commit": "Commit Git:",
-      "atmosphera-installed-version": "Versione installata:",
-      "atmosphera-latest-version": "Ultima versione:",
-      "atmosphera-qs-version": "Noctalia QS versione:",
-      "atmosphera-title": "Shell Atmosphera",
-      "privacy-policy": "Informativa privacy",
-      "support": "Supportaci",
-      "supporters-desc": "Un enorme grazie al nostro fantastico sostenitore!",
-      "supporters-desc-plural": "Un enorme grazie ai nostri <b>{count} fantastici</b> sostenitori!",
       "system-board": "Scheda madre:",
       "system-cpu": "CPU:",
       "system-disk": "Disco:",
@@ -764,7 +751,6 @@
       "system-host": "Host:",
       "system-install-hint": "Installa fastfetch per visualizzare le informazioni di sistema",
       "system-kernel": "Kernel:",
-      "system-loading": "Caricamento informazioni sistema...",
       "system-memory": "Memoria:",
       "system-monitor": "Monitor:",
       "system-not-installed": "fastfetch non è installato",
@@ -1856,9 +1842,16 @@
     "appearance": {
       "subheader": "Scegli la modalità scura e le sorgenti colore (sfondo o predefinite)."
     },
+    "bindings": {
+      "subtitle": "Scegli uno stile di scorciatoie",
+      "macos-description": "Cmd per app e finestre, Option per i caratteri speciali, Ctrl+frecce per spostarti tra finestre e workspace (niri). Richiede xremap e il gruppo input, che permette a ogni programma che avvii di leggere tutti i tasti che premi."
+    },
     "customize": {
       "header": "Personalizza la tua esperienza",
       "subheader": "Regola posizione barra, densità, scala e altro."
+    },
+    "dock": {
+      "subheader": "Scegli se usare il dock, che aspetto ha e come si comporta."
     },
     "skip-setup": "Salta configurazione",
     "wallpaper": {
@@ -1871,12 +1864,10 @@
       "no-dir": "Nessuna cartella sfondi selezionata",
       "no-valid": "Nessun file immagine valido trovato in: {dir}",
       "none-in-dir": "Nessuno sfondo trovato nella cartella",
-      "preview-error": "Impossibile caricare l'immagine",
       "select-prompt": "Seleziona uno sfondo qui sotto",
       "subheader": "Imposta l’atmosfera con uno sfondo bellissimo."
     },
     "welcome": "Benvenuto",
-    "welcome-note": "Solo poche basi per iniziare: tutte le opzioni sono nelle impostazioni",
     "welcome-subtitle": "Rendiamo il tuo desktop davvero tuo",
     "welcome-title": "Benvenuto in Atmosphera!"
   },

@@ -737,26 +737,13 @@
   },
   "panels": {
     "about": {
-      "become-supporter": "Word supporter",
       "changelog-on-startup": "Toon wijzigingslogboek bij update",
       "changelog-on-startup-desc": "Toon automatisch de changelog wanneer Atmosphera wordt bijgewerkt.",
-      "contributors-description": "Een shout-out naar onze {count} <b>geweldige</b> bijdrager!",
-      "contributors-description-plural": "Een shout-out naar onze {count} <b>geweldige</b> bijdragers!",
       "copy-info": "Kopieer info",
       "debug-disabled": "Foutopsporingsmodus uitgeschakeld",
       "debug-enabled": "Foutopsporingsmodus ingeschakeld",
       "info-copied": "Info gekopieerd naar klembord",
       "atmosphera-available": "Beschikbaar:",
-      "atmosphera-desc": "Een strakke en minimale desktopshell, met zorg gemaakt voor Wayland en gebouwd met Quickshell.",
-      "atmosphera-git-commit": "Git commit:",
-      "atmosphera-installed-version": "Geïnstalleerde versie:",
-      "atmosphera-latest-version": "Nieuwste versie:",
-      "atmosphera-qs-version": "Noctalia QS versie:",
-      "atmosphera-title": "Atmosphera-shell",
-      "privacy-policy": "Privacybeleid",
-      "support": "Steun ons",
-      "supporters-desc": "Een enorme dank aan onze geweldige supporter!",
-      "supporters-desc-plural": "Enorm bedankt aan onze <b>{count} geweldige</b> supporters!",
       "system-board": "Moederbord:",
       "system-cpu": "CPU:",
       "system-disk": "Schijf:",
@@ -764,7 +751,6 @@
       "system-host": "Host:",
       "system-install-hint": "Installeer fastfetch om systeeminformatie te bekijken",
       "system-kernel": "Kernel:",
-      "system-loading": "Systeeminformatie laden...",
       "system-memory": "Geheugen:",
       "system-monitor": "Monitor:",
       "system-not-installed": "fastfetch is niet geïnstalleerd",
@@ -1856,9 +1842,16 @@
     "appearance": {
       "subheader": "Kies donkere modus en kleurbronnen (achtergrond of voorgedefinieerd)."
     },
+    "bindings": {
+      "subtitle": "Kies een stijl voor sneltoetsen",
+      "macos-description": "Cmd voor apps en vensters, Option voor speciale tekens, Ctrl+pijltjestoetsen om tussen vensters en werkruimten te wisselen (niri). Vereist xremap en de groep input, waardoor elk programma dat je uitvoert al je toetsaanslagen kan lezen."
+    },
     "customize": {
       "header": "Pas je ervaring aan",
       "subheader": "Pas balkpositie, dichtheid, schaal en meer aan."
+    },
+    "dock": {
+      "subheader": "Kies of je de dock wilt gebruiken en hoe deze eruitziet en zich gedraagt."
     },
     "skip-setup": "Setup overslaan",
     "wallpaper": {
@@ -1871,12 +1864,10 @@
       "no-dir": "Geen achtergrondmap geselecteerd",
       "no-valid": "Geen geldige afbeeldingsbestanden gevonden in: {dir}",
       "none-in-dir": "Geen achtergronden gevonden in map",
-      "preview-error": "Afbeelding laden mislukt",
       "select-prompt": "Selecteer hieronder een achtergrond",
       "subheader": "Zet de toon met een mooie achtergrond."
     },
     "welcome": "Welkom",
-    "welcome-note": "Een paar basisinstellingen om je op weg te helpen — alle opties vind je in instellingen",
     "welcome-subtitle": "Laten we uw bureaublad uniek maken",
     "welcome-title": "Welkom bij Atmosphera!"
   },

@@ -737,26 +737,13 @@
   },
   "panels": {
     "about": {
-      "become-supporter": "Destekçi ol",
       "changelog-on-startup": "Güncellemede değişiklik günlüğünü göster",
       "changelog-on-startup-desc": "Atmosphera güncellendiğinde değişiklik günlüğünü otomatik olarak göster.",
-      "contributors-description": "{count} <b>harika</b> katılımcımıza <b>teşekkürler</b>!",
-      "contributors-description-plural": "{count} <b>harika</b> katılımcımıza <b>teşekkürler</b>!",
       "copy-info": "Bilgileri kopyala",
       "debug-disabled": "Hata ayıklama modu devre dışı bırakıldı",
       "debug-enabled": "Hata ayıklama modu etkinleştirildi",
       "info-copied": "Bilgi panoya kopyalandı",
       "atmosphera-available": "Mevcut:",
-      "atmosphera-desc": "Wayland için düşünülmüş, Quickshell ile inşa edilmiş şık ve minimal masaüstü kabuğu.",
-      "atmosphera-git-commit": "Git commit:",
-      "atmosphera-installed-version": "Yüklü sürüm:",
-      "atmosphera-latest-version": "En son sürüm:",
-      "atmosphera-qs-version": "Noctalia QS sürümü:",
-      "atmosphera-title": "Atmosphera kabuğu",
-      "privacy-policy": "Gizlilik politikası",
-      "support": "Bizi destekleyin",
-      "supporters-desc": "Harika destekçimize kocaman bir teşekkür!",
-      "supporters-desc-plural": "<b>{count} harika</b> destekçimize kocaman teşekkürler!",
       "system-board": "Anakart:",
       "system-cpu": "İşlemci:",
       "system-disk": "Disk:",
@@ -764,7 +751,6 @@
       "system-host": "Host:",
       "system-install-hint": "Sistem bilgilerini görüntülemek için fastfetch'i kurun",
       "system-kernel": "Çekirdek:",
-      "system-loading": "Sistem bilgileri yükleniyor...",
       "system-memory": "Hafıza:",
       "system-monitor": "Monitör:",
       "system-not-installed": "fastfetch kurulu değil",
@@ -1856,9 +1842,16 @@
     "appearance": {
       "subheader": "Koyu modu ve renk kaynaklarını (duvar kağıdı veya önceden tanımlanmış) seçin."
     },
+    "bindings": {
+      "subtitle": "Bir klavye kısayolu stili seçin",
+      "macos-description": "Uygulamalar ve pencereler için Cmd, özel karakterler için Option, pencereler ve çalışma alanları arasında geçiş için Ctrl+ok tuşları (niri). xremap ve input grubu gerekir; bu grup, çalıştırdığınız her programın tüm tuş vuruşlarınızı okumasına izin verir."
+    },
     "customize": {
       "header": "Deneyiminizi özelleştirin",
       "subheader": "Araç çubuğu konumunu, yoğunluğunu, ölçeğini ve daha fazlasını ayarlayın."
+    },
+    "dock": {
+      "subheader": "Dock’u kullanıp kullanmayacağınızı, nasıl görüneceğini ve nasıl davranacağını seçin."
     },
     "skip-setup": "Kurulumu Atla",
     "wallpaper": {
@@ -1871,12 +1864,10 @@
       "no-dir": "Duvar kâğıdı dizini seçilmedi",
       "no-valid": "Şurada geçerli görüntü dosyası bulunamadı: {dir}",
       "none-in-dir": "Dizinde duvar kâğıdı bulunamadı",
-      "preview-error": "Görüntü yüklenemedi",
       "select-prompt": "Aşağıdan bir duvar kâğıdı seçin",
       "subheader": "Güzel bir arka planla ortamı ayarlayın."
     },
     "welcome": "Hoş Geldiniz",
-    "welcome-note": "Başlamanız için birkaç temel ayar — tam seçenekler ayarlar'da",
     "welcome-subtitle": "Masaüstünüzü size özel yapalım",
     "welcome-title": "Atmosphera'ya hoş geldiniz!"
   },
