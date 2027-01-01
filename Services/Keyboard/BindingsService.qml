@@ -34,6 +34,8 @@ Singleton {
   property var _leaving: null
   // Whose style was given to the settings last, null while that isn't known
   property var _lastStored: null
+  // What goes on when the settings have answered whether they saved a style
+  property var _storeWaiters: []
   // The style that is in use, "" while that isn't known
   property string _applied: ""
 
@@ -94,6 +96,7 @@ Singleton {
       "resetPath": options && options.resetPath ? JSON.parse(JSON.stringify(options.resetPath)) : null,
       "setupReceipt": null,
       "settingsReceipt": null,
+      "storing": false,
       "quiet": !!options?.quiet,
       "attemptId": 0,
       "status": "Waiting",
@@ -182,6 +185,10 @@ Singleton {
   function keepChoice(identity, onComplete) {
     var given = root._records[identity];
     var last = root._lastStored;
+    if (last?.storing && last.serial >= given.serial) {
+      root._storeWaiters.push(() => root.keepChoice(identity, onComplete));
+      return;
+    }
     if (root._stillStored(given) || (last && last.serial > given.serial)) {
       root._notify(onComplete, true, "", given, given.attemptId);
       return;
@@ -193,7 +200,7 @@ Singleton {
 
   function _store(record) {
     record.status = "Storing";
-    root._lastStored = record;
+    root._storeStarted(record);
     Settings.saveBindingsEnvironment(record.environment, function (result) {
       var saved = result.status === "saved" || result.status === "nothing_to_save";
       record.status = saved ? "Stored" : "Failed";
@@ -201,9 +208,9 @@ Singleton {
         Settings.releaseManagedRequest(record.id);
       } else {
         Logger.e("Bindings", "The style for the next start was not saved:", record.environment, result.error?.code);
-        root._notStored(record);
         Settings.withdrawManagedRequest(record.id);
       }
+      root._storeEnded(record, saved);
       root._changed();
       root._notify(record.callback, saved, saved ? "" : result.error?.code || "Managed bindings save failed", record, 0);
     }, record.id);
@@ -215,9 +222,19 @@ Singleton {
     return !!record.settingsReceipt && root._lastStored === record && record.environment === root._storedChoice();
   }
 
-  function _notStored(record) {
-    if (root._lastStored === record)
+  function _storeStarted(record) {
+    record.storing = true;
+    root._lastStored = record;
+  }
+
+  function _storeEnded(record, saved) {
+    record.storing = false;
+    if (!saved && root._lastStored === record)
       root._lastStored = null;
+    var waiters = root._storeWaiters;
+    root._storeWaiters = [];
+    for (var goOn of waiters)
+      goOn();
   }
 
   function _outstanding(record) {
@@ -428,20 +445,19 @@ Singleton {
       Settings.releaseManagedRequest(record.saveId);
       record.saveId = record.id + "/" + attempt;
     }
-    root._lastStored = record;
+    root._storeStarted(record);
     try {
       Settings.saveBindingsEnvironment(record.environment, function (result) {
         var saved = result.status === "saved" || result.status === "nothing_to_save";
-        if (!saved)
-          root._notStored(record);
+        if (saved)
+          record.settingsReceipt = result;
+        root._storeEnded(record, saved);
         if (!root._goesOn(record, attempt))
           return;
-        if (!saved)
-          root._settle(record, attempt, false, result.error?.code || "Managed bindings save failed");
-        else {
-          record.settingsReceipt = result;
+        if (saved)
           root._deploy(record, attempt);
-        }
+        else
+          root._settle(record, attempt, false, result.error?.code || "Managed bindings save failed");
       }, record.saveId, record.captureToken, record.resetPath, function (environment) {
         if (!root._current(record, attempt))
           return;
@@ -451,6 +467,7 @@ Singleton {
         root._changed();
       });
     } catch (exception) {
+      root._storeEnded(record, false);
       root._settle(record, attempt, false, "Managed bindings save failed");
     }
   }

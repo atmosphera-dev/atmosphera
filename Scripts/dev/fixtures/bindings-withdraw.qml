@@ -322,6 +322,44 @@ ShellRoot {
     }));
   }
 
+  // A request is given up while a style that was chosen later is still being written.
+  function keepWhileStoring(next: var): void {
+    probe.beginWell(() => probe.sh("touch hold", () => {
+      probe.request("foreign", "none");
+      const older = probe.request("older", "none");
+      probe.waitFor("the foreign one is deployed", () => probe.deploys().length === 1, () => next(() => {
+        const answers = [];
+        BindingsService.storeChoice("macos", stored => answers.push(["later", stored, probe.stored("bindings").environment]));
+        BindingsService.withdraw(older);
+        BindingsService.keepChoice(older, stored => answers.push(["older", stored, probe.stored("bindings").environment]));
+        return answers;
+      }));
+    }));
+  }
+
+  // It is only said to be saved once that is so.
+  function keptWhileStoring(): void {
+    keepWhileStoring(giveUp => {
+      const answers = giveUp();
+      probe.expect("no answer yet", answers, []);
+      probe.waitFor("both are answered", () => answers.length === 2, () => {
+        probe.expect("when the later style is on the disk", answers.slice().sort(), [["later", true, "macos"], ["older", true, "macos"]]);
+        probe.finish();
+      });
+    });
+  }
+
+  // If the later one can't be saved, neither can this one, and it says so.
+  function keptWhileStoringFails(): void {
+    keepWhileStoring(giveUp => probe.lockSettings(() => {
+      const answers = giveUp();
+      probe.waitFor("both are answered", () => answers.length === 2, () => {
+        probe.expect("that nothing was saved", answers.slice().sort(), [["later", false, "none"], ["older", false, "none"]]);
+        probe.unlockSettings(probe.finish);
+      });
+    }));
+  }
+
   // Two are stored at once, while other settings are still being written.
   function storedTwice(): void {
     probe.beginWell(() => {

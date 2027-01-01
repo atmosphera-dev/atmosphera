@@ -4,7 +4,8 @@ import deploy_probe
 from qml_tree import TreeTest
 
 SCENARIOS = ('waiting', 'stopped', 'behindForeign', 'running', 'runningFails', 'preparing', 'inCallback', 'ended',
-             'unsaved', 'unsavedTwice', 'unsavedSetup', 'startFailed', 'startFails', 'bothFail', 'stored', 'storedTwice', 'storedOverForeign', 'storedThenFailed', 'storedThenApplied')
+             'unsaved', 'unsavedTwice', 'unsavedSetup', 'startFailed', 'startFails', 'bothFail', 'stored', 'storedTwice', 'storedOverForeign', 'storedThenFailed', 'storedThenApplied', 'keptWhileStoring',
+             'keptWhileStoringFails')
 RULES = r'''
   Component.onCompleted: {
     const bar = [["bar", "position"]], dock = [["dock"]];
