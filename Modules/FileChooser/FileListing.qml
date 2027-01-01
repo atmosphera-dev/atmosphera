@@ -13,6 +13,19 @@ import qs.Widgets
 FocusScope {
   id: root
   property var tooltipApi: null
+  HoverTooltipGate {
+    id: listingTooltip
+    tooltipApi: root.tooltipApi
+  }
+  Connections {
+    target: root.activeView
+    function onContentXChanged() {
+      listingTooltip.contentMoved();
+    }
+    function onContentYChanged() {
+      listingTooltip.contentMoved();
+    }
+  }
   property Item popupBounds: Overlay.overlay
   NInputGuard {
     target: root
@@ -597,6 +610,16 @@ FocusScope {
   }
     FocusScope {
     id: viewportScope
+    HoverHandler {
+    id: listingHover
+    property point lastPosition: Qt.point(-1, -1)
+    onPointChanged: {
+    if (point.position.x !== lastPosition.x || point.position.y !== lastPosition.y) {
+    lastPosition = point.position;
+    listingTooltip.pointerMoved();
+  }
+  }
+  }
     focus: root.focusViewportByDefault
     activeFocusOnTab: true
     Accessible.role: Accessible.List
@@ -637,7 +660,7 @@ FocusScope {
     horizontal: root.compact
   }
     delegate: FileEntry {
-    tooltipApi: root.tooltipApi
+    tooltipApi: listingTooltip
     GridView.onPooled: inPool = true
     GridView.onReused: inPool = false
     required property int index
@@ -689,7 +712,7 @@ FocusScope {
     lineHeight: wheelTypography.implicitHeight
   }
     delegate: FileEntry {
-    tooltipApi: root.tooltipApi
+    tooltipApi: listingTooltip
     ListView.onPooled: inPool = true
     ListView.onReused: inPool = false
     required property int index

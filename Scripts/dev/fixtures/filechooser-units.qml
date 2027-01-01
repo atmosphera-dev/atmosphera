@@ -50,6 +50,62 @@ ShellRoot {
   property bool appearingArmed: false
   property bool appearedAfterCheck: false
   property var favoriteActions: []
+  property var tooltipGateEvents: []
+  QtObject {
+    id: gateApi
+    function showTooltip(item, content, options) {
+      root.tooltipGateEvents.push(["show", content]);
+    }
+    function updateTooltip(item, content) {
+      root.tooltipGateEvents.push(["update", content]);
+    }
+    function hideTooltip(item) {
+      root.tooltipGateEvents.push(["hide"]);
+    }
+  }
+  HoverTooltipGate {
+    id: tooltipGateSample
+    tooltipApi: gateApi
+  }
+  HoverTooltipGate {
+    id: legacyTooltipGate
+  }
+  function buildTooltipGateTests() {
+    step(() => true, function () {
+      tooltipGateEvents = [];
+      tooltipGateSample.contentMoved();
+      tooltipGateSample.showTooltip(favoriteOutside, "held", {});
+      same("tooltip-gate.held", tooltipGateEvents, []);
+      tooltipGateSample.updateTooltip(favoriteOutside, "updated");
+      tooltipGateSample.pointerMoved();
+      same("tooltip-gate.released", tooltipGateEvents, [["show", "updated"]]);
+      tooltipGateSample.contentMoved();
+      same("tooltip-gate.closed", tooltipGateEvents, [["show", "updated"], ["hide"]]);
+      tooltipGateSample.pointerMoved();
+      same("tooltip-gate.same-tile-restored", tooltipGateEvents, [["show", "updated"], ["hide"], ["show", "updated"]]);
+      tooltipGateSample.updateTooltip(favoriteOutside, "live");
+      same("tooltip-gate.live-update", tooltipGateEvents[3], ["update", "live"]);
+      tooltipGateSample.contentMoved();
+      tooltipGateSample.hideTooltip(favoriteOutside);
+      var count = tooltipGateEvents.length;
+      tooltipGateSample.pointerMoved();
+      same("tooltip-gate.withdrawn", tooltipGateEvents.length, count);
+      tooltipGateSample.contentMoved();
+      tooltipGateSample.showTooltip(favoriteOutside, "preview unavailable", {});
+      tooltipGateSample.pointerMoved();
+      same("tooltip-gate.artwork-request", tooltipGateEvents[tooltipGateEvents.length - 1], ["show", "preview unavailable"]);
+      tooltipGateSample.hideTooltip(favoriteOutside);
+      legacyTooltipGate.showTooltip(favoriteOutside, "legacy", {
+                                      delayMs: 700
+                                    });
+      report("tooltip-gate.legacy", TooltipService.pendingTooltip?.targetItem === favoriteOutside);
+      legacyTooltipGate.contentMoved();
+      report("tooltip-gate.legacy-closed", TooltipService.pendingTooltip === null);
+      legacyTooltipGate.pointerMoved();
+      report("tooltip-gate.legacy-restored", TooltipService.pendingTooltip?.targetItem === favoriteOutside);
+      legacyTooltipGate.hideTooltip(favoriteOutside);
+    });
+  }
   property var descriptorSample: null
   Component {
     id: descriptorComponent
@@ -2477,6 +2533,7 @@ print(count)
     }
 
     function buildTests() {
+      buildTooltipGateTests();
       buildScrollWorkTests();
       buildPreviewSampleTests();
       buildLookReviewTests();
