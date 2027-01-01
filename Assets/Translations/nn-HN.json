@@ -219,6 +219,23 @@
       "cpu-usage-label": "Midverkbruk"
     }
   },
+  "bindings": {
+    "status": {
+      "running": "Tek snøggtastarne i bruk...",
+      "slow": "Dette tek lenger tid enn vanleg. Du kan hoppa yver det: dei andre vali dine er lagra, og snøggtastarne vert røynde um att ved neste innlogging.",
+      "failed": "Snøggtastarne kunde ikkje takast i bruk.",
+      "setup-failed": "Vali dine kunde ikkje lagrast.",
+      "unapplied": "Dei kjosne snøggtastarne er ikkje i bruk enno. Dei vert røynde um att ved neste innlogging.",
+      "waiting": "Det siste valet ditt bidar til dette er løyst."
+    },
+    "reason": {
+      "keyd": "Brukaren din kann ikkje brigda fili /etc/keyd/atmosphera.",
+      "wallpaper": "Det kjosne bakgrunnsbilætet kunde ikkje lastast.",
+      "unsaved": "Innstillingarne dine kunde ikkje skrivast til disken.",
+      "service": "Ei systemtenesta som snøggtastarne treng, byrja ikkje.",
+      "unexpected": "Noko uventa gjekk gale. Meir stend i loggen åt Atmosphera."
+    }
+  },
   "common": {
     "editor-observation-failed": "Brigdi vart lagra, men kunde ikkje etterrøkjast.",
     "editor-observation-draft-changed": "Du hev nye brigde. Trykk Bruk for å lagra dei.",
@@ -228,7 +245,8 @@
     "brightness": "Ljosstyrke",
     "select-color-description": "Lita med hamlitene for tyngd.",
     "icons": "Icons",
-    "changelog": "Changelog"
+    "changelog": "Changelog",
+    "try-again": "Røyn um att"
   },
   "options": {
     "bar": {
@@ -254,6 +272,12 @@
     },
     "dock": {
       "subheader": "Kjos um du vil nytta festet, og korleis det ser ut og ter seg."
+    }
+  },
+  "toast": {
+    "bindings": {
+      "not-applied": "Snøggtastarne er ikkje tekne i bruk",
+      "kept": "Valet ditt er lagra og vert røynt um att ved neste innlogging. Du kann òg kjosa det på nytt i {place}."
     }
   }
 }

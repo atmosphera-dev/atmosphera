@@ -3,6 +3,7 @@ import ConfigQml 1.0
 
 import QtQuick
 import Quickshell
+import "../Helpers/ManagedCaptures.js" as Captures
 import "../Helpers/ScreenOverrideEdits.js" as ScreenOverrides
 import "../Helpers/SettingsDefaults.js" as Defaults
 import "../Helpers/SettingsDraftEditor.js" as DraftEditor
@@ -38,6 +39,10 @@ Singleton {
   property bool _bindingsUnresolved: false
   property var _groups: Object.create(null)
   property var _groupOrder: []
+  property var _groupPaths: Object.create(null)
+  // The keys of withdrawn requests, and captures that wait for an earlier one
+  property var _withdrawn: Object.create(null)
+  property var _capturesToCome: []
   property string _acceptedEnvironment: "none"
   // Edits that arrive while an earlier one is still being saved have their turn
   // here. Plain values don't need it: the store reads and orders those itself.
@@ -94,6 +99,7 @@ Singleton {
     }
     onCompleted: result => {
       root._editQueue?.advance();
+      root._tidyWithdrawn(result.operation);
       if (["save", "saveSelected", "autosave", "flush", "close", "saveGroup", "retryGroup", "apply", "overlayApply", "overlayReset", "importProfile"].indexOf(result.operation) === -1 && !(result.operation === "retainGroup" && result.status === "failed"))
         return;
       root.settingsSaveCompleted(result);
@@ -232,9 +238,14 @@ Singleton {
 
   // Application request IDs select immutable native captures, not saved values.
   // Only tokens and ordering live here. The worker owns bodies, bases and retries.
-  function _dependencies() {
-    return _groupOrder.filter(function (token) {
-      return ["retained", "stopped", "saving"].indexOf(owner.groupInfo(token).state) !== -1;
+  function _groupState(key) {
+    return _groups[key] ? owner.groupInfo(_groups[key]).state : "capturing";
+  }
+  // The unsaved captures, in their order, that have a setting in common with these paths.
+  // One of other settings would only hold a new one up.
+  function _unsaved(keys, paths) {
+    return keys.filter(function (key) {
+      return Captures.unresolved(root._groupState(key)) && Captures.overlap(root._groupPaths[key], paths);
     });
   }
   function _saveGroup(token, callback) {
@@ -242,49 +253,101 @@ Singleton {
     return state === "stopped" ? owner.retryGroup(token, callback) : owner.saveGroup(token, callback);
   }
   function _retain(key, paths, edits, callback, retained) {
-    if (_groups[key])
-      return _saveGroup(_groups[key], callback);
-    return owner.retainGroup({
-                               requestKey: key,
-                               paths: paths,
-                               edits: edits,
-                               dependencies: _dependencies()
-                             }, function (result) {
-                               if (result.status !== "retained") {
-                                 if (typeof callback === "function")
-                                   callback(result);
-                                 return;
-                               }
-                               root._groups[key] = result.groupToken;
-                               root._groupOrder.push(result.groupToken);
-                               if (typeof retained === "function")
-                                 retained();
-                               root._saveGroup(result.groupToken, callback);
-                             });
+    if (_withdrawn[key]) {
+      if (typeof callback === "function")
+        callback({
+                   status: "failed",
+                   error: {
+                     code: "request-withdrawn"
+                   }
+                 });
+      return;
+    }
+    if (_groups[key]) {
+      _saveGroup(_groups[key], callback);
+      return;
+    }
+    var unsaved = _unsaved(Object.keys(_groupPaths), paths);
+    // The store refuses a capture whose predecessor is still on its way.
+    if (unsaved.some(function (other) {
+      return root._groupState(other) !== "stopped";
+    })) {
+      _capturesToCome.push(function () {
+        root._retain(key, paths, edits, callback, retained);
+      });
+      return;
+    }
+    var earlier = unsaved.find(function (other) {
+      return root._withdrawn[other];
+    });
+    if (!earlier) {
+      _capture(key, paths, edits, callback, retained);
+      return;
+    }
+    // It can't drop one either: what a withdrawn request left behind is saved first.
+    // If that fails, so would this one.
+    owner.retryGroup(_groups[earlier], function (result) {
+      if (result.status === "failed") {
+        if (typeof callback === "function")
+          callback(result);
+      } else
+        root._retain(key, paths, edits, callback, retained);
+    });
+  }
+  function _capture(key, paths, edits, callback, retained) {
+    var dependencies = _unsaved(_groupOrder, paths).map(function (other) {
+      return root._groups[other];
+    });
+    _groupPaths[key] = paths;
+    owner.retainGroup({
+                        requestKey: key,
+                        paths: paths,
+                        edits: edits,
+                        dependencies: dependencies
+                      }, function (result) {
+                        if (result.status !== "retained") {
+                          delete root._groupPaths[key];
+                          if (typeof callback === "function")
+                            callback(result);
+                          return;
+                        }
+                        root._groups[key] = result.groupToken;
+                        root._groupOrder.push(key);
+                        if (typeof retained === "function")
+                          retained();
+                        root._saveGroup(result.groupToken, callback);
+                      });
   }
   function saveBindingsEnvironment(environment, callback, identity, captureToken, resetPath, captured) {
     if (captureToken) {
       _groups[identity] = captureToken;
-      return _saveGroup(captureToken, callback);
+      _groupPaths[identity] = [["bindings"]];
+      _saveGroup(captureToken, callback);
+      return;
     }
     if (resetPath) {
-      return _retain(identity, [["bindings"]], [
-                       {
-                         path: resetPath,
-                         present: false
-                       }
-                     ], callback, function () {
-                       if (typeof captured === "function")
-                         captured(root.data.bindings.environment);
-                     });
+      _retain(identity, [["bindings"]], [
+                {
+                  path: resetPath,
+                  present: false
+                }
+              ], callback, function () {
+                if (typeof captured === "function")
+                  captured(root.data.bindings.environment);
+              });
+      return;
     }
-    return _retain(identity, [["bindings"]], [
-                     {
-                       path: ["bindings", "environment"],
-                       present: true,
-                       value: environment
-                     }
-                   ], callback);
+    _retain(identity, [["bindings"]], [
+              {
+                path: ["bindings", "environment"],
+                present: true,
+                value: environment
+              }
+            ], callback);
+  }
+  readonly property var setupPaths: [["general", "scaleRatio"], ["bar", "position"], ["wallpaper", "directory"], ["colorSchemes"], ["dock"]]
+  function _setupKey(identity) {
+    return identity + ":setup";
   }
   function saveSetupWork(work, callback, identity) {
     // Invalid application IDs still enter the native ordered completion queue.
@@ -292,34 +355,64 @@ Singleton {
       owner.saveGroup("", callback);
       return false;
     }
-    return _retain(identity + ":setup", [["general", "scaleRatio"], ["bar", "position"], ["wallpaper", "directory"], ["colorSchemes"], ["dock"]], [
-                     {
-                       path: ["general", "scaleRatio"],
-                       present: true,
-                       value: work.scaleRatio
-                     },
-                     {
-                       path: ["bar", "position"],
-                       present: true,
-                       value: work.barPosition
-                     },
-                     {
-                       path: ["wallpaper", "directory"],
-                       present: true,
-                       value: work.wallpaperDirectory
-                     }
-                   ], callback);
+    _retain(_setupKey(identity), setupPaths, [
+              {
+                path: ["general", "scaleRatio"],
+                present: true,
+                value: work.scaleRatio
+              },
+              {
+                path: ["bar", "position"],
+                present: true,
+                value: work.barPosition
+              },
+              {
+                path: ["wallpaper", "directory"],
+                present: true,
+                value: work.wallpaperDirectory
+              }
+            ], callback);
+  }
+  function _release(key) {
+    if (_groups[key] && _groupState(key) === "succeeded") {
+      owner.releaseGroup(_groups[key]);
+      delete _groupPaths[key];
+      _groupOrder = _groupOrder.filter(function (other) {
+        return other !== key;
+      });
+    }
   }
   function releaseManagedRequest(identity) {
-    for (var key of [identity, identity + ":setup"]) {
-      var token = _groups[key];
-      if (token && owner.groupInfo(token).state === "succeeded") {
-        owner.releaseGroup(token);
-        _groupOrder = _groupOrder.filter(function (value) {
-          return value !== token;
-        });
+    _release(identity);
+    _release(_setupKey(identity));
+  }
+  // This request saves nothing more. What it has captured already is not lost and holds
+  // nothing up: a style is saved with the next one that is chosen, and what the setup
+  // wizard collected with the next save, like any other edit.
+  function withdrawManagedRequest(identity) {
+    _withdrawn[identity] = true;
+    _withdrawn[_setupKey(identity)] = true;
+    _tidyWithdrawn("");
+  }
+  function _leftBehind() {
+    return Object.keys(_withdrawn).filter(function (key) {
+      return root._groupPaths[key];
+    });
+  }
+  function _tidyWithdrawn(operation) {
+    var keys = _leftBehind();
+    for (var key of keys)
+      _release(key);
+    if (Captures.savesEdits(operation)) {
+      for (var setup of _unsaved(keys, setupPaths)) {
+        if (_groupState(setup) === "stopped")
+          owner.retryGroup(_groups[setup]);
       }
     }
+    var waiting = _capturesToCome;
+    _capturesToCome = [];
+    for (var capture of waiting)
+      capture();
   }
   function _reset(path) {
     if (_managedBindings && path[0] === "bindings") {

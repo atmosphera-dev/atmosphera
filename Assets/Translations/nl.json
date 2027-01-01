@@ -349,6 +349,23 @@
     "time-left": "Resterende tijd: {time}",
     "time-until-full": "Tijd tot vol: {time}"
   },
+  "bindings": {
+    "status": {
+      "running": "Sneltoetsen worden toegepast...",
+      "slow": "Dit duurt langer dan normaal. Je kunt het overslaan: je andere keuzes zijn opgeslagen en de sneltoetsen worden bij de volgende aanmelding opnieuw geprobeerd.",
+      "failed": "De sneltoetsen konden niet worden toegepast.",
+      "setup-failed": "Je keuzes konden niet worden opgeslagen.",
+      "unapplied": "De gekozen sneltoetsen zijn nog niet in gebruik. Bij de volgende aanmelding wordt het opnieuw geprobeerd.",
+      "waiting": "Je laatste keuze wacht tot dit is opgelost."
+    },
+    "reason": {
+      "keyd": "Je gebruiker kan het bestand /etc/keyd/atmosphera niet wijzigen.",
+      "wallpaper": "De gekozen achtergrond kon niet worden geladen.",
+      "unsaved": "Je instellingen konden niet naar de schijf worden geschreven.",
+      "service": "Een systeemdienst die de sneltoetsen nodig hebben, is niet gestart.",
+      "unexpected": "Er ging onverwacht iets mis. De details staan in het logboek van Atmosphera."
+    }
+  },
   "bluetooth": {
     "panel": {
       "available-devices": "Beschikbare apparaten",
@@ -572,7 +589,8 @@
     "windows": "Vensters",
     "yes": "Ja",
     "icons": "Icons",
-    "changelog": "Changelog"
+    "changelog": "Changelog",
+    "try-again": "Opnieuw proberen"
   },
   "control-center": {
     "power-profile": {
@@ -1984,6 +2002,10 @@
       "disconnected": "Verbinding met '{ssid}' verbroken",
       "incorrect-password": "Onjuist wachtwoord",
       "network-not-found": "Netwerk niet gevonden"
+    },
+    "bindings": {
+      "not-applied": "Sneltoetsen niet toegepast",
+      "kept": "Je keuze is opgeslagen en wordt bij de volgende aanmelding opnieuw geprobeerd. Je kunt haar ook opnieuw kiezen in {place}."
     }
   },
   "tooltips": {

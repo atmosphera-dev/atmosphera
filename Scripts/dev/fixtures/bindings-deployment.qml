@@ -29,6 +29,7 @@ ShellRoot {
         readonly property string mode: Quickshell.env("DEPLOYMENT_CASE") || "settings"
         property bool ready: false
         property bool failNextFinish: false
+        property string wizardRequest: ""
         property int eventSerial: 0
         property var capturedOrdinaryId: null
         property string capturedOrdinaryJson: ""
@@ -548,11 +549,15 @@ ShellRoot {
             probe.modelCallbackReturned = true;
           }
           function status(token: string) {
+            // A wizard that has closed forgets its request.
+            if (wizard._submittedId)
+              probe.wizardRequest = wizard._submittedId;
+            var submitted = BindingsService.requestStatus(probe.wizardRequest);
             probe.report("status", {
                            "token": token,
                            "wizardOpen": wizard.isPanelOpen,
                            "wizardChoice": wizard.selectedBindingEnvironment,
-                           "wizardSubmitted": wizard.submittedStatus ? JSON.parse(JSON.stringify(wizard.submittedStatus)) : null,
+                           "wizardSubmitted": submitted ? JSON.parse(JSON.stringify(submitted)) : null,
                            "wizardOutstanding": wizard.workOutstanding,
                            "niriConnected": NiriConnection.isConnected,
                            "scale": Settings.data.ui.fontDefaultScale,

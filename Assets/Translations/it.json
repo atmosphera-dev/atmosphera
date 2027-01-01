@@ -349,6 +349,23 @@
     "time-left": "Tempo rimanente: {time}",
     "time-until-full": "Tempo alla carica completa: {time}"
   },
+  "bindings": {
+    "status": {
+      "running": "Applicazione delle scorciatoie da tastiera...",
+      "slow": "Ci vuole più tempo del solito. Puoi saltare questo passaggio: le altre scelte sono salvate e le scorciatoie verranno riprovate al prossimo accesso.",
+      "failed": "Non è stato possibile applicare le scorciatoie da tastiera.",
+      "setup-failed": "Non è stato possibile salvare le tue scelte.",
+      "unapplied": "Le scorciatoie scelte non sono ancora in uso. Verranno riprovate al prossimo accesso.",
+      "waiting": "La tua ultima scelta attende che questo problema sia risolto."
+    },
+    "reason": {
+      "keyd": "Il tuo utente non può modificare il file /etc/keyd/atmosphera.",
+      "wallpaper": "Non è stato possibile caricare lo sfondo scelto.",
+      "unsaved": "Non è stato possibile scrivere le impostazioni su disco.",
+      "service": "Un servizio di sistema necessario alle scorciatoie non si è avviato.",
+      "unexpected": "Si è verificato un errore imprevisto. I dettagli sono nel registro di Atmosphera."
+    }
+  },
   "bluetooth": {
     "panel": {
       "available-devices": "Dispositivi disponibili",
@@ -572,7 +589,8 @@
     "windows": "Finestre",
     "yes": "Sì",
     "icons": "Icons",
-    "changelog": "Changelog"
+    "changelog": "Changelog",
+    "try-again": "Riprova"
   },
   "control-center": {
     "power-profile": {
@@ -1984,6 +2002,10 @@
       "disconnected": "Disconnected from '{ssid}'",
       "incorrect-password": "Incorrect password",
       "network-not-found": "Network not found"
+    },
+    "bindings": {
+      "not-applied": "Scorciatoie da tastiera non applicate",
+      "kept": "La tua scelta è salvata e verrà riprovata al prossimo accesso. Puoi anche sceglierla di nuovo in {place}."
     }
   },
   "tooltips": {

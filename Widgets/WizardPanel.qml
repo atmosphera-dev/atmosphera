@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "../Helpers/WizardSteps.js" as WizardSteps
 import qs.Commons
 
 // Shared wizard chrome: breadcrumbs, model-driven step header, guaranteed
@@ -16,7 +17,11 @@ import qs.Commons
 //       "content": Component { ... } }     // the step's controls
 //   ]
 //
-// Signals: finished() (primary button on the last step), skipped().
+// Signals: finished() (primary button on the last step, and "Try again"), skipped().
+//
+// While controlsLocked is set, something runs that the steps have to wait for.
+// retryAvailable says that it has failed: it can be tried again or skipped, and Back
+// emits withdrawn() and gives the steps free. skipAvailable only allows the skip.
 ColumnLayout {
   id: root
   property var tooltipApi: null
@@ -26,9 +31,11 @@ ColumnLayout {
   property bool showSkip: true
   property bool controlsLocked: false
   property bool retryAvailable: false
+  property bool skipAvailable: false
 
   signal finished
   signal skipped
+  signal withdrawn
 
   readonly property int totalSteps: steps.length
   readonly property var currentStepData: (currentStep >= 0 && currentStep < totalSteps) ? steps[currentStep] : ({})
@@ -36,47 +43,92 @@ ColumnLayout {
   spacing: Style.marginL
 
   // -----------------------------------------------------
-  // Breadcrumbs
-  RowLayout {
+  // Breadcrumbs. The row takes the width it is given: where the names of all steps
+  // don't fit, only the current step shows its name.
+  Item {
+    id: breadcrumbs
     Layout.fillWidth: true
-    spacing: Style.marginS
+    implicitHeight: stepRow.implicitHeight
     visible: root.totalSteps > 1
 
-    Repeater {
-      model: root.steps
+    readonly property bool allNames: {
+      void stepRow.implicitWidth;
+      const steps = Array.from({
+                                 length: stepRepeater.count
+                               }, (_, index) => stepRepeater.itemAt(index)).filter(step => step);
+      return WizardSteps.namesFit(steps, steps.reduce((sum, step) => sum + step.rest, stepRow.spacing * (steps.length - 1)), width);
+    }
 
-      delegate: RowLayout {
-        spacing: Style.marginS
+    RowLayout {
+      id: stepRow
+      width: breadcrumbs.allNames ? implicitWidth : parent.width
+      spacing: Style.marginS
 
-        Rectangle {
-          width: 24
-          height: 24
-          radius: width / 2
-          color: index <= root.currentStep ? AtmoColor.mPrimary : AtmoColor.mSurfaceVariant
-          border.color: index === root.currentStep ? AtmoColor.mPrimary : "transparent"
-          border.width: index === root.currentStep ? 2 : 0
+      Repeater {
+        id: stepRepeater
+        model: root.steps
 
-          AtmoIcon {
-            anchors.centerIn: parent
-            icon: modelData.icon || ""
-            pointSize: Style.fontSizeS
-            color: index <= root.currentStep ? AtmoColor.mOnPrimary : AtmoColor.mOnSurfaceVariant
+        delegate: RowLayout {
+          id: step
+          required property int index
+          required property var modelData
+          readonly property bool isCurrent: index === root.currentStep
+          readonly property bool isLast: index === root.totalSteps - 1
+          // What WizardSteps.namesFit() needs, whatever is shown now
+          readonly property real regular: regularName.implicitWidth
+          readonly property real bold: boldName.implicitWidth
+          readonly property real rest: circle.width + spacing + (isLast ? 0 : spacing + connector.fullLength)
+          spacing: Style.marginS
+          // Shares the width evenly, whatever a step holds
+          Layout.horizontalStretchFactor: 1
+
+          Rectangle {
+            id: circle
+            width: 24
+            height: 24
+            radius: width / 2
+            color: step.index <= root.currentStep ? AtmoColor.mPrimary : AtmoColor.mSurfaceVariant
+            border.color: step.isCurrent ? AtmoColor.mPrimary : "transparent"
+            border.width: step.isCurrent ? 2 : 0
+
+            AtmoIcon {
+              anchors.centerIn: parent
+              icon: step.modelData.icon || ""
+              pointSize: Style.fontSizeS
+              color: step.index <= root.currentStep ? AtmoColor.mOnPrimary : AtmoColor.mOnSurfaceVariant
+            }
           }
-        }
 
-        NText {
-          text: modelData.label || ""
-          pointSize: Style.fontSizeS
-          color: index <= root.currentStep ? AtmoColor.mPrimary : AtmoColor.mOnSurfaceVariant
-          font.weight: index === root.currentStep ? Style.fontWeightBold : Style.fontWeightRegular
-        }
+          NText {
+            id: regularName
+            visible: !step.isCurrent && breadcrumbs.allNames
+            text: step.modelData.label || ""
+            pointSize: Style.fontSizeS
+            color: step.index <= root.currentStep ? AtmoColor.mPrimary : AtmoColor.mOnSurfaceVariant
+            font.weight: Style.fontWeightRegular
+          }
 
-        Rectangle {
-          width: 40
-          height: 2
-          radius: 1
-          color: index < root.currentStep ? AtmoColor.mPrimary : AtmoColor.mSurfaceVariant
-          visible: index < root.totalSteps - 1
+          NText {
+            id: boldName
+            visible: step.isCurrent
+            text: regularName.text
+            pointSize: regularName.pointSize
+            color: AtmoColor.mPrimary
+            font.weight: Style.fontWeightBold
+            Layout.fillWidth: !breadcrumbs.allNames
+            Layout.maximumWidth: Math.ceil(implicitWidth)
+          }
+
+          Rectangle {
+            id: connector
+            readonly property int fullLength: 40
+            Layout.fillWidth: !breadcrumbs.allNames
+            Layout.preferredWidth: breadcrumbs.allNames ? fullLength : 0
+            implicitHeight: 2
+            radius: 1
+            color: step.index < root.currentStep ? AtmoColor.mPrimary : AtmoColor.mSurfaceVariant
+            visible: !step.isLast
+          }
         }
       }
     }
@@ -84,19 +136,22 @@ ColumnLayout {
 
   // Divider
   Rectangle {
+    id: topDivider
     Layout.fillWidth: true
-    Layout.preferredHeight: 1
+    implicitHeight: 1
     color: AtmoColor.mOutline
     opacity: 0.2
     visible: root.totalSteps > 1
   }
 
   // -----------------------------------------------------
-  // Step header (icon + title + description from the model)
+  // Step header (icon + title + description from the model). On a very low screen the
+  // step needs its room more; the name of the step is in the row above as well.
   RowLayout {
+    id: header
     Layout.fillWidth: true
     spacing: Style.marginM
-    visible: (root.currentStepData.label || "") !== ""
+    visible: (root.currentStepData.label || "") !== "" && WizardSteps.headerFits(root.height, [breadcrumbs, topDivider, bottomDivider, footer].map(part => part.implicitHeight), root.spacing, implicitHeight)
 
     Rectangle {
       width: 40
@@ -123,6 +178,7 @@ ColumnLayout {
         pointSize: Style.fontSizeXL
         font.weight: Style.fontWeightBold
         color: AtmoColor.mPrimary
+        Layout.fillWidth: true
       }
 
       NText {
@@ -137,11 +193,10 @@ ColumnLayout {
   }
 
   // -----------------------------------------------------
-  // Step content — every step is scrollable by construction
+  // Step content: every step can scroll, so it takes the height that is left
   Item {
     Layout.fillWidth: true
     Layout.fillHeight: true
-    Layout.minimumHeight: Math.round(200 * Style.uiScaleRatio)
 
     StackLayout {
       id: stepStack
@@ -154,6 +209,7 @@ ColumnLayout {
 
         delegate: NScrollView {
           id: stepScrollView
+          contentWidth: availableWidth
           horizontalPolicy: ScrollBar.AlwaysOff
           verticalPolicy: ScrollBar.AsNeeded
 
@@ -171,8 +227,9 @@ ColumnLayout {
 
   // Divider
   Rectangle {
+    id: bottomDivider
     Layout.fillWidth: true
-    Layout.preferredHeight: 1
+    implicitHeight: 1
     color: AtmoColor.mOutline
     opacity: 0.2
   }
@@ -180,15 +237,20 @@ ColumnLayout {
   // -----------------------------------------------------
   // Footer controls
   RowLayout {
+    id: footer
     Layout.fillWidth: true
     Layout.preferredHeight: 44
 
     NButton {
       text: I18n.tr("setup.skip-setup")
       outlined: true
+      elideText: true
+      Layout.fillWidth: true
+      Layout.maximumWidth: Math.ceil(implicitWidth)
       Layout.preferredHeight: 44
       visible: root.showSkip
-      enabled: !root.controlsLocked
+      enabled: !root.controlsLocked || root.retryAvailable || root.skipAvailable
+      keyboardAccessible: true
       onClicked: root.skipped()
     }
 
@@ -215,10 +277,13 @@ ColumnLayout {
     NButton {
       text: "← " + I18n.tr("common.back")
       outlined: true
-      visible: root.currentStep > 0
-      enabled: !root.controlsLocked
+      visible: root.currentStep > 0 || root.retryAvailable
+      enabled: !root.controlsLocked || root.retryAvailable
+      keyboardAccessible: true
       Layout.preferredHeight: 44
       onClicked: {
+        if (root.retryAvailable)
+          root.withdrawn();
         if (root.currentStep > 0) {
           root.currentStep--;
         }
@@ -226,8 +291,9 @@ ColumnLayout {
     }
 
     NButton {
-      text: root.retryAvailable ? "Retry retained head" : root.currentStep === root.totalSteps - 1 ? I18n.tr("setup.all-done") : I18n.tr("common.continue") + " →"
+      text: root.retryAvailable ? I18n.tr("common.try-again") : root.currentStep === root.totalSteps - 1 ? I18n.tr("setup.all-done") : I18n.tr("common.continue") + " →"
       enabled: !root.controlsLocked || root.retryAvailable
+      keyboardAccessible: true
       Layout.preferredHeight: 44
       onClicked: {
         if (root.retryAvailable) {

@@ -349,6 +349,23 @@
     "time-left": "Pozostały czas: {time}",
     "time-until-full": "Czas do pełnego naładowania: {time}"
   },
+  "bindings": {
+    "status": {
+      "running": "Stosowanie skrótów klawiszowych...",
+      "slow": "To trwa dłużej niż zwykle. Możesz to pominąć: pozostałe wybory są zapisane, a skróty zostaną wypróbowane ponownie przy następnym logowaniu.",
+      "failed": "Nie udało się zastosować skrótów klawiszowych.",
+      "setup-failed": "Nie udało się zapisać Twoich wyborów.",
+      "unapplied": "Wybrane skróty nie są jeszcze używane. Ponowna próba nastąpi przy następnym logowaniu.",
+      "waiting": "Twój ostatni wybór czeka, aż ten problem zostanie rozwiązany."
+    },
+    "reason": {
+      "keyd": "Twój użytkownik nie może zmienić pliku /etc/keyd/atmosphera.",
+      "wallpaper": "Nie udało się wczytać wybranej tapety.",
+      "unsaved": "Nie udało się zapisać ustawień na dysku.",
+      "service": "Usługa systemowa potrzebna skrótom nie uruchomiła się.",
+      "unexpected": "Wystąpił nieoczekiwany błąd. Szczegóły są w dzienniku Atmosphery."
+    }
+  },
   "bluetooth": {
     "panel": {
       "available-devices": "Dostępne urządzenia",
@@ -572,7 +589,8 @@
     "windows": "Okna",
     "yes": "Tak",
     "icons": "Icons",
-    "changelog": "Changelog"
+    "changelog": "Changelog",
+    "try-again": "Spróbuj ponownie"
   },
   "control-center": {
     "power-profile": {
@@ -1984,6 +2002,10 @@
       "disconnected": "Rozłączono z '{ssid}'",
       "incorrect-password": "Nieprawidłowe hasło",
       "network-not-found": "Nie znaleziono sieci"
+    },
+    "bindings": {
+      "not-applied": "Skróty klawiszowe nie zostały zastosowane",
+      "kept": "Twój wybór jest zapisany i zostanie wypróbowany ponownie przy następnym logowaniu. Możesz też wybrać go ponownie w {place}."
     }
   },
   "tooltips": {

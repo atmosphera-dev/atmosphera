@@ -349,6 +349,23 @@
     "time-left": "Tempo restante: {time}",
     "time-until-full": "Tempo até carga completa: {time}"
   },
+  "bindings": {
+    "status": {
+      "running": "A aplicar os atalhos de teclado...",
+      "slow": "Isto está a demorar mais do que o habitual. Pode ignorar: as suas outras escolhas estão guardadas e os atalhos serão tentados de novo no próximo início de sessão.",
+      "failed": "Não foi possível aplicar os atalhos de teclado.",
+      "setup-failed": "Não foi possível guardar as suas escolhas.",
+      "unapplied": "Os atalhos escolhidos ainda não estão em uso. Serão tentados de novo no próximo início de sessão.",
+      "waiting": "A sua última escolha aguarda até que isto seja resolvido."
+    },
+    "reason": {
+      "keyd": "O seu utilizador não pode alterar o ficheiro /etc/keyd/atmosphera.",
+      "wallpaper": "Não foi possível carregar o papel de parede escolhido.",
+      "unsaved": "Não foi possível gravar as definições no disco.",
+      "service": "Um serviço do sistema de que os atalhos precisam não arrancou.",
+      "unexpected": "Ocorreu um erro inesperado. Os detalhes estão no registo do Atmosphera."
+    }
+  },
   "bluetooth": {
     "panel": {
       "available-devices": "Dispositivos disponíveis",
@@ -572,7 +589,8 @@
     "windows": "Janelas",
     "yes": "Sim",
     "icons": "Icons",
-    "changelog": "Changelog"
+    "changelog": "Changelog",
+    "try-again": "Tentar novamente"
   },
   "control-center": {
     "power-profile": {
@@ -1984,6 +2002,10 @@
       "disconnected": "Desconectado de '{ssid}'",
       "incorrect-password": "Senha incorreta",
       "network-not-found": "Rede não encontrada"
+    },
+    "bindings": {
+      "not-applied": "Atalhos de teclado não aplicados",
+      "kept": "A sua escolha está guardada e será tentada de novo no próximo início de sessão. Também pode escolhê-la novamente em {place}."
     }
   },
   "tooltips": {

@@ -184,9 +184,9 @@ ShellRoot {
 
   function skip(): void {
     suggest(() => {
+      record("Skip takes no suggestion", wizard.capturedWork(false).wallpaper === "");
       panel().skipped();
-      record("Skip takes no suggestion", submitted() === "");
-      waitFor("Skip closes the wizard", () => ended(), () => {
+      waitFor("Skip closes the wizard, and its request ends", () => !wizard.isPanelOpen && BindingsService.queueCount === 0, () => {
         record("Skip leaves the outputs alone", allUse(""));
         report(0);
       });

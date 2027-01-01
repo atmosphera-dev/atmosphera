@@ -349,6 +349,23 @@
     "time-left": "Kalan süre: {time}",
     "time-until-full": "Dolma süresi: {time}"
   },
+  "bindings": {
+    "status": {
+      "running": "Klavye kısayolları uygulanıyor...",
+      "slow": "Bu, normalden uzun sürüyor. Atlayabilirsiniz: diğer seçimleriniz kaydedildi, kısayollar bir sonraki oturum açışınızda yeniden denenecek.",
+      "failed": "Klavye kısayolları uygulanamadı.",
+      "setup-failed": "Seçimleriniz kaydedilemedi.",
+      "unapplied": "Seçilen kısayollar henüz kullanımda değil. Bir sonraki oturum açışınızda yeniden denenecek.",
+      "waiting": "Son seçiminiz bu sorun çözülene kadar bekliyor."
+    },
+    "reason": {
+      "keyd": "Kullanıcınız /etc/keyd/atmosphera dosyasını değiştiremiyor.",
+      "wallpaper": "Seçilen duvar kağıdı yüklenemedi.",
+      "unsaved": "Ayarlarınız diske yazılamadı.",
+      "service": "Kısayolların ihtiyaç duyduğu bir sistem hizmeti başlamadı.",
+      "unexpected": "Beklenmeyen bir sorun oluştu. Ayrıntılar Atmosphera günlüğünde."
+    }
+  },
   "bluetooth": {
     "panel": {
       "available-devices": "Mevcut cihazlar",
@@ -572,7 +589,8 @@
     "windows": "Pencereler",
     "yes": "Evet",
     "icons": "Icons",
-    "changelog": "Changelog"
+    "changelog": "Changelog",
+    "try-again": "Yeniden dene"
   },
   "control-center": {
     "power-profile": {
@@ -1984,6 +2002,10 @@
       "disconnected": "'{ssid}' bağlantısı kesildi",
       "incorrect-password": "Yanlış şifre",
       "network-not-found": "Ağ bulunamadı"
+    },
+    "bindings": {
+      "not-applied": "Klavye kısayolları uygulanmadı",
+      "kept": "Seçiminiz kaydedildi ve bir sonraki oturum açışınızda yeniden denenecek. Şuradan da yeniden seçebilirsiniz: {place}."
     }
   },
   "tooltips": {

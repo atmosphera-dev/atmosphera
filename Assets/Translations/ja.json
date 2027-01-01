@@ -349,6 +349,23 @@
     "time-left": "残り時間：{time}",
     "time-until-full": "充電完了まで：{time}"
   },
+  "bindings": {
+    "status": {
+      "running": "ショートカットキーを適用しています...",
+      "slow": "通常より時間がかかっています。スキップできます。ほかの選択は保存されており、ショートカットキーは次回ログイン時に再試行されます。",
+      "failed": "ショートカットキーを適用できませんでした。",
+      "setup-failed": "選択した内容を保存できませんでした。",
+      "unapplied": "選択したショートカットキーはまだ有効ではありません。次回ログイン時に再試行されます。",
+      "waiting": "最新の選択は、この問題が解決するまで待機します。"
+    },
+    "reason": {
+      "keyd": "現在のユーザーは /etc/keyd/atmosphera を変更できません。",
+      "wallpaper": "選択した壁紙を読み込めませんでした。",
+      "unsaved": "設定をディスクに書き込めませんでした。",
+      "service": "ショートカットキーに必要なシステムサービスが起動しませんでした。",
+      "unexpected": "予期しない問題が発生しました。詳細は Atmosphera のログにあります。"
+    }
+  },
   "bluetooth": {
     "panel": {
       "available-devices": "利用可能なデバイス",
@@ -572,7 +589,8 @@
     "windows": "ウィンドウ",
     "yes": "はい",
     "icons": "Icons",
-    "changelog": "Changelog"
+    "changelog": "Changelog",
+    "try-again": "再試行"
   },
   "control-center": {
     "power-profile": {
@@ -1984,6 +2002,10 @@
       "disconnected": "{ssid} から切断しました",
       "incorrect-password": "パスワードが違います",
       "network-not-found": "ネットワークが見つかりません"
+    },
+    "bindings": {
+      "not-applied": "ショートカットキーは適用されていません",
+      "kept": "選択は保存され、次回ログイン時に再試行されます。{place} でもう一度選択することもできます。"
     }
   },
   "tooltips": {

@@ -6,3 +6,9 @@ function zedKeymapProblem(output) {
     const match = /^\[bindings-apply\] zed keymap left unchanged: (.*)$/m.exec(output);
     return match ? match[1] : "";
 }
+
+// Why the deployment script failed: what it said last, or how it ended.
+function problem(result) {
+    const lines = result.stderr.split("\n").map(line => line.replace(/^\[bindings-apply\] /, "").trim()).filter(line => line);
+    return lines.pop() ?? result.error;
+}

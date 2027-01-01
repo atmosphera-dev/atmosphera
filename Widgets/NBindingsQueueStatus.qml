@@ -1,34 +1,43 @@
 import QtQuick
 import QtQuick.Layouts
+import "../Helpers/BindingsStatus.js" as BindingsStatus
 import qs.Commons
 
+// What is going on with the keyboard shortcuts, in plain words. Empty if all is well.
 ColumnLayout {
   id: root
-  property var queueStatus: ({ "state": "Idle", "queueCount": 0, "error": "" })
+  property var queueStatus: ({
+                               "state": "Idle"
+                             })
+  property string reason: ""
+  property bool slow: false
+  // Shows "Try again" below the text, if set
   property var retry: null
+  readonly property string message: BindingsStatus.message(root.queueStatus, root.slow)
+  readonly property bool failed: root.queueStatus.state === "Stopped"
   spacing: Style.marginS
+  visible: root.message !== ""
 
   NText {
     Layout.fillWidth: true
     wrapMode: Text.WordWrap
-    pointSize: Style.fontSizeS
-    text: root.queueStatus.state === "WaitingStartup" ? "Waiting for startup"
-          : root.queueStatus.state === "Stopped" ? "Stopped at " + root.queueStatus.headEnvironment + ": " + root.queueStatus.error
-          : root.queueStatus.state === "Running" ? "Running " + root.queueStatus.headEnvironment + " · " + root.queueStatus.stage
-          : "Saved/deployed requests complete; niri handoff accepted where applicable"
+    pointSize: Style.fontSizeM
+    color: root.failed ? AtmoColor.mError : AtmoColor.mOnSurface
+    text: root.message ? I18n.tr(root.message) : ""
   }
   NText {
     Layout.fillWidth: true
-    wrapMode: Text.WordWrap
+    visible: text !== ""
+    wrapMode: Text.Wrap
+    maximumLineCount: 4
     pointSize: Style.fontSizeS
-    text: "Requested: " + (root.queueStatus.requestedEnvironment || "none") + " · waiting: " + (root.queueStatus.waitingCount || 0)
+    color: AtmoColor.mOnSurfaceVariant
+    text: (root.failed ? [root.reason, root.queueStatus.choiceWaits ? I18n.tr("bindings.status.waiting") : ""] : []).filter(line => line).join("\n")
   }
   NButton {
     objectName: "bindingsQueueRetry"
-    visible: root.queueStatus.state === "Stopped"
-    text: "Retry retained head"
-    onClicked: {
-      if (typeof root.retry === "function") root.retry();
-    }
+    visible: typeof root.retry === "function" && (root.failed || root.queueStatus.state === "Idle")
+    text: I18n.tr("common.try-again")
+    onClicked: root.retry()
   }
 }

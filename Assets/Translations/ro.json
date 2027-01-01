@@ -349,6 +349,23 @@
     "time-left": "Timp rămas: {time}",
     "time-until-full": "Timp până la încărcare completă: {time}"
   },
+  "bindings": {
+    "status": {
+      "running": "Se aplică scurtăturile de tastatură...",
+      "slow": "Durează mai mult decât de obicei. Poți sări peste: celelalte alegeri sunt salvate, iar scurtăturile vor fi încercate din nou la următoarea autentificare.",
+      "failed": "Scurtăturile de tastatură nu au putut fi aplicate.",
+      "setup-failed": "Alegerile tale nu au putut fi salvate.",
+      "unapplied": "Scurtăturile alese nu sunt încă folosite. Vor fi încercate din nou la următoarea autentificare.",
+      "waiting": "Ultima ta alegere așteaptă până când se rezolvă problema."
+    },
+    "reason": {
+      "keyd": "Utilizatorul tău nu poate modifica fișierul /etc/keyd/atmosphera.",
+      "wallpaper": "Imaginea de fundal aleasă nu a putut fi încărcată.",
+      "unsaved": "Setările nu au putut fi scrise pe disc.",
+      "service": "Un serviciu de sistem de care au nevoie scurtăturile nu a pornit.",
+      "unexpected": "A apărut o problemă neașteptată. Detaliile sunt în jurnalul Atmosphera."
+    }
+  },
   "bluetooth": {
     "panel": {
       "available-devices": "Dispozitive disponibile",
@@ -572,7 +589,8 @@
     "windows": "Windows",
     "yes": "Da",
     "icons": "Icons",
-    "changelog": "Changelog"
+    "changelog": "Changelog",
+    "try-again": "Încearcă din nou"
   },
   "control-center": {
     "power-profile": {
@@ -1984,6 +2002,10 @@
       "disconnected": "Deconectat de la '{ssid}'",
       "incorrect-password": "Parolă incorectă",
       "network-not-found": "Rețeaua nu a fost găsită"
+    },
+    "bindings": {
+      "not-applied": "Scurtăturile de tastatură nu sunt aplicate",
+      "kept": "Alegerea ta este salvată și va fi încercată din nou la următoarea autentificare. O poți alege din nou și în {place}."
     }
   },
   "tooltips": {
