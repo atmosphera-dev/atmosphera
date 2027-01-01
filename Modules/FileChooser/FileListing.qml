@@ -179,13 +179,13 @@ FocusScope {
   }
     function thumbnailState() {
     return {
-    tiles: activeEntries(activeView).filter(item => item.thumbnailActive).map(thumbnailEntryState),
     entries: activeEntries(activeView).map(thumbnailEntryState)
   };
   }
     function thumbnailEntryState(item) {
     var rect = item.mapToItem(activeView, 0, 0, item.width, item.height);
     return Object.assign({}, item.thumbnailState, {
+    active: item.thumbnailActive,
     index: item.index,
     firstShown: firstShown,
     lastShown: lastShown,

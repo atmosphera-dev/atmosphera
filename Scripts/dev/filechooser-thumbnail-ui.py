@@ -18,6 +18,7 @@ from filechooser_regression import guest
 from filechooser_profile import current_profile, exact_source, profile_argument
 from filechooser_isolation import enter, input_command
 from image_decoding_observer import DecoderObserver
+from filechooser_snapshot import decode_snapshot
 
 
 def main():
@@ -65,7 +66,7 @@ def main():
     def ipc(member, *args):
         return command(["qs", "-p", probe, "ipc", "call", "filechooserHarness", member, *args])
     def state():
-        return json.loads(ipc("state"))
+        return decode_snapshot(ipc("state"))
     def wait(predicate, seconds=20):
         deadline = time.monotonic() + seconds
         last = None

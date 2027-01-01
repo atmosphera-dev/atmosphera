@@ -276,7 +276,7 @@ def main():
        rendered: root.previewRenderer ? root.previewRenderer.previewState : "",
        playback: root.playbackState,
       position: root.previewRenderer && root.previewRenderer.position !== undefined ? root.previewRenderer.position : -1,
-      tiles: root.thumbnailState().tiles
+      tiles: root.thumbnailState().entries.filter(entry => entry.active)
     }); }
   }
 ''', root_id="root")
