@@ -2,7 +2,7 @@
 
 Guest-only, in its Wayland session, with TMPDIR on its disk. Only the program that
 deploys a style is a stand-in: it waits while a file named "hold" exists, and fails
-while there is one named "fail". fixtures/DeployProbe.qml is the other half.
+while there is one named "fail", or "fail-" and the style. fixtures/DeployProbe.qml is the other half.
 """
 import argparse
 import json
@@ -15,7 +15,7 @@ from plugin_core_probe import FIXTURES, put_json, require, run_probe
 DEPLOY = '''#!/usr/bin/env bash
 echo "start ${*: -1}" >> "$DEPLOY_ROOT/log"
 while [[ -e $DEPLOY_ROOT/hold ]]; do sleep .02; done
-[[ ! -e $DEPLOY_ROOT/fail ]]; code=$?
+[[ ! -e $DEPLOY_ROOT/fail && ! -e $DEPLOY_ROOT/fail-${*: -1} ]]; code=$?
 echo "end ${*: -1}" >> "$DEPLOY_ROOT/log"
 ((code)) && echo "[bindings-apply] managed keyd layer is not writable" >&2
 exit $code

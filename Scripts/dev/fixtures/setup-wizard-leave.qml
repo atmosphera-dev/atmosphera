@@ -260,6 +260,74 @@ ShellRoot {
     }));
   }
 
+  // Skips a setup with this style while the queue is busy.
+  function skipWith(style: string, next: var): void {
+    wizard.open();
+    probe.waitFor("the wizard opens for " + style, () => wizard.isPanelVisible && !!panel() && wizard.interactionActive, () => {
+      wizard.selectedBindingEnvironment = style;
+      press("setup.skip-setup");
+      probe.waitFor("it closes for " + style, () => closed() && probe.stored("bindings").environment === style, next);
+    });
+  }
+
+  function kept(): var {
+    return notices().filter(title => title === I18n.tr("toast.bindings.not-applied")).length;
+  }
+
+  // Two skipped setups wait behind a request that fails. Each is given up by itself.
+  function twoSkipped(): void {
+    Settings.data.general.animationDisabled = true;
+    probe.beginWell(() => probe.sh("touch hold fail", () => {
+      const foreign = probe.request("foreign", "none");
+      probe.waitFor("the other request runs", () => probe.deploys().length === 1, () => skipWith("macos", () => skipWith("none", () => probe.sh("rm hold", () => {
+        probe.waitFor("the other request fails", () => BindingsService.state === "Stopped", () => probe.waitFor("both are told", () => kept() === 2, () => {
+          probe.expect("nothing of them is left", [BindingsService.queueCount, BindingsService.headRequestId === foreign, Object.keys(SetupService._skipped)], [1, true, []]);
+          probe.expect("the later choice is kept", probe.stored("bindings").environment, "none");
+          probe.finish();
+        }));
+      }))));
+    }));
+  }
+
+  // The first one ends well while the second one still waits, behind a request that fails.
+  function firstSkippedEnds(): void {
+    Settings.data.general.animationDisabled = true;
+    probe.beginWell(() => probe.sh("touch hold", () => skipWith("none", () => {
+      probe.waitFor("the first one runs", () => probe.deploys().length === 1, () => {
+        const foreign = probe.request("foreign", "macos");
+        skipWith("macos", () => {
+          BindingsService.requestFinished.connect((id, attempt, environment, success) => {
+            if (!success)
+              probe.reports.push("stopped at " + (id === foreign ? "foreign" : id));
+          });
+          probe.sh("touch fail-macos; rm hold", () => probe.waitFor("the second one is told", () => kept() === 1, () => {
+            probe.expect("the first one was applied, and the second one didn't run", [probe.deploys(), probe.reports], [["start none", "end none", "start macos", "end macos"], ["stopped at foreign", "foreign failed"]]);
+            probe.expect("its choice is kept", [probe.stored("bindings").environment, BindingsService.queueCount], ["macos", 1]);
+            probe.finish();
+          }));
+        });
+      });
+    })));
+  }
+
+  // An older one is given up after a later choice was stored.
+  function laterChoiceKept(): void {
+    Settings.data.general.animationDisabled = true;
+    probe.beginWell(() => probe.sh("touch hold fail", () => {
+      probe.request("foreign", "none");
+      probe.waitFor("the other request runs", () => probe.deploys().length === 1, () => skipWith("macos", () => {
+        let done = false;
+        BindingsService.storeChoice("none", () => done = true);
+        probe.waitFor("a later choice is stored", () => done, () => probe.sh("rm hold", () => {
+          probe.waitFor("the skipped one is told", () => kept() === 1, () => {
+            probe.expect("and the later choice stays", probe.stored("bindings").environment, "none");
+            probe.finish();
+          });
+        }));
+      }));
+    }));
+  }
+
   function slow(): void {
     opened(() => probe.sh("touch hold", () => {
       wizard.patience = 400;

@@ -18,8 +18,8 @@ Singleton {
   // about their wallpaper.
   property var _savedAhead: ({})
   property int _serial: 0
-  // The shortcut request of a setup that was skipped, while it can still fail
-  property string _skipped: ""
+  // The shortcut requests of skipped setups that can still fail, by their id
+  property var _skipped: ({})
 
   // Setup may only suggest a wallpaper while no output has one.
   function suggestionAllowed() {
@@ -73,7 +73,7 @@ Singleton {
     }
     const id = BindingsService.requestEnvironment(environment, function (success, error, ended) {
       if (success)
-        root._skipped = "";
+        delete root._skipped[ended];
       else
         root._keepForLater(ended, error);
     }, {
@@ -81,7 +81,7 @@ Singleton {
     });
     const asked = BindingsService.requestStatus(id);
     if (asked.outstanding) {
-      root._skipped = id;
+      root._skipped[id] = true;
       // Nobody waits for it here, so the style is kept whatever it waits for.
       if (asked.status === "Waiting")
         BindingsService.storeChoice(environment);
@@ -89,21 +89,23 @@ Singleton {
     }
   }
 
-  // Its shortcuts can also be held up by a request of somebody else that fails.
+  // Their shortcuts can also be held up by a request of somebody else that fails.
   function _checkSkipped() {
-    if (root._skipped && BindingsService.state === "Stopped" && BindingsService.requestStatus(root._skipped).status === "Waiting")
-      root._keepForLater(root._skipped, BindingsService.lastError);
+    if (BindingsService.state !== "Stopped")
+      return;
+    const error = BindingsService.lastError;
+    for (const id of Object.keys(root._skipped)) {
+      // Giving one up can end another one.
+      if (root._skipped[id] && BindingsService.requestStatus(id).status === "Waiting")
+        root._keepForLater(id, error);
+    }
   }
 
   function _keepForLater(requestId, error) {
-    const request = BindingsService.requestStatus(requestId);
     const stage = BindingsService.status.stage;
-    root._skipped = "";
+    delete root._skipped[requestId];
     BindingsService.withdraw(requestId);
-    if (request.styleSaved)
-      root._reportKept(true, stage, error);
-    else
-      BindingsService.storeChoice(request.environment, (stored, problem) => root._reportKept(stored, stored ? stage : "save", stored ? error : problem));
+    BindingsService.keepChoice(requestId, (stored, problem) => root._reportKept(stored, stored ? stage : "save", stored ? error : problem));
   }
 
   function _reportKept(stored, stage, error) {

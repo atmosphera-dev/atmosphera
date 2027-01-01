@@ -84,6 +84,7 @@ Singleton {
     var id = "bindings-" + (++root._serial);
     var record = {
       "id": id,
+      "serial": root._serial,
       "environment": String(environment),
       "kind": kind || "environment",
       "context": options && options.context ? String(options.context) : "",
@@ -173,7 +174,24 @@ Singleton {
 
   // Saves a style for the next start of the shell and applies nothing now.
   function storeChoice(environment, onComplete) {
-    var record = root._record(environment, onComplete);
+    return root._store(root._record(environment, onComplete));
+  }
+
+  // Saves the style of a request that was given up in the same way, unless the settings
+  // have it, or one that was chosen later.
+  function keepChoice(identity, onComplete) {
+    var given = root._records[identity];
+    var last = root._lastStored;
+    if (root._stillStored(given) || (last && last.serial > given.serial)) {
+      root._notify(onComplete, true, "", given, given.attemptId);
+      return;
+    }
+    var record = root._record(given.environment, onComplete);
+    record.serial = given.serial;
+    root._store(record);
+  }
+
+  function _store(record) {
     record.status = "Storing";
     root._lastStored = record;
     Settings.saveBindingsEnvironment(record.environment, function (result) {
@@ -264,7 +282,6 @@ Singleton {
                       "status": record.status,
                       "outstanding": root._outstanding(record),
                       "setupSaved": !!record.setupReceipt,
-                      "styleSaved": !!record.settingsReceipt,
                       "attemptId": record.attemptId,
                       "error": record.error,
                       "handoff": record.handoff
