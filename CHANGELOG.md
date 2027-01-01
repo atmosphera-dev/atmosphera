@@ -1,5 +1,178 @@
 # Changelog
 
+## [0.15.10] - 2027-01-01
+
+The file chooser has a new look and a new engine. The setup can always be left,
+even when a step fails, and shows the Atmosphera logo, as About does; the dock
+shows the "A" alone. Shortcuts and Developer Mode keep working after an update
+without logging out.
+
+There is one new required package, `qt6-fioqml`. It and the other changes that
+can affect an existing setup are listed under "Upgrade notes".
+
+### 2027-01-01
+
+**Fixes**
+
+When the keyboard shortcuts can't be applied, the setup no longer locks every
+button. Skip closes it at once and keeps the other choices, Back gives the
+steps free, and "Try again" repeats what failed. Skip also works when a step
+takes unusually long. Shortcuts that aren't applied are tried again at the next
+login, and a notification says so. If applying them fails at the start of the
+shell, another style can still be chosen. The setup and Settings > General >
+Shortcuts say in plain words what is wrong, in every language.
+
+On small or scaled screens the setup stays within its panel: where the names of
+the steps don't fit, only the current one shows its name.
+
+- Report a kept style once it is saved (`7c872fd62`)
+- Track every skipped setup by itself (`575c447ab`)
+- Check the wallpaper of a setup that waited (`e130d133e`)
+- Notice when a later style was stored (`b2f943a85`)
+- Let the user leave the setup after a failure (`a28040bd2`)
+- Let a caller withdraw its shortcuts request (`dea6aa849`)
+- Keep the setup within its panel (`d3025e650`)
+- Say that Ctrl+arrows need niri (`2cc948a64`)
+
+### 2026-12-31
+
+**Fixes**
+
+After an update of niri, a restarted shell refused the running niri, so the
+shortcuts couldn't be changed and the setup couldn't be finished until the next
+login. With Developer Mode on, a restart after an update of Atmosphera ended in
+Safe Mode; now the edits are used over the new version. If a program still uses
+the folder of the edits, the system shell starts and names that folder.
+
+The shell no longer waits for the disk when a panel or notification closes.
+Controls could stop working until they were created again; that is fixed for
+everything but the lock screens.
+
+About says "Quickshell" instead of "Noctalia QS" and shows the used disk space
+instead of "NaN GB". The setup names the right keys of the macOS style, and
+says that it needs xremap and the `input` group. The documentation button opens
+Atmosphera's own README.
+
+In the file chooser, a refused delete is explained for each item, names that
+look like an address are taken as names, and the keyboard stays where it was
+while the sidebar refreshes, a question appears or the preview closes.
+
+- Open Atmosphera's own documentation (`54474d87b`)
+- Describe the dock step and the macOS shortcuts as they are (`7f199b2a8`)
+- Show Quickshell and the used disk size in About (`27ad08d3e`)
+- Recognize a running program after its update (`d0bf84e7a`)
+- Mount Developer Mode again after an update (`9d5526cfd`)
+- Keep Qt's window cache in memory instead of turning it off (`4b19a73c3`)
+- Announce what a delete left behind when its folder is gone (`615206b7a`)
+- Leave the lock screens as they are for now (`6c9274e98`)
+- Give the keys back to the list when the preview ends (`172af9380`)
+- Close open menus when a question appears (`d2317031c`)
+- Say what a delete left behind when its folder is gone (`7c03bba84`)
+- Take a name like `file:notes.txt` as a name (`1dc1706d7`)
+- Give the player only real video outputs (`c6f5a113e`)
+- Keep objects whole while they are created (`75374687e`)
+- Wait for the retry of a refused folder (`01e64a10e`)
+- Move a favorite with its duplicates (`0d3a5a50e`)
+- Keep the keyboard and questions where the user is (`1d2563e8b`)
+- Complete file addresses in the right folder (`2dd4b44bc`)
+- Explain refused deletes per item (`74b0fb37a`)
+- Keep windows independent of the disk when they close (`c1f8cff61`)
+
+**Features**
+
+The dock's launcher is the "A" without the circle. The round logo is on the
+first screen of the setup, where it grows with the free space, and on the About
+page. A launcher icon that you chose yourself stays.
+
+- Show the logo in About (`1de488d8f`)
+- Welcome with the logo in the setup (`933a1df07`)
+- Show the A alone as the dock's launcher (`1fd4d636c`)
+
+**Performance**
+
+- Create the marks on file tiles only when shown (`5e761c162`)
+
+**Cleanup**
+
+The shell no longer asks GitHub for a list of contributors that nothing showed.
+
+- Remove unused texts (`1ae54f141`)
+- Stop fetching contributors (`58c4dc554`)
+
+**Tests**
+
+Nothing here changes the installed shell.
+
+- Give long file chooser runs their time and wait for the lists (`c5d68a53c`)
+- Report a crashed fixture check (`5908e4bcb`)
+- Don't take a silent child for a clean one (`10df1d0e4`)
+- Run the file chooser with the shell's Qt settings (`910709485`)
+- Give the complete walk time on slow machines (`c02d56187`)
+- Send a double-click as one gesture (`70f5cf666`)
+- Accept relative paths in the window disk check (`804eb58ea`)
+- Report a run that stops early (`b258f8776`)
+- Keep test windows at one size (`ea26b7d19`)
+- Follow the file name field in the portal run (`52ebc9579`)
+
+### 2026-12-30
+
+**Upgrade notes**
+
+The shell needs `qt6-fioqml` 0.1.0 or later and doesn't start without it. The
+AUR packages and the Nix flake bring it along. After a manual install, install
+it before you update.
+
+A delete in the file chooser that is still running when the shell quits stops
+there, with the remaining files left in place.
+
+- Require `qt6-fioqml` 0.1.0 (`77bb097f5`)
+
+**Features**
+
+The file chooser no longer dims or blocks the screen: the bar and other windows
+can be used while it is open, and it can be dragged by its top row. The path
+has the top row, and a click turns it into a text field. The file name, the
+type and the buttons share one bar at the bottom. Layout, size, sorting,
+thumbnails and hidden files are in one View button. In the sidebar, favorites
+are reordered by dragging, and drives that aren't mounted get a mount button.
+
+Replacing and deleting ask on one card that shows the files. Choosing a folder
+shows folders only. In a narrow window the sidebar becomes a popup.
+
+- Leave the bar and other windows usable (`c2f7606e3`)
+- Quieter questions, preview and empty states (`183b0dcf9`)
+- Put name, type and buttons in one bar (`df051d921`)
+- Regroup the sidebar (`4828c9d64`)
+- Give the path the top row (`9e9b0a550`)
+- Gather view options in one button (`c881a8db1`)
+
+**Fixes**
+
+Files whose names aren't valid text can be used. A folder that is replaced
+while an operation runs no longer holds the file chooser up.
+
+- Watch suggestion inputs only while in use (`1a886d803`)
+- Keep names that are not valid text (`030929c6b`)
+- Release an operation when its folder is replaced (`fc37eb137`)
+- Finish navigation to the folder already shown (`2458402fc`)
+- Drop queued work with its dialog (`5b05d9eaa`)
+
+**Refactoring**
+
+The file chooser lists folders and changes files with fioqml instead of its own
+helper programs, and no longer asks for changes at intervals.
+
+- Change files with fioqml (`1854bf7fc`)
+- List folders with fioqml (`3d03345f8`)
+
+**Tests**
+
+Nothing here changes the installed shell.
+
+- Check the preview by what it shows (`fa9387bd2`)
+- Wait until the listing is settled (`ace4affba`)
+- Hold only the check a case means (`97f0ae2f5`)
+
 ## [0.15.9] - 2026-12-31
 
 The dock is new: icons grow under the pointer, starting apps bounce, and apps
