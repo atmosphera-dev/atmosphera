@@ -108,6 +108,8 @@ CASES = {
     # Nothing is stored yet: what a new user gets
     "dock-new-user": dict(probe="dock-new-user.qml.in", prepare=prepare_dock,
                           imports={"import qs.Modules.Dock"}, settings=None),
+    "setup-welcome": dict(probe="setup-welcome.qml.in", prepare=prepare_nothing,
+                          imports={"import qs.Modules.Panels.SetupWizard"}, settings=None),
     "tray": dict(probe="tray.qml.in", prepare=prepare_tray,
                  imports={"import Quickshell.Services.SystemTray"},
                  settings={"bar": {"position": "top", "widgets": {"left": [], "center": [], "right": [
