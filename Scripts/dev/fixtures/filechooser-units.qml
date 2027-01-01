@@ -29,6 +29,7 @@ import qs.Modules.FileChooser
 import qs.Services.Files
 import qs.Services.Plugins
 import qs.Services.UI
+import qs.Widgets
 
 ShellRoot {
   id: root
@@ -2411,7 +2412,79 @@ print(count)
       });
     }
 
+    Loader {
+      id: sidebarSample
+      active: false
+      sourceComponent: Item {
+        property alias box: boxSample
+        property alias entry: entrySample
+        property alias reference: referenceText
+        NSidebarBox {
+          id: boxSample
+          width: 200
+          height: 200
+        }
+        NSidebarEntry {
+          id: entrySample
+          width: 180
+          text: "Sidebar"
+          icon: "folder"
+        }
+        NText {
+          id: referenceText
+        }
+      }
+    }
+    function buildSidebarTests() {
+      step(() => Settings.isLoaded && I18n.isLoaded, function () {
+        sidebarSample.active = true;
+      });
+      for (let card of [false, true]) {
+        step(() => sidebarSample.item !== null, function () {
+          sidebarSample.item.box.card = card;
+        });
+        step(() => true, function () {
+          var box = sidebarSample.item.box, paint = box.children.find(item => item.color !== undefined);
+          report("sidebar.box-" + card, paint.radius === (card ? Style.radiusM : 0) && String(paint.color) === String(card ? AtmoColor.smartAlpha(AtmoColor.mSurfaceVariant) : Qt.rgba(0, 0, 0, 0)) && String(paint.border.color) === String(card ? Style.boxBorderColor : Qt.rgba(0, 0, 0, 0)), {
+                   color: String(paint.color),
+                   radius: paint.radius
+                 });
+        });
+      }
+      for (let state of [[false, false], [false, true], [true, false], [true, true]]) {
+        step(() => true, function () {
+          sidebarSample.item.entry.selected = state[0];
+          sidebarSample.item.entry.hovered = state[1];
+        });
+        step(() => {
+          var entry = sidebarSample.item.entry, paint = entry.children.find(item => item.color !== undefined);
+          var fill = state[0] ? AtmoColor.mPrimary : state[1] ? AtmoColor.mHover : Qt.rgba(0, 0, 0, 0);
+          var foreground = state[0] ? AtmoColor.mOnPrimary : state[1] ? AtmoColor.mOnHover : AtmoColor.mOnSurface;
+          return String(paint.color) === String(fill) && String(entry.foreground) === String(foreground);
+        }, function () {
+          var entry = sidebarSample.item.entry, paint = entry.children.find(item => item.color !== undefined);
+          var fill = state[0] ? AtmoColor.mPrimary : state[1] ? AtmoColor.mHover : Qt.rgba(0, 0, 0, 0);
+          var foreground = state[0] ? AtmoColor.mOnPrimary : state[1] ? AtmoColor.mOnHover : AtmoColor.mOnSurface;
+          same("sidebar.entry-" + state.join("-"), [entry.filled, String(paint.color), String(entry.foreground), entry.font.family, entry.font.weight, entry.inset], [state[0] || state[1], String(fill), String(foreground), sidebarSample.item.reference.font.family, Style.fontWeightSemiBold, Style.marginS]);
+        });
+      }
+      step(() => true, function () {
+        var entry = sidebarSample.item.entry;
+        // This isolated fixture does not register the installed icon set.
+        var descriptor = {
+          type: "font",
+          char: "F",
+          fontFamily: sidebarSample.item.reference.font.family
+        };
+        entry.icon = descriptor;
+        var icon = entry.children.find(item => item.spacing !== undefined).children.find(item => item instanceof AtmoIcon);
+        same("sidebar.entry-icon-descriptor", icon.icon, descriptor);
+        sidebarSample.active = false;
+        gc();
+      });
+    }
     function buildTests() {
+      buildSidebarTests();
       buildPreviewSampleTests();
       buildLookReviewTests();
       same("listing.readiness", [listingReady(null), listingReady({

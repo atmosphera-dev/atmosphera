@@ -304,6 +304,10 @@ def main():
     required.update("preview-samples." + name for name in ("initial", "while-growing", "first-after-growth", "until-ready", "finished", "pixel-frame", "pixel-frame-empty"))
     required.update({'places.elided-title-has-tooltip', 'places.full-title-no-tooltip', 'View.checkbox-focus-box-only', 'overlay.drag-retires-all-tooltip-origins', 'questions.checkbox-focus-box-only', 'overlay.release-restores-tooltip-capability', 'bar.checkbox-focus-box-only'})
     required.add("breadcrumbs.settings-ready")
+    required.update("sidebar.box-" + str(card).lower() for card in (False, True))
+    required.add("sidebar.entry-icon-descriptor")
+    required.update("sidebar.entry-" + "-".join((str(selected).lower(), str(hovered).lower()))
+                    for selected in (False, True) for hovered in (False, True))
     required.add("look.path-separators-muted")
     required.update({"small-bar.options-shrink-before-footer-overflow",
                      "look.sidebar-popup-clears-row-and-footer", "look.sidebar-popup-surface",
