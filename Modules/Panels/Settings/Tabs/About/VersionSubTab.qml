@@ -3,6 +3,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import Quickshell
 import Quickshell.Io
+import "../../../../../Helpers/SystemInfo.js" as SystemInfo
 import qs.Commons
 import qs.Services
 import qs.Services.Compositor
@@ -36,8 +37,6 @@ ColumnLayout {
   property string qsRevision: ""
 
   readonly property bool isGitVersion: Version.isGitVersion
-  readonly property int gigaB: (1024 * 1024 * 1024)
-  readonly property int gigaD: (1000 * 1000 * 1000)
 
   // Compact display: "0.4.0.r75.g9615d8519" → "v0.4.0-r75"; describe
   // "v0.4.0-75-g9615d851" → "v0.4.0-r75"; anything else as-is (v-prefixed)
@@ -120,47 +119,6 @@ ColumnLayout {
     return lines.join(sep);
   }
 
-  function getTelemetryPayload() {
-    const screens = Quickshell.screens || [];
-    const scales = CompositorService.displayScales || {};
-    const monitors = [];
-    for (let i = 0; i < screens.length; i++) {
-      const screen = screens[i];
-      const name = screen.name || "Unknown";
-      const scaleData = scales[name];
-      const scaleValue = (typeof scaleData === "object" && scaleData !== null) ? (scaleData.scale || 1.0) : (scaleData || 1.0);
-      monitors.push({
-                      width: screen.width || 0,
-                      height: screen.height || 0,
-                      scale: scaleValue
-                    });
-    }
-    return {
-      instanceId: "",
-      version: Version.currentVersion,
-      compositor: "",
-      os: HostService.osPretty || "Unknown",
-      ramGb: Math.round((root.getModule("Memory")?.result?.total || 0) / root.gigaB),
-      monitors: monitors,
-      ui: {
-        scaleRatio: Settings.data.general.scaleRatio,
-        fontDefaultScale: Settings.data.ui.fontDefaultScale,
-        fontFixedScale: Settings.data.ui.fontFixedScale
-      }
-    };
-  }
-
-  function copyTelemetryData() {
-    const payload = getTelemetryPayload();
-    const json = JSON.stringify(payload, null, 2);
-    Quickshell.execDetached(["wl-copy", json]);
-    root.feedback?.showToast(root, {
-                               kind: "notice",
-                               title: I18n.tr("panels.about.privacy-title"),
-                               description: "System info copied to clipboard"
-                             });
-  }
-
   function copyInfoToClipboard() {
     let info = "Atmosphera: " + root.currentVersion;
     if (root.isGitVersion && root.commitInfo) {
@@ -170,7 +128,7 @@ ColumnLayout {
 
     if (root.qsVersion) {
       let qsV = root.qsVersion.startsWith("v") ? root.qsVersion : "v" + root.qsVersion;
-      info += "Noctalia QS: " + qsV;
+      info += "Quickshell: " + qsV;
       if (root.qsRevision) {
         info += " (" + root.qsRevision + ")";
       }
@@ -199,7 +157,7 @@ ColumnLayout {
         info += "GPU: " + gpu.result.map(g => g.name || "Unknown").join(", ") + "\n";
       }
       if (mem?.result) {
-        info += "Memory: " + (mem.result.total / root.gigaB).toFixed(1) + " GB \n";
+        info += "Memory: " + SystemInfo.size(mem.result.total, SystemInfo.GIB, "GB") + " \n";
       }
       if (wm?.result) {
         info += "WM: " + (wm.result.prettyName || wm.result.processName || "N/A") + "\n";
@@ -296,20 +254,11 @@ ColumnLayout {
     onExited: function (exitCode) {
       if (exitCode === 0) {
         var output = stdout.text.trim();
-        // Format (old): "noctalia-qs 0.3.0, revision abc12345, distributed by: ..."
-        // Format (new): "noctalia-qs 0.0.9 (revision b602b69c81d96a1d7c645328feb7b1e1d4b7b7a4, distributed by Unset)"
-        // Only set if this is actually noctalia-qs; leave empty for upstream quickshell
-        var match = output.match(/noctalia-qs\s+(\S+?)[\s,(]+revision\s*([0-9a-f]*)/i);
+        // "Quickshell X.Y.Z (revision ..., distributed by ...)"
+        var match = output.match(/Quickshell\s+(\S+?)[\s,(]+revision\s*([0-9a-f]*)/i);
         if (match) {
           root.qsVersion = match[1];
           root.qsRevision = match[2] ? match[2].substring(0, 9) : "";
-        } else {
-          // Upstream quickshell format: "Quickshell X.Y.Z (revision ..., distributed by ...)"
-          var upstreamMatch = output.match(/Quickshell\s+(\S+?)[\s,(]+revision\s*([0-9a-f]*)/i);
-          if (upstreamMatch) {
-            root.qsVersion = upstreamMatch[1];
-            root.qsRevision = upstreamMatch[2] ? upstreamMatch[2].substring(0, 9) : "";
-          }
         }
       }
     }
@@ -530,7 +479,7 @@ ColumnLayout {
         // Quickshell Version
         NText {
           visible: root.qsVersion !== ""
-          text: "Noctalia QS:"
+          text: "Quickshell:"
           color: AtmoColor.mOnSurfaceVariant
           Layout.alignment: Qt.AlignRight | Qt.AlignVCenter
         }
@@ -779,7 +728,7 @@ ColumnLayout {
     NText {
       text: {
         const value = root.getModule("Uptime")?.result?.uptime;
-        return value ? Time.formatVagueHumanReadableDuration(value / 1000) : "-";
+        return value ? Time.formatVagueHumanReadableDuration(value / 1000) : "N/A";
       }
       color: AtmoColor.mOnSurface
       pointSize: sysInfo.textSize
@@ -837,14 +786,7 @@ ColumnLayout {
       pointSize: sysInfo.textSize
     }
     NText {
-      text: {
-        const mem = root.getModule("Memory");
-        if (!mem?.result)
-          return "N/A";
-        const used = (mem.result.used / root.gigaB).toFixed(1);
-        const total = (mem.result.total / root.gigaB).toFixed(1);
-        return used + " GiB / " + total + " GiB";
-      }
+      text: SystemInfo.memoryText(root.getModule("Memory")?.result)
       color: AtmoColor.mOnSurface
       pointSize: sysInfo.textSize
       Layout.fillWidth: true
@@ -858,17 +800,7 @@ ColumnLayout {
       pointSize: sysInfo.textSize
     }
     NText {
-      text: {
-        const disk = root.getModule("Disk");
-        if (!disk?.result || !Array.isArray(disk.result) || disk.result.length === 0)
-          return "N/A";
-        const rootDisk = disk.result.find(d => d.mountpoint === "/");
-        if (!rootDisk?.bytes)
-          return "N/A";
-        const used = (rootDisk.bytes.used / root.gigaD).toFixed(1);
-        const total = (rootDisk.bytes.total / root.gigaD).toFixed(1);
-        return used + " GB / " + total + " GB" + " (" + rootDisk.filesystem + ")";
-      }
+      text: SystemInfo.rootDiskText(root.getModule("Disk")?.result)
       color: AtmoColor.mOnSurface
       pointSize: sysInfo.textSize
       Layout.fillWidth: true
