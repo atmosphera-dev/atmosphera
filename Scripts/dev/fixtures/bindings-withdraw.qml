@@ -283,6 +283,45 @@ ShellRoot {
     });
   }
 
+  // Another style is stored while somebody else's request is being deployed.
+  function storedMeanwhile(next: var): void {
+    probe.beginWell(() => probe.sh("touch hold", () => {
+      probe.request("foreign", "macos");
+      probe.waitFor("the foreign one is deployed", () => probe.deploys().length === 1, () => {
+        let done = false;
+        BindingsService.storeChoice("none", () => done = true);
+        probe.waitFor("the other style is stored", () => done && probe.stored("bindings").environment === "none", next);
+      });
+    }));
+  }
+
+  // The deployment fails. Trying it again is a choice for its style.
+  function storedThenFailed(): void {
+    storedMeanwhile(() => probe.sh("touch fail; rm hold", () => {
+      probe.waitFor("the foreign one fails", () => BindingsService.state === "Stopped", () => probe.sh("rm fail", () => {
+        BindingsService.tryAgain();
+        probe.waitFor("it is applied after all", probe.atRest, () => {
+          probe.expect("what is applied is stored, chosen and shown", [probe.deploys().slice(2), probe.stored("bindings").environment, BindingsService.requestedEnvironment, BindingsService.status.applied], [["start macos", "end macos"], "macos", "macos", true]);
+          probe.finish();
+        });
+      }));
+    }));
+  }
+
+  // It succeeds. The later choice stays, and is said not to be in use.
+  function storedThenApplied(): void {
+    storedMeanwhile(() => probe.sh("rm hold", () => {
+      probe.waitFor("the foreign one is applied", probe.atRest, () => {
+        probe.expect("the stored style is the choice, and isn't in use", [probe.stored("bindings").environment, BindingsService.requestedEnvironment, BindingsService.status.applied], ["none", "none", false]);
+        BindingsService.tryAgain();
+        probe.waitFor("it can be applied", () => probe.atRest() && BindingsService.status.applied, () => {
+          probe.expect("and it is that one", [probe.deploys().slice(2), probe.stored("bindings").environment, BindingsService.requestedEnvironment], [["start none", "end none"], "none", "none"]);
+          probe.finish();
+        });
+      });
+    }));
+  }
+
   // Two are stored at once, while other settings are still being written.
   function storedTwice(): void {
     probe.beginWell(() => {

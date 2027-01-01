@@ -19,7 +19,6 @@ Singleton {
 
   property string _state: "WaitingStartup"
   property string _error: ""
-  property string _latestChoice: "none"
   property string _phase: ""
   property int _serial: 0
   property int _revision: 0
@@ -33,13 +32,18 @@ Singleton {
   property var _deferredStart: null
   // A withdrawn request whose current step has not ended yet
   property var _leaving: null
+  // Whose style was given to the settings last, null while that isn't known
+  property var _lastStored: null
   // The style that is in use, "" while that isn't known
   property string _applied: ""
 
   readonly property string state: root._state
   readonly property bool isApplying: root._state === "Running"
   readonly property string lastError: root._error
-  readonly property string requestedEnvironment: root._latestChoice
+  readonly property string requestedEnvironment: {
+    void root._revision;
+    return root._newestChoice();
+  }
   readonly property int queueCount: {
     void root._revision;
     return root._queue.length;
@@ -61,7 +65,7 @@ Singleton {
       "choiceWaits": root._queue.some((record, index) => index > 0 && record.kind !== "startup"),
       "headRequestId": root.headRequestId,
       "headEnvironment": root.headEnvironment,
-      "requestedEnvironment": root._latestChoice,
+      "requestedEnvironment": root.requestedEnvironment,
       "stage": root._phase,
       "error": root._error,
       "applied": root._applied === root._storedChoice()
@@ -109,10 +113,7 @@ Singleton {
     root._initialized = true;
     root._startupRunner = startupRunner;
     Settings.beginManagedBindings();
-    var environment = root._storedChoice();
-    if (root._serial === 0)
-      root._latestChoice = environment;
-    var startup = root._record(environment, onComplete, null, "startup");
+    var startup = root._record(root._storedChoice(), onComplete, null, "startup");
     root._startupId = startup.id;
     root._queue.unshift(startup);
     root._state = "Idle";
@@ -131,7 +132,6 @@ Singleton {
 
   function requestEnvironment(environment, onComplete, options) {
     var record = root._record(environment, onComplete, options);
-    root._latestChoice = record.environment;
     var last = root._queue[root._queue.length - 1];
     if (last && root._failedStart(last)) {
       root._queue.splice(-1, 0, record);
@@ -164,7 +164,6 @@ Singleton {
     Settings.withdrawManagedRequest(record.id);
     if (record.saveId !== record.id)
       Settings.withdrawManagedRequest(record.saveId);
-    root._latestChoice = root._newestChoice();
     if (wasHead)
       root._advance();
     else
@@ -176,8 +175,7 @@ Singleton {
   function storeChoice(environment, onComplete) {
     var record = root._record(environment, onComplete);
     record.status = "Storing";
-    for (var queued of root._queue)
-      root._saveAgain(queued);
+    root._lastStored = record;
     Settings.saveBindingsEnvironment(record.environment, function (result) {
       var saved = result.status === "saved" || result.status === "nothing_to_save";
       record.status = saved ? "Stored" : "Failed";
@@ -185,22 +183,23 @@ Singleton {
         Settings.releaseManagedRequest(record.id);
       } else {
         Logger.e("Bindings", "The style for the next start was not saved:", record.environment, result.error?.code);
+        root._notStored(record);
         Settings.withdrawManagedRequest(record.id);
       }
-      root._latestChoice = root._newestChoice();
       root._changed();
       root._notify(record.callback, saved, saved ? "" : result.error?.code || "Managed bindings save failed", record, 0);
     }, record.id);
     return record.id;
   }
 
-  // Another style was saved after this request saved its own.
-  function _saveAgain(record) {
-    if (!record.settingsReceipt || record.status === "Running")
-      return;
-    record.settingsReceipt = null;
-    Settings.releaseManagedRequest(record.saveId);
-    record.saveId = record.id + "/" + (record.attemptId + 1);
+  // Whether the style that this request has saved is still the stored one
+  function _stillStored(record) {
+    return !!record.settingsReceipt && root._lastStored === record && record.environment === root._storedChoice();
+  }
+
+  function _notStored(record) {
+    if (root._lastStored === record)
+      root._lastStored = null;
   }
 
   function _outstanding(record) {
@@ -402,15 +401,25 @@ Singleton {
       return;
     // Persistence already succeeded on an earlier deployment attempt. Retry
     // continues that exact receipt, not a second save of a succeeded capture.
-    if (record.settingsReceipt) {
+    if (root._stillStored(record)) {
       root._deploy(record, attempt);
       return;
     }
+    if (record.settingsReceipt) {
+      // Another style was stored since, so this one needs a capture of its own again.
+      record.settingsReceipt = null;
+      Settings.releaseManagedRequest(record.saveId);
+      record.saveId = record.id + "/" + attempt;
+    }
+    root._lastStored = record;
     try {
       Settings.saveBindingsEnvironment(record.environment, function (result) {
+        var saved = result.status === "saved" || result.status === "nothing_to_save";
+        if (!saved)
+          root._notStored(record);
         if (!root._goesOn(record, attempt))
           return;
-        if (result.status !== "saved" && result.status !== "nothing_to_save")
+        if (!saved)
           root._settle(record, attempt, false, result.error?.code || "Managed bindings save failed");
         else {
           record.settingsReceipt = result;
@@ -422,8 +431,6 @@ Singleton {
         // A reset's inherited environment is known only after the native
         // capture is admitted, not when the reset is appended to the FIFO.
         record.environment = String(environment);
-        if (root._newestRequest() === record)
-          root._latestChoice = record.environment;
         root._changed();
       });
     } catch (exception) {
