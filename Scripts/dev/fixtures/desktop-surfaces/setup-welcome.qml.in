@@ -1,0 +1,92 @@
+  // The step alone, in a place as high as a case needs
+  PanelWindow {
+    id: surfacePlace
+    screen: shellRoot.surfaceScreen
+    implicitWidth: 700
+    implicitHeight: 700
+    Loader {
+      id: surfaceStep
+      width: parent.width
+      active: Settings.isLoaded
+      sourceComponent: SetupWelcomeStep {}
+    }
+  }
+  property var surfaceLoads: []
+
+  function setupPanel() {
+    return PanelService.getPanel("setupWizardPanel", surfaceScreen, false);
+  }
+
+  function welcomeStep() {
+    return _find(setupPanel(), item => item instanceof SetupWelcomeStep);
+  }
+
+  function logoIn(step) {
+    return _find(step, child => child.imageState !== undefined);
+  }
+
+  // The size of its logo at the top of the pulse, whether everything is inside the
+  // step, one below the other, and whether the same room is left above and below.
+  function laidOut(height) {
+    const step = surfaceStep.item, logo = logoIn(step).parent, texts = [];
+    const collect = item => item.text ? texts.push(item) : Array.from(item.children).forEach(collect);
+    collect(step);
+    const spans = [logo, ...texts].map(item => [item.mapToItem(step, 0, 0).y, item.mapToItem(step, 0, item.height).y]);
+    const note = texts[texts.length - 1].parent, end = note.mapToItem(step, 0, note.height).y;
+    const ordered = spans.every((span, i) => span[0] >= (i ? spans[i - 1][1] : 0)) && end <= step.height;
+    return [step.height === height, Math.round(logo.height), texts.length, ordered, Math.abs(spans[0][0] - (step.height - end)) <= 1];
+  }
+
+  function surfacesReady() {
+    return Settings.shouldOpenSetupWizard && !!setupPanel() && surfaceStep.item?.width > 0;
+  }
+
+  function surfaceSteps() {
+    const low = surfaceStep.item.implicitHeight;
+    return [
+      {
+        name: "the first screen of the setup wizard shows the logo",
+        act: () => setupPanel().open(),
+        actual: () => {
+          const logo = logoIn(welcomeStep());
+          return [logo.source.split("/Assets/")[1], logo.imageState, logo.visible && logo.width > 0 && logo.height > 0];
+        },
+        expected: ["Logo/atmosphera-round.png", "ready", true]
+      },
+      {
+        name: "in a step as low as its content, the logo has its smallest size",
+        act: () => {
+          logoIn(surfaceStep.item).imageStateChanged.connect(() => surfaceLoads.push(logoIn(surfaceStep.item).imageState));
+          surfaceStep.height = low;
+        },
+        actual: () => laidOut(low),
+        expected: [true, 120, 3, true, true]
+      },
+      {
+        name: "it gets the height that is free",
+        act: () => surfaceStep.height = low + 50,
+        actual: () => laidOut(low + 50),
+        expected: [true, 170, 3, true, true]
+      },
+      {
+        name: "up to its largest size, and the rest is left above and below",
+        act: () => surfaceStep.height = low + 300,
+        actual: () => laidOut(low + 300),
+        expected: [true, 240, 3, true, true]
+      },
+      {
+        name: "its picture was loaded for that, and not again",
+        actual: () => [logoIn(surfaceStep.item).width, surfaceLoads.filter(state => state === "loading").length],
+        expected: [240, 0]
+      },
+      {
+        name: "the sizes follow the UI scale",
+        act: () => {
+          Settings.data.general.scaleRatio = 1.2;
+          surfaceStep.height = 700;
+        },
+        actual: () => laidOut(700),
+        expected: [true, 288, 3, true, true]
+      }
+    ];
+  }
