@@ -315,6 +315,11 @@ def main():
     required.update("sidebar.entry-" + "-".join((str(selected).lower(), str(hovered).lower()))
                     for selected in (False, True) for hovered in (False, True))
     required.add("look.path-separators-muted")
+    required.update("translucency." + name for name in (
+        "blur-off", "widgets-off", "panel-dark", "panel-light", "widgets-dark", "widgets-light",
+        "blur-initial", "blur-moved", "blur-resized", "resize-changed-panel", "performance",
+        "popup-rail-no-second-layer", "popups-opaque", "preview-opaque",
+        "question-cards-opaque", "question-veils-unchanged"))
     required.update({"small-bar.options-shrink-before-footer-overflow",
                      "look.sidebar-popup-clears-row-and-footer", "look.sidebar-popup-surface",
                      "popup.full-row-is-vertical-anchor"})

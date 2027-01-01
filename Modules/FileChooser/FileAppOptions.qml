@@ -20,7 +20,7 @@ Rectangle {
   // maximumHeight still prevents it from growing past its natural height.
   Layout.fillHeight: true
   implicitHeight: Math.min(maximumHeight, flow.height + Style.margin2L + Style.borderS)
-  color: AtmoColor.mSurfaceVariant
+  color: AtmoColor.smartAlpha(AtmoColor.mSurfaceVariant)
 
   function controlGeometry() {
     return Array.from(flow.children).filter(item => item.visible && item.width > 0 && item.height > 0).map(item => {

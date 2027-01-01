@@ -4,6 +4,7 @@ import QtQuick.Layouts
 import QtTest
 import Quickshell
 import Quickshell.Io
+import Quickshell.Wayland
 import "../../../Helpers/PortalPaths.js" as PortalPaths
 import "../../../Services/Files/FileOperationState.js" as OperationState
 import "../../../Services/Files/FilePaths.js" as LocalPaths
@@ -28,6 +29,7 @@ import qs.Commons
 import qs.Modules.FileChooser
 import qs.Services.Files
 import qs.Services.Plugins
+import qs.Services.Power
 import qs.Services.UI
 import qs.Widgets
 
@@ -1331,6 +1333,127 @@ ShellRoot {
           queue.push(item.contentItem);
       }
       return null;
+    }
+    function presentationObjects(window) {
+      var queue = [window.contentItem], seen = new Set(), objects = [];
+      while (queue.length) {
+        var item = queue.shift();
+        if (!item || seen.has(item))
+          continue;
+        seen.add(item);
+        objects.push(item);
+        queue.push(...Array.from(item.data || []), ...Array.from(item.children || []));
+        if (item.contentItem)
+          queue.push(item.contentItem);
+        if (item.background)
+          queue.push(item.background);
+      }
+      return objects;
+    }
+    function buildTranslucencyTests() {
+      var sample, panel, rail, band, saved, beforeSize;
+      function railPaint() {
+        return rail.children.find(item => item.color !== undefined && item.radius !== undefined);
+      }
+      function checkBlur(name) {
+        var blur = sample.BackgroundEffect.blurRegion;
+        same("translucency.blur-" + name, blur ? [blur.x, blur.y, blur.width, blur.height, blur.radius] : null, [Math.round(panel.x), Math.round(panel.y), Math.round(panel.width), Math.round(panel.height), panel.radius]);
+      }
+      step(() => Settings.isLoaded && I18n.isLoaded, function () {
+        saved = {
+          opacity: Settings.data.ui.panelBackgroundOpacity,
+          widgets: Settings.data.ui.translucentWidgets,
+          card: Settings.data.ui.settingsPanelSideBarCardStyle,
+          blur: Settings.data.general.enableBlurBehind,
+          dark: Settings.data.colorSchemes.darkMode,
+          performance: PowerProfileService.atmospheraPerformanceMode
+        };
+        Settings.data.ui.panelBackgroundOpacity = 0.65;
+        Settings.data.ui.translucentWidgets = false;
+        Settings.data.ui.settingsPanelSideBarCardStyle = true;
+        Settings.data.general.enableBlurBehind = false;
+        PowerProfileService.atmospheraPerformanceMode = false;
+        chooserPresentation.active = true;
+      });
+      step(() => listingReady(chooserPresentation.item?.browser), function () {
+        sample = chooserPresentation.item.window;
+        var objects = presentationObjects(sample);
+        panel = sample.contentItem.children.find(item => item.border !== undefined && item.radius !== undefined);
+        rail = objects.find(item => item instanceof FilePlacesRail);
+        band = objects.find(item => item instanceof FileAppOptions);
+        saved.width = sample.request.viewSettings.dialogWidth;
+        saved.height = sample.request.viewSettings.dialogHeight;
+        same("translucency.blur-off", sample.BackgroundEffect.blurRegion, null);
+        same("translucency.widgets-off", [railPaint().color.a, band.color.a], [1, 1]);
+        Settings.data.ui.translucentWidgets = true;
+        Settings.data.general.enableBlurBehind = true;
+      });
+      for (let dark of [true, false]) {
+        step(() => true, function () {
+          Settings.data.colorSchemes.darkMode = dark;
+        });
+        step(() => true, function () {
+          var alpha = Style.effectivePanelOpacity, widgetAlpha = AtmoColor.smartAlpha(AtmoColor.mSurfaceVariant).a;
+          report("translucency.panel-" + (dark ? "dark" : "light"), Math.abs(panel.color.a - alpha) < 0.0001 && alpha < 1, {
+                   actual: panel.color.a,
+                   expected: alpha
+                 });
+          report("translucency.widgets-" + (dark ? "dark" : "light"), Math.abs(railPaint().color.a - widgetAlpha) < 0.0001 && Math.abs(band.color.a - widgetAlpha) < 0.0001 && widgetAlpha < 1, {
+                   rail: railPaint().color.a,
+                   band: band.color.a,
+                   expected: widgetAlpha
+                 });
+        });
+      }
+      step(() => true, function () {
+        checkBlur("initial");
+        sample.requestedPanelPosition = Qt.point(15, 25);
+      });
+      step(() => panel.x === 15 && panel.y === 25, function () {
+        checkBlur("moved");
+        beforeSize = [panel.width, panel.height];
+        sample.resizePanel(-40, -30);
+      });
+      step(() => true, function () {
+        checkBlur("resized");
+        report("translucency.resize-changed-panel", panel.width !== beforeSize[0] || panel.height !== beforeSize[1], [beforeSize, [panel.width, panel.height]]);
+        PowerProfileService.atmospheraPerformanceMode = true;
+      });
+      step(() => true, function () {
+        same("translucency.performance", [panel.color.a, railPaint().color.a, band.color.a], [1, 1, 1]);
+        PowerProfileService.atmospheraPerformanceMode = false;
+        sample.preferredPanelWidth = 560;
+      });
+      step(() => sample.narrow, function () {
+        sample.togglePlaces();
+      });
+      step(() => sample.layoutGeometry().placesOpen, function () {
+        same("translucency.popup-rail-no-second-layer", railPaint().color.a, 0);
+        var objects = presentationObjects(sample);
+        var popups = objects.filter(item => item.popupType !== undefined && item.background?.color !== undefined);
+        report("translucency.popups-opaque", popups.length > 0 && popups.every(item => item.background.color.a === 1), popups.map(item => ({
+          type: String(item),
+          alpha: item.background.color.a
+        })));
+        var look = objects.find(item => item instanceof FileQuickLook);
+        var sheet = look.children.find(item => item.color !== undefined && item.radius !== undefined);
+        same("translucency.preview-opaque", sheet.color.a, 1);
+        var questions = objects.filter(item => item instanceof FileQuestion);
+        var cards = questions.map(item => item.children.find(child => child.objectName === "questionCard"));
+        report("translucency.question-cards-opaque", cards.length === 2 && cards.every(item => item?.color.a === 1), cards.map(item => item?.color.a));
+        var veils = questions.map(item => item.children.find(child => child.objectName === "questionVeil"));
+        report("translucency.question-veils-unchanged", veils.length === 2 && veils.every(item => Math.abs(item?.color.a - 0.55) < 0.0001), veils.map(item => item?.color.a));
+        sample.dismissPlaces();
+        Settings.data.ui.panelBackgroundOpacity = saved.opacity;
+        Settings.data.ui.translucentWidgets = saved.widgets;
+        Settings.data.ui.settingsPanelSideBarCardStyle = saved.card;
+        Settings.data.general.enableBlurBehind = saved.blur;
+        Settings.data.colorSchemes.darkMode = saved.dark;
+        PowerProfileService.atmospheraPerformanceMode = saved.performance;
+        sample.request.viewSettings.setDialogSize(saved.width, saved.height);
+        chooserPresentation.active = false;
+        gc();
+      });
     }
     function checkCheckboxFocus(name, control) {
       var row = Array.from(control.children).find(item => item.spacing !== undefined);
@@ -3575,6 +3698,7 @@ ET.ElementTree(root).write(target, encoding='unicode')
       buildViewUnloadTests();
       buildCompletionLifetimeTests();
       buildPresentationTests();
+      buildTranslucencyTests();
       buildTests();
       buildEmbeddedTests();
       LocationCases.build(root, PortalPaths, LocalPaths, FileChooserMemory, FilePlaces, preview, locationPresentation, pathCompletion);

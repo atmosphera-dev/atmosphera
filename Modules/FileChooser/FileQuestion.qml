@@ -103,6 +103,7 @@ ChooserFocusScope {
   }
     Rectangle {
     id: veil
+    objectName: "questionVeil"
     anchors.fill: parent
     color: Qt.alpha(AtmoColor.mSurface, 0.55)
     radius: Style.radiusL
@@ -112,6 +113,7 @@ ChooserFocusScope {
   }
     Rectangle {
     id: card
+    objectName: "questionCard"
     anchors.centerIn: parent
     width: Math.min(parent.width - Style.margin2XL, 480 * Style.uiScaleRatio)
     implicitHeight: content.implicitHeight + Style.marginL * 2

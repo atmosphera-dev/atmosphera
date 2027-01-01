@@ -197,6 +197,18 @@ PanelWindow {
   mask: Region {
     item: panel
   }
+  // qmllint disable missing-type
+  // BackgroundEffect exposes PendingRegion as Region, like the launcher.
+  BackgroundEffect.blurRegion: Settings.data.general.enableBlurBehind ? panelBlurRegion : null
+  // qmllint enable missing-type
+  Region {
+    id: panelBlurRegion
+    x: Math.round(panel.x)
+    y: Math.round(panel.y)
+    width: Math.round(panel.width)
+    height: Math.round(panel.height)
+    radius: panel.radius
+  }
   WlrLayershell.namespace: "atmosphera-filechooser"
   WlrLayershell.keyboardFocus: WlrKeyboardFocus.Exclusive
   WlrLayershell.layer: WlrLayer.Overlay
@@ -484,7 +496,7 @@ PanelWindow {
       y: root.panelPosition.y
       width: ChooserLayout.fitPanelExtent(root.preferredPanelWidth, root.minimumPanelWidth, root.width, Style.margin2XL)
       height: ChooserLayout.fitPanelExtent(root.preferredPanelHeight, root.minimumPanelSize.height, root.height, Style.margin2XL)
-      color: AtmoColor.mSurface
+      color: Qt.alpha(AtmoColor.mSurface, Style.effectivePanelOpacity)
       border.width: Style.borderS
       border.color: AtmoColor.mOutline
       radius: Style.radiusL
