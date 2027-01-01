@@ -71,14 +71,17 @@ PanelWindow {
                                                                     height: root.height
                                                                   })
   readonly property real titleRowHeight: header.implicitHeight
-  readonly property real wideContentMinimum: Math.max(header.wideMinimumWidth, listing.Layout.minimumWidth) + Style.margin2M
-  readonly property bool narrow: ChooserLayout.narrowLayout(panel.width, rail.implicitWidth, wideContentMinimum)
+  readonly property real sidebarInset: Style.sidebarCard ? Style.marginM : 0
+  readonly property real sidebarLine: Style.sidebarCard ? 0 : Style.borderS
+  readonly property real sidebarWidth: rail.implicitWidth + 2 * sidebarInset + sidebarLine
+  readonly property real wideContentMinimum: Math.max(header.wideMinimumWidth, listing.Layout.minimumWidth) + Style.margin2M + 2 * panel.border.width
+  readonly property bool narrow: ChooserLayout.narrowLayout(panel.width, sidebarWidth, wideContentMinimum)
   onNarrowChanged: layoutPlaces()
   function layoutPlaces() {
     if (!rail || !placesPopup.contentItem)
       return;
     var focused = rail.focusedPlace();
-    rail.relocate(narrow ? placesPopup.contentItem : sidebarSlot);
+    rail.relocate(narrow ? placesPopup.contentItem : sidebarHolder);
     if (narrow && focused && !questionOpen)
       placesPopup.open();
     if (!narrow)
@@ -262,7 +265,8 @@ PanelWindow {
       height: root.height
     },
       narrow: root.narrow,
-      wideMinimumWidth: rail.implicitWidth + root.wideContentMinimum,
+      wideMinimumWidth: root.sidebarWidth + root.wideContentMinimum,
+      listingMinimumWidth: listing.Layout.minimumWidth,
       placesOpen: placesPopup.visible,
       drag: {
       x: topRowDrag.x,
@@ -283,7 +287,8 @@ PanelWindow {
       rail: rect(rail),
       appearance: {
       radius: panel.radius,
-      sidebarRadius: rail.topLeftRadius,
+      sidebarRadius: rail.radius,
+      sidebarCard: rail.card,
       inset: contentLayout.anchors.margins,
       border: panel.border.width
     },
@@ -538,10 +543,22 @@ PanelWindow {
       Item {
       id: sidebarSlot
       visible: !root.narrow
-      Layout.minimumWidth: rail.implicitWidth
-      Layout.maximumWidth: rail.implicitWidth
-      Layout.preferredWidth: rail.implicitWidth
+      Layout.minimumWidth: root.sidebarWidth
+      Layout.maximumWidth: root.sidebarWidth
+      Layout.preferredWidth: root.sidebarWidth
       Layout.fillHeight: true
+      Rectangle {
+      anchors.right: parent.right
+      anchors.top: parent.top
+      anchors.bottom: parent.bottom
+      width: root.sidebarLine
+      color: AtmoColor.mOutline
+    }
+      Item {
+      id: sidebarHolder
+      anchors.fill: parent
+      anchors.margins: root.sidebarInset
+      anchors.rightMargin: root.sidebarInset + root.sidebarLine
       FilePlacesRail {
       id: rail
       anchors.fill: parent
@@ -549,9 +566,11 @@ PanelWindow {
       popupBounds: panel
       title: root.request.options.title || I18n.tr("widgets.file-picker.title")
       titleRowHeight: root.titleRowHeight
-      cornerRadius: root.narrow ? 0 : Math.max(0, panel.radius - panel.border.width)
+      card: !root.narrow && Style.sidebarCard
+      titleTopMargin: Style.marginM - (root.narrow ? 0 : root.sidebarInset)
       browser: root.request.browser
       onListingFocusRequested: listing.focusNavigation()
+    }
     }
     }
       ColumnLayout {

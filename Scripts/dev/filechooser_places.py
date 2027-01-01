@@ -24,9 +24,7 @@ def exercise(runtime, evidence, command, ipc, state, wait, check, open_request, 
     check("sidebar-long-title-elides-with-full-accessible-name", lambda s:
           s["placesState"]["titleGeometry"]["truncated"]
           and s["placesState"]["titleGeometry"]["accessibleName"] == long_title)
-    check("sidebar-title-and-path-share-centerline", lambda s: all(
-          abs(s["placesState"]["titleGeometry"]["y"] + s["placesState"]["titleGeometry"]["height"] / 2
-              - c["y"] - c["height"] / 2) < .5 for c in s["layoutGeometry"]["header"]))
+    exercise_sidebar_layout(runtime, ipc, state, wait, check)
     check("sidebar-empty-favorites-keeps-add-heading", lambda s:
           not s["placesState"]["favorites"] and "Favorites" in s["placesState"]["headings"])
     check("sidebar-empty-devices-has-no-heading", lambda s:
@@ -137,6 +135,46 @@ def exercise(runtime, evidence, command, ipc, state, wait, check, open_request, 
           and base.as_uri() not in bookmarks.read_text())
     check("favorite-remove-returns-neighbor-focus", lambda s: s["focusedControl"] == runtime.name)
     exercise_drop(runtime, evidence, command, ipc, state, wait, check, key)
+
+
+def exercise_sidebar_layout(runtime, ipc, state, wait, check):
+    """Measure the mounted consumer at the smallest width that stays wide."""
+    original = state()["layoutGeometry"]["appearance"]["sidebarCard"]
+    width = state()["layoutGeometry"]["width"]
+    config = runtime / "profile/config/user-dirs.dirs"
+    previous = config.read_bytes()
+    folders = ("DESKTOP", "DOWNLOAD", "DOCUMENTS", "PICTURES", "MUSIC", "VIDEOS", "TEMPLATES", "PUBLICSHARE")
+    expected = {"Home", "Desktop", "Downloads", "Documents", "Pictures", "Music", "Videos", "Templates", "Publicshare"}
+    try:
+        for folder in folders:
+            (runtime / "Standard places" / folder).mkdir(parents=True)
+        config.write_text("".join(f'XDG_{folder}_DIR="{runtime / "Standard places" / folder}"\n' for folder in folders))
+        ipc("refreshPlaces")
+        wait(lambda s: not s["placesLoading"] and len([r for r in s["placesState"]["rows"]
+             if r["kind"] in ("home", "standard")]) == len(expected))
+        for card in (False, True):
+            ipc("sidebarCard", str(card).lower())
+            limit = state()["layoutGeometry"]["wideMinimumWidth"]
+            ipc("panelWidth", str(limit))
+            wait(lambda s: not s["layoutGeometry"]["narrow"]
+                 and abs(s["layoutGeometry"]["width"] - limit) < .5)
+            suffix = "-card-" + str(card).lower()
+            check("sidebar-title-and-path-share-centerline" + suffix, lambda s: all(
+                abs(s["placesState"]["titleGeometry"]["y"] + s["placesState"]["titleGeometry"]["height"] / 2
+                    - c["y"] - c["height"] / 2) < .5 for c in s["layoutGeometry"]["header"]))
+            check("sidebar-narrowest-wide-listing-minimum" + suffix, lambda s:
+                s["layoutGeometry"]["listing"]["width"] >= s["layoutGeometry"]["listingMinimumWidth"] - .5)
+            check("sidebar-standard-names-fit" + suffix, lambda s:
+                {r["name"] for r in s["placesState"]["rows"] if r["kind"] in ("home", "standard")} == expected
+                and all(not r["textTruncated"]
+                    for r in s["placesState"]["rows"] if r["kind"] in ("home", "standard")))
+    finally:
+        config.write_bytes(previous)
+        ipc("refreshPlaces")
+        wait(lambda s: not s["placesLoading"])
+        ipc("sidebarCard", str(original).lower())
+        ipc("panelWidth", str(width))
+        wait(lambda s: not s["layoutGeometry"]["narrow"])
 
 
 class BookmarkWrites:

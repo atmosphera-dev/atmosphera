@@ -8,16 +8,15 @@ import qs.Commons
 import qs.Services.Files
 import qs.Widgets
 
-Rectangle {
+NSidebarBox {
   id: root
   property var tooltipApi: null
   property Item popupBounds: root
   required property var browser
   required property real titleRowHeight
   property string title: ""
-  property real cornerRadius: 0
-  topLeftRadius: cornerRadius
-  color: AtmoColor.mSurfaceVariant
+  property real titleTopMargin: Style.marginM
+  readonly property real entryInset: entryMeasure.inset
   implicitWidth: 190 * Style.uiScaleRatio
   readonly property bool menuOpen: favorites.menuOpen
   readonly property bool dragging: favorites.dragging
@@ -27,6 +26,11 @@ Rectangle {
   readonly property var recent: PlaceLayout.recentPlaces(FilePlaces.recentFolders, standard.concat(favorites.displayRows, FilePlaces.removable))
   readonly property int currentIndex: PlaceLayout.currentPlace(browser.currentPath, standard.concat(favorites.displayRows, FilePlaces.removable, recent))
   signal listingFocusRequested
+  NSidebarEntry {
+    id: entryMeasure
+    visible: false
+    Accessible.ignored: true
+  }
 
   function focusedPlace() {
     var focused = root.Window.window?.activeFocusItem;
@@ -104,7 +108,8 @@ Rectangle {
                                   x: r.x,
                                   y: r.y,
                                   width: r.width,
-                                  height: r.height
+                                  height: r.height,
+                                  textTruncated: item.textTruncated === true
                                 }, typeof item.geometry === "function" ? item.geometry(target) : {}));
       }
     }
@@ -113,6 +118,7 @@ Rectangle {
     var t = titleLabel.mapToItem(target, 0, 0, titleLabel.width, titleLabel.height);
     return Object.assign(result, {
                            favorites: FilePlaces.favorites,
+                           clip: scrollClip(target),
                            busy: FilePlaces.editing || FileVolumes.busy,
                            rows: rows,
                            title: title,
@@ -130,6 +136,15 @@ Rectangle {
                            }))),
     headings: [result.heading, deviceHeading.visible ? deviceHeading.text : "", recentHeading.visible ? recentHeading.text : ""].filter(text => text !== "")
   });
+}
+function scrollClip(target) {
+  var r = placeScroll.mapToItem(target, 0, 0, placeScroll.width, placeScroll.height);
+  return {
+    x: r.x,
+    y: r.y,
+    width: r.width,
+    height: r.height
+  };
 }
 Connections {
   target: FileVolumes
@@ -177,7 +192,8 @@ ColumnLayout {
     id: titleLabel
     Layout.fillWidth: true
     Layout.margins: Style.marginM
-    Layout.leftMargin: Style.marginM * 2
+    Layout.leftMargin: Style.marginM + root.entryInset
+    Layout.topMargin: root.titleTopMargin
     Layout.minimumHeight: root.titleRowHeight
     Layout.maximumHeight: root.titleRowHeight
     Layout.preferredHeight: root.titleRowHeight
@@ -265,7 +281,7 @@ ColumnLayout {
         id: deviceHeading
         visible: FilePlaces.removable.length > 0
         text: I18n.tr("common.devices")
-        Layout.leftMargin: Style.marginM
+        Layout.leftMargin: root.entryInset
         Layout.topMargin: Style.marginL
       }
       Repeater {
@@ -277,6 +293,7 @@ ColumnLayout {
           required property int index
           readonly property bool selected: root.currentIndex === root.standard.length + favorites.displayRows.length + index
           Layout.fillWidth: true
+          Layout.minimumHeight: Math.max(volumePlace.implicitHeight, volumeAction.implicitHeight)
           spacing: 0
           function geometry(target) {
             function rect(item) {
@@ -299,6 +316,7 @@ ColumnLayout {
             id: volumePlace
             tooltipApi: root.tooltipApi
             Layout.fillWidth: true
+            Layout.alignment: Qt.AlignVCenter
             text: volumeRow.modelData.name
             tooltipText: volumeRow.modelData.mounted ? volumeRow.modelData.path : I18n.tr("widgets.file-picker.mount")
             icon: Icon.systemStorage
@@ -306,15 +324,18 @@ ColumnLayout {
             visible: !FileVolumes.busy
             onClicked: root.openVolume(volumeRow.modelData)
           }
-          NText {
+          NSidebarEntry {
             Layout.fillWidth: true
+            Layout.alignment: Qt.AlignVCenter
             visible: FileVolumes.busy
             text: volumeRow.modelData.name
-            elide: Text.ElideRight
+            icon: Icon.systemStorage
+            selected: volumeRow.selected
           }
           ChooserButton {
             id: volumeAction
             tooltipApi: root.tooltipApi
+            Layout.alignment: Qt.AlignVCenter
             visible: !FileVolumes.busy
             icon: volumeRow.modelData.mounted ? Icon.filepickerEject : "plug-connected"
             tooltipText: I18n.tr(!volumeRow.modelData.mounted ? "widgets.file-picker.mount" : volumeRow.modelData.ejectable ? "widgets.file-picker.eject" : "widgets.file-picker.unmount") + " " + volumeRow.modelData.name
@@ -334,7 +355,7 @@ ColumnLayout {
         id: recentHeading
         visible: root.recent.length > 0
         text: I18n.tr("widgets.file-picker.recent")
-        Layout.leftMargin: Style.marginM
+        Layout.leftMargin: root.entryInset
         Layout.topMargin: Style.marginL
       }
       Repeater {

@@ -59,6 +59,7 @@ def exercise(runtime, evidence, command, ipc, state, wait, check, open_request, 
         open_request("open", "dev.filechooser.narrow", str(base), multiple=True)
         ipc("refreshPlaces")
         wait(lambda s: not s["placesLoading"] and len(s["placesState"]["favorites"]) == 2)
+        exercise_sidebar_threshold(ipc, state, wait, check)
         narrow()
         open_places()
         header("Collapse sidebar")
@@ -179,6 +180,27 @@ def exercise(runtime, evidence, command, ipc, state, wait, check, open_request, 
     exercise_small_output(runtime, evidence, command, ipc, state, wait, check, open_request, key, focus)
     ipc("open", "open")
     wait(lambda s: s["ready"] and s["focus"] == "listing")
+
+
+def exercise_sidebar_threshold(ipc, state, wait, check):
+    """The same width must choose the same layout from either direction."""
+    original = state()["layoutGeometry"]["appearance"]["sidebarCard"]
+    try:
+        for card in (False, True):
+            ipc("sidebarCard", str(card).lower())
+            limit = state()["layoutGeometry"]["wideMinimumWidth"]
+            for origin in ("wide", "narrow"):
+                for delta in (-1, 1):
+                    ipc("panelWidth", str(limit + (50 if origin == "wide" else -50)))
+                    wait(lambda s: s["layoutGeometry"]["narrow"] == (origin == "narrow"))
+                    width = limit + delta
+                    ipc("panelWidth", str(width))
+                    wait(lambda s: abs(s["layoutGeometry"]["width"] - width) < .5)
+                    check(f"sidebar-threshold-card-{str(card).lower()}-from-{origin}-{delta}", lambda s:
+                        s["layoutGeometry"]["narrow"] == (delta < 0)
+                        and s["layoutGeometry"]["wideMinimumWidth"] == limit)
+    finally:
+        ipc("sidebarCard", str(original).lower())
 
 
 def exercise_small_output(runtime, evidence, command, ipc, state, wait, check, open_request, key, focus):

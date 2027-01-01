@@ -306,6 +306,12 @@ def main():
     required.add("breadcrumbs.settings-ready")
     required.update("sidebar.box-" + str(card).lower() for card in (False, True))
     required.add("sidebar.entry-icon-descriptor")
+    required.add("places.mounting-entry-keeps-name-geometry")
+    required.update(f"places.entry-{str(selected).lower()}-{str(hovered).lower()}"
+                    for selected in (False, True) for hovered in (False, True))
+    required.update(f"places.{kind}-{scale}-{str(card).lower()}"
+                    for kind in ("box", "mark-first", "mark-last", "mark-scrolled-last")
+                    for scale in (1, 0.8) for card in (False, True))
     required.update("sidebar.entry-" + "-".join((str(selected).lower(), str(hovered).lower()))
                     for selected in (False, True) for hovered in (False, True))
     required.add("look.path-separators-muted")

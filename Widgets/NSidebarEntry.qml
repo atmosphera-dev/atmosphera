@@ -16,6 +16,7 @@ Item {
   readonly property color foreground: _foreground
   readonly property font font: label.font
   readonly property real inset: Style.marginS
+  readonly property bool truncated: label.truncated
   implicitHeight: row.implicitHeight + Style.margin2XS
   implicitWidth: row.implicitWidth + inset * 2
 

@@ -4,7 +4,7 @@ import "FilePlaceLayout.js" as PlaceLayout
 import qs.Commons
 import qs.Widgets
 
-// Sidebar places use line icons; the current place accents both icon and label.
+// Input belongs to the place; presentation belongs to the shared sidebar entry.
 Item {
   id: root
   property alias tooltipApi: tooltipRoute.api
@@ -17,21 +17,12 @@ Item {
   property string text: ""
   property var icon: Icon.filepickerFolder
   property bool selected: false
+  readonly property real inset: entry.inset
+  readonly property bool textTruncated: entry.truncated
   readonly property var textStyle: ({
-                                      family: placeLabel.fontInfo.family,
-                                      referenceFamily: placeFont.family,
-                                      weight: placeLabel.font.weight
+                                      family: entry.font.family,
+                                      weight: entry.font.weight
                                     })
-  // Resolve the shell's normal text family before changing weight. An empty
-  // family can otherwise select a different default face at Regular weight.
-  NText {
-    id: typography
-    visible: false
-  }
-  FontInfo {
-    id: placeFont
-    font: typography.font
-  }
   property string tooltipText: ""
   property bool reorderEnabled: false
   property point _pressPosition: Qt.point(0, 0)
@@ -71,7 +62,7 @@ Item {
       dragCancelled();
     _dragging = false;
   }
-  implicitHeight: Style.baseWidgetSize * 1.1 * Style.uiScaleRatio
+  implicitHeight: entry.implicitHeight
   activeFocusOnTab: true
   Accessible.role: Accessible.Button
   Accessible.name: text
@@ -87,34 +78,20 @@ Item {
       event.accepted = true;
     }
   }
+  NSidebarEntry {
+    id: entry
+    anchors.fill: parent
+    icon: root.icon
+    text: root.text
+    selected: root.selected
+    hovered: pointer.containsMouse
+  }
   Rectangle {
     anchors.fill: parent
     radius: Style.iRadiusS
-    color: root.selected ? Qt.alpha(AtmoColor.mPrimary, 0.18) : pointer.containsMouse ? Qt.alpha(AtmoColor.mOnSurface, 0.05) : "transparent"
+    color: "transparent"
     border.width: root.activeFocus ? Style.borderM : 0
-    border.color: AtmoColor.mPrimary
-  }
-  RowLayout {
-    anchors.fill: parent
-    anchors.leftMargin: Style.marginM
-    anchors.rightMargin: Style.marginM
-    spacing: Style.marginS
-    AtmoIcon {
-      icon: root.icon
-      pointSize: Style.fontSizeM
-      color: root.selected ? AtmoColor.mPrimary : AtmoColor.mOnSurfaceVariant
-    }
-    NText {
-      id: placeLabel
-      Layout.fillWidth: true
-      family: placeFont.family
-      text: root.text
-      elide: Text.ElideRight
-      wrapMode: Text.NoWrap
-      pointSize: Style.fontSizeM
-      color: root.selected ? AtmoColor.mPrimary : AtmoColor.mOnSurface
-      font.weight: root.selected ? Style.fontWeightSemiBold : Style.fontWeightRegular
-    }
+    border.color: entry.filled ? entry.foreground : AtmoColor.mPrimary
   }
   MouseArea {
     id: pointer
