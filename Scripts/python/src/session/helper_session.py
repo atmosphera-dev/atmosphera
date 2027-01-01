@@ -99,6 +99,22 @@ def proc_identity(pid):
     return start, cgroup
 
 
+def program_path(pid):
+    """Path of the program that a process runs, also when an update replaced or removed that file meanwhile."""
+    link = f'/proc/{pid}/exe'
+    path = os.readlink(link)
+    unmarked = path.removesuffix(' (deleted)')
+    if unmarked == path:
+        return path
+    # The kernel appends that text to the path of a file that is gone. A file
+    # may really be called so: then the process still runs the file of that name.
+    running = os.stat(link)
+    try:
+        return path if os.path.samestat(os.stat(path), running) else unmarked
+    except FileNotFoundError:
+        return unmarked
+
+
 def process_environment(pid):
     entries = Path(f'/proc/{pid}/environ').read_bytes().split(b'\0')
     return dict(os.fsdecode(entry).split('=', 1) for entry in entries if b'=' in entry)
@@ -132,7 +148,7 @@ def compositor_peer(path, *, defer_missing=False):
         pid, uid, _ = struct.unpack('3i', client.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
         if pid < 2 or uid != os.getuid():
             raise AdmissionError('Wayland socket has no same-user compositor peer')
-        name = Path(os.readlink(f'/proc/{pid}/exe')).name
+        name = Path(program_path(pid)).name
         if name not in COMPOSITORS:
             raise AdmissionError(f'Unsupported Wayland peer: {name}')
         start, cgroup = proc_identity(pid)

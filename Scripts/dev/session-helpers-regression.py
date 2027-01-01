@@ -20,7 +20,7 @@ session_dir = Path(__file__).resolve().parents[1] / 'python/src/session'
 sys.path.insert(0, str(session_dir))
 from helper_session import AdmissionError, Compositor, DisplayUnavailable, Request, display_socket, compositor_peer
 from helper_session import (ProfileMissing, ProfilePaths, ProfileUnavailable, SessionProfile, capture_environment,
-                            helper_environment, request_admission, route_for, select_route, session_profile)
+                            helper_environment, program_path, request_admission, route_for, select_route, session_profile)
 import helper_fcitx
 from helper_fcitx import Owner, accept_bus_owner, classify_owner, startup_conflicts
 from helper_autostart import niri_shell_spawn, suppress_xdg_fcitx
@@ -542,6 +542,81 @@ class OwnerTests(unittest.TestCase):
                 current.return_value = replace(owner, **{field: wrong[field]})
                 with self.assertRaisesRegex(AdmissionError, 'another launcher'):
                     accept_bus_owner(compositor, '/store/bin/fcitx5')
+
+
+class ProgramTests(unittest.TestCase):
+    """Real processes behind a real socket: the kernel marks the link of a running program whose file is gone."""
+    server = """import socket, sys
+with socket.socket(socket.AF_UNIX) as server:
+    server.bind(sys.argv[1])
+    server.listen()
+    print('ready', flush=True)
+    sys.stdin.read()
+"""
+
+    @contextmanager
+    def program(self, name):
+        with tempfile.TemporaryDirectory() as work:
+            directory = Path(work).resolve()
+            file, display = directory / name, directory / 'wayland-1'
+            shutil.copy(Path(sys.executable).resolve(), file)
+            env = dict(os.environ, PYTHONHOME=f'{sys.base_prefix}:{sys.base_exec_prefix}')
+            with subprocess.Popen([file, '-c', self.server, display], env=env, text=True,
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE) as process:
+                try:
+                    self.assertEqual(process.stdout.readline(), 'ready\n')
+                    yield process.pid, file, display
+                finally:
+                    process.stdin.close()
+
+    def replace_file(self, file):
+        update = file.with_name('update')
+        shutil.copy(file, update)
+        update.replace(file)
+
+    def test_running_program_keeps_its_identity_when_its_file_is_replaced_or_removed(self):
+        for change in (self.replace_file, Path.unlink):
+            with self.subTest(change=change.__name__), self.program('niri') as (pid, file, display):
+                before = compositor_peer(display)
+                self.assertEqual((before.name, before.pid, program_path(pid)), ('niri', pid, str(file)))
+                change(file)
+                self.assertEqual(os.readlink(f'/proc/{pid}/exe'), f'{file} (deleted)')
+                self.assertEqual(program_path(pid), str(file))
+                self.assertEqual(compositor_peer(display), before)
+
+    def test_program_really_named_like_the_mark_keeps_its_own_name(self):
+        with self.program('niri (deleted)') as (pid, file, display):
+            for change in (lambda _: None, self.replace_file, Path.unlink):
+                change(file)
+                self.assertEqual(program_path(pid), str(file))
+                with self.assertRaisesRegex(AdmissionError, r'Unsupported Wayland peer: niri \(deleted\)$'):
+                    compositor_peer(display)
+
+    def test_another_file_named_like_the_mark_does_not_rename_the_program(self):
+        with self.program('niri') as (pid, file, display):
+            shutil.copy(file, f'{file} (deleted)')
+            file.unlink()
+            self.assertEqual(program_path(pid), str(file))
+            self.assertEqual(compositor_peer(display).pid, pid)
+
+    def test_replaced_program_of_another_name_is_still_refused(self):
+        with self.program('weston') as (_, file, display):
+            self.replace_file(file)
+            with self.assertRaisesRegex(AdmissionError, 'Unsupported Wayland peer: weston$'):
+                compositor_peer(display)
+
+    def test_stale_input_method_is_still_recognized_after_its_update(self):
+        with self.program('fcitx5') as (pid, file, _):
+            self.replace_file(file)
+            with (patch('helper_fcitx.current_owner_name', return_value=':1.9'),
+                  patch('helper_fcitx.bus_call', side_effect=lambda method, *_: [
+                      {'GetConnectionUnixUser': os.getuid(), 'GetConnectionUnixProcessID': pid}[method]])):
+                owner = helper_fcitx.current_owner()
+        self.assertEqual((owner.pid, owner.executable), (pid, str(file)))
+        legacy = replace(owner, cgroup=OwnerTests.legacy.cgroup, wayland='', display='')
+        for executable, expected in ((str(file), 'stale'), ('/usr/bin/fcitx5', 'external')):
+            self.assertEqual(classify_owner(legacy, replace(RouteTests.niri, start=owner.start + 1), uid=os.getuid(),
+                                            executable=executable, competing_display=False), expected)
 
 
 class AutostartTests(unittest.TestCase):
