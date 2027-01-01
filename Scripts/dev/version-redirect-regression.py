@@ -18,20 +18,18 @@ from workspace_guard import require_disk_backed_paths
 RELEASE = '/repos/atmosphera-dev/atmosphera/releases/latest'
 MAIN = '/repos/atmosphera-dev/atmosphera/commits/main'
 QS = '/repos/quickshell-mirror/quickshell/releases/latest'
-CONTRIBUTORS = '/repos/noctalia-dev/noctalia-shell/contributors?per_page=100'
 SHA = 'ab' * 20
 ANSWERS = {RELEASE: {'tag_name': 'v91.2.3'}, MAIN: {'sha': SHA},
-           QS: {'tag_name': 'v8.7.6'}, CONTRIBUTORS: [{'login': 'redirect-fixture'}]}
+           QS: {'tag_name': 'v8.7.6'}}
 
 PROBE = r'''
   Timer {
     interval: 50; running: true; repeat: true
     onTriggered: {
-      if (!Settings.isLoaded || Version.redirectFixtureFinished !== 4)
+      if (!Settings.isLoaded || Version.redirectFixtureFinished !== 3)
         return;
       console.log("VERSION_REDIRECT|" + JSON.stringify({release: Version.latestVersion,
-        sha: Version.latestMainCommit, qs: Version.latestQSVersion,
-        contributor: Version.contributors[0]?.login ?? ""}));
+        sha: Version.latestMainCommit, qs: Version.latestQSVersion}));
       Qt.callLater(Qt.quit);
     }
   }
@@ -123,7 +121,7 @@ os.execv('/usr/bin/curl', ['curl', '--noproxy', '*', *sys.argv[1:-1],
             assert requests[endpoint] == 4 and not requests['/moved' + endpoint], requests
         else:
             assert requests[endpoint] == requests['/moved' + endpoint] == 1, requests
-    expected = {'release': 'v91.2.3', 'sha': SHA, 'qs': 'v8.7.6', 'contributor': 'redirect-fixture'}
+    expected = {'release': 'v91.2.3', 'sha': SHA, 'qs': 'v8.7.6'}
     if loop:
         assert values[0]['release'] != expected['release'], values
         del values[0]['release'], expected['release']

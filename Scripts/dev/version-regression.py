@@ -191,7 +191,7 @@ def main():
                 (shell / "VERSION").unlink()
         for part in ("config", "cache"):
             (case / part).mkdir()
-        (case / "cache/github.json").write_text(json.dumps({"timestamp": time.time(), "version": source_version, "contributors": []}))
+        (case / "cache/github.json").write_text(json.dumps({"timestamp": time.time(), "version": source_version}))
         settings = json.loads((shell / "Configs/defaults.json").read_text())
         settings["general"]["showChangelogOnStartup"] = name != "disabled"
         settings["general"]["animationDisabled"] = True
