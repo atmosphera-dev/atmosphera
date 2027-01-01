@@ -12,8 +12,8 @@ import sys
 import time
 
 from .overlay import (check_reset_path, classify_upper_entries, ensure_mount_active, find_mount_at,
-                       fuse_available, is_disconnected_mount, is_owned_mount, mount_process_alive,
-                       require_overlay_supported, reset_all_upper, reset_upper_path,
+                       fuse_available, is_disconnected_mount, is_owned_mount, mount_fits_installed,
+                       mount_process_alive, require_overlay_supported, reset_all_upper, reset_upper_path,
                        stop_mount_best_effort, sync_file_baselines, systemctl, systemd_available,
                        systemd_matches_paths, unified_diff_for_overrides, validate_mount_paths)
 from .paths import (SOURCE_DIR, check_lower_writable_for_overlay, devmode_paths, read_version_file,
@@ -75,7 +75,7 @@ def collect_status(paths, lower):
                 fuseAvailable=fuse_available(), nixUnsupported=not lower_writable,
                 nixUnsupportedReason=nix_reason, lowerDir=str(lower), mergedDir=str(paths.merged),
                 upperDir=str(paths.upper), systemVersion=version, mountVersion=mount_version,
-                upstreamVersionChanged=bool(mounted and mount_version and version != mount_version),
+                upstreamVersionChanged=mounted and not mount_fits_installed(info, lower),
                 safemode=safemode, safemodePath=str(paths.safemode_file) if paths.state_dir.is_dir() else "",
                 overrides=classify_upper_entries(paths.upper, lower, intent["fileBaselines"]))
 
@@ -99,7 +99,7 @@ def format_status(status):
     if status["busy"]:
         lines.append("The overlay could not be unmounted because it is busy.")
     if status["upstreamVersionChanged"]:
-        lines.append(f"System version changed since mounting ({status['mountVersion']}).")
+        lines.append(f"The system shell was updated after mounting ({status['mountVersion'] or 'unknown'}).")
     if shell["pid"] is not None:
         route = "managed" if shell["managedLaunch"] else "unmanaged"
         lines.append(f"Running shell: PID {shell['pid']} ({route}), {shell['configPath']}")
@@ -261,6 +261,14 @@ def reset_overrides(paths, lower, manager, target):
             launch_shell(paths, use_service)
 
 
+def reload_shell(paths, lower):
+    if (running_shell()["configPath"] == str(paths.merged / "shell.qml")
+            and not mount_fits_installed(load_mount_info(paths), lower)):
+        raise RuntimeError("Atmosphera was updated, and a reload would still read the files from before the update. "
+                           "Use 'atmosphera dev on' to restart with the new ones.")
+    return subprocess.run([CLI, "ipc", "dev", "reload"], timeout=10).returncode
+
+
 def detach_operation(paths, argv, manager):
     # Give Settings a file to watch before the first worker can publish its result.
     with transaction(paths.lock_file):
@@ -336,7 +344,7 @@ def mutate(paths, lower, args):
 
 
 def apply_command(paths, lower, args, argv):
-    if lower is None and args.command in ("status", "diff"):
+    if lower is None and args.command in ("status", "diff", "reload"):
         lower = resolve_system_shell_dir(fallback_script_dir=SOURCE_DIR)
     if args.command == "status":
         status = collect_status(paths, lower)
@@ -346,7 +354,7 @@ def apply_command(paths, lower, args, argv):
         print(unified_diff_for_overrides(paths.upper, lower, args.file), end="")
         return 0
     if args.command == "reload":
-        return subprocess.run([CLI, "ipc", "dev", "reload"], timeout=10).returncode
+        return reload_shell(paths, lower)
 
     if args.detached:
         detach_operation(paths, strip_detached_flag(argv), systemd_available())

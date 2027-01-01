@@ -437,6 +437,104 @@ class OverlayTests(Fixture):
         self.assertFalse(marker.exists())
 
 
+class InstalledFilesTests(Fixture):
+    """An overlay is ready only over the installed files as they are now."""
+
+    def setUp(self):
+        super().setUp()
+        (self.lower / "VERSION").write_text("1.0\n")
+        (self.upper / "edit.qml").write_text("the user's edit\n")
+        state.save_intent(self.paths, {"enabled": True})
+        environment = patch.dict(os.environ, {"ATMOSPHERA_SYSTEM_SHELL_DIR": str(self.lower)})
+        supported = patch.object(overlay, "require_overlay_supported")
+        for override in (environment, supported):
+            override.start()
+            self.addCleanup(override.stop)
+        overlay.prepare_mount(self.paths)
+        (self.paths.merged / "shell.qml").write_text("before\n")
+        mount = overlay.Mount(self.paths.merged, overlay.OVERLAY_TYPE, "fuse-overlayfs", (), 10)
+        for module in (overlay, controller):
+            override = patch.object(module, "find_mount_at", return_value=mount)
+            override.start()
+            self.addCleanup(override.stop)
+
+    def install(self, version="1.0"):
+        # A package manager writes each file anew and renames it into place.
+        for name, text in (("VERSION", f"{version}\n"), ("shell.qml", "before\n")):
+            (self.lower / "new").write_text(text)
+            (self.lower / "new").replace(self.lower / name)
+
+    def start(self, unmounted):
+        with patch.object(overlay, "stop_mount_best_effort", return_value=unmounted) as stop, \
+             patch.object(overlay, "start_transient_mount") as mount, \
+             patch.object(overlay, "systemd_matches_paths", return_value=False), \
+             patch.object(overlay.time, "monotonic", side_effect=[0, 10]), \
+             patch.object(overlay, "stop_starting_mount"), \
+             patch.object(overlay.subprocess, "run", return_value=Mock(stdout="")):
+            try:
+                overlay.ensure_mount_active(self.paths, self.lower, True)
+            finally:
+                self.calls = stop.call_count, mount.call_count
+
+    def test_a_mount_fits_until_an_install_replaces_the_files(self):
+        self.assertTrue(overlay.mount_fits_installed(state.load_mount_info(self.paths), self.lower))
+        for version in ("1.1", "1.1", "1.0"):
+            with self.subTest(version=version):
+                info = {"installed": overlay.installed_identity(self.lower)}
+                self.assertTrue(overlay.mount_fits_installed(info, self.lower))
+                self.install(version)
+                self.assertFalse(overlay.mount_fits_installed(info, self.lower))
+
+    def test_a_record_from_before_the_identity_is_outdated(self):
+        info = state.load_mount_info(self.paths)
+        del info["installed"]
+        self.assertFalse(overlay.mount_fits_installed(info, self.lower))
+
+    def test_a_plain_start_keeps_the_mount(self):
+        self.start((True, False, ""))
+        self.assertEqual(self.calls, (0, 0))
+
+    def test_a_start_after_an_install_mounts_anew(self):
+        self.install()
+        self.assertFalse(overlay.ready_mount(self.paths, self.lower))
+        with self.assertRaisesRegex(RuntimeError, "did not become ready"):
+            self.start((True, False, ""))  # Nothing is really mounted here.
+        self.assertEqual(self.calls, (1, 1))
+        self.assertEqual((self.upper / "edit.qml").read_text(), "the user's edit\n")
+
+    def test_an_outdated_mount_in_use_is_left_alone_and_not_used(self):
+        self.install()
+        with self.assertRaisesRegex(RuntimeError, "updated.*Close .*turn on Developer Mode again"):
+            self.start((False, True, "Device or resource busy"))
+        self.assertEqual(self.calls, (1, 0))
+        with self.assertRaisesRegex(RuntimeError, "could not be unmounted: timed out"):
+            self.start((False, False, "timed out"))
+        self.assertEqual((self.upper / "edit.qml").read_text(), "the user's edit\n")
+
+    def test_status_tells_of_an_install_under_the_same_version(self):
+        with patch.object(controller, "running_shell", return_value={}):
+            self.assertFalse(controller.collect_status(self.paths, self.lower)["upstreamVersionChanged"])
+            self.install()
+            status = controller.collect_status(self.paths, self.lower)
+        self.assertTrue(status["upstreamVersionChanged"])
+        self.assertEqual((status["systemVersion"], status["mountVersion"]), ("1.0", "1.0"))
+
+    def test_reload_is_refused_only_for_a_shell_in_an_outdated_overlay(self):
+        merged, system = (str(folder / "shell.qml") for folder in (self.paths.merged, self.lower))
+        with patch.object(controller, "running_shell") as shell, \
+             patch.object(controller.subprocess, "run", return_value=Mock(returncode=0)) as run:
+            shell.return_value = {"configPath": merged}
+            self.assertEqual(controller.reload_shell(self.paths, self.lower), 0)
+            self.install()
+            shell.return_value = {"configPath": system}
+            self.assertEqual(controller.reload_shell(self.paths, self.lower), 0)
+            self.assertEqual(run.call_count, 2)
+            shell.return_value = {"configPath": merged}
+            with self.assertRaisesRegex(RuntimeError, "atmosphera dev on"):
+                controller.reload_shell(self.paths, self.lower)
+            self.assertEqual(run.call_count, 2)
+
+
 class ControllerTests(Fixture):
     def setUp(self):
         super().setUp()

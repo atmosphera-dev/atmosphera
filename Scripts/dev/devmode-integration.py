@@ -200,6 +200,7 @@ class Integration:
         self.modified = "VERSION"
         self.deleted = "Configs/niri/atmosphera-i18n.kdl"
         self.added = "devmode-example.txt"
+        self.installed_later = "devmode-installed-later.txt"
         self.original = (self.lower / self.modified).read_text()
         self.runtime_units = Path(f"/run/user/{os.getuid()}/systemd/user")
         self.nested = "Configs/devmode-opacity-probe"
@@ -496,6 +497,39 @@ class Integration:
         self.dev("on")
         self.wait_shell(True)
 
+    def install_again(self):
+        # As a package manager does it: new files under the same names and version, one of them added.
+        for name in ("VERSION", "shell.qml"):
+            run("sudo", "-n", "cp", "-p", self.lower / name, self.lower / f"{name}.new")
+            run("sudo", "-n", "mv", self.lower / f"{name}.new", self.lower / name)
+        run("sudo", "-n", "tee", self.lower / self.installed_later, input_text="added by an update\n")
+
+    def scenario_update(self):
+        before = self.mounted()["generation"]
+        userctl("restart", SHELL)
+        self.wait_shell(True)
+        require(self.mounted()["generation"] == before, "A plain restart replaced a fitting overlay")
+        self.install_again()
+        require(self.status()["upstreamVersionChanged"], "An install under the same version went unnoticed")
+        refused = self.dev("reload", check=False)
+        require(refused.returncode and "atmosphera dev on" in refused.stderr, refused)
+        userctl("restart", SHELL)
+        self.wait_shell(True)
+        status, after = self.status(), self.mounted()["generation"]
+        require(after != before and not status["upstreamVersionChanged"] and not status["safemode"]["active"], status)
+        require((self.merged / self.installed_later).is_file() and (self.merged / self.added).is_file(),
+                "The new overlay lacks the installed file or the user's file")
+        self.install_again()
+        with (self.merged / "shell.qml").open("rb"):
+            userctl("restart", SHELL)
+            self.wait_shell(False)
+            status = self.status()
+            require(status["safemode"]["active"] and status["safemode"]["mountBusy"] and status["mounted"]
+                    and "turn on Developer Mode again" in status["safemode"]["errorText"], status)
+        require((self.upper / self.added).is_file(), "An update removed the user's file")
+        self.enable_from_system()
+        require(self.mounted()["generation"] != after and not self.status()["safemode"]["active"], self.status())
+
     def scenario_reset(self):
         self.dev("reset", self.deleted)
         self.wait_shell(True)
@@ -696,12 +730,12 @@ def main():
         for index, scenario in enumerate((
             fixture.scenario_enable, fixture.scenario_copy_up, fixture.scenario_live_reload,
             fixture.scenario_safe_mode, fixture.scenario_busy_mode, fixture.scenario_off_on,
-            fixture.scenario_reset, fixture.scenario_guards, fixture.scenario_settings,
+            fixture.scenario_update, fixture.scenario_reset, fixture.scenario_guards, fixture.scenario_settings,
         ), 1):
             print(f"Scenario {index}: {scenario.__name__.removeprefix('scenario_')}", flush=True)
             scenario()
             print(f"Scenario {index}: PASS", flush=True)
-    print("DEVMODE_INTEGRATION: 9/9 scenarios passed", flush=True)
+    print("DEVMODE_INTEGRATION: 10/10 scenarios passed", flush=True)
 
 
 if __name__ == "__main__":

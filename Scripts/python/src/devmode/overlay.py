@@ -458,6 +458,21 @@ def mount_process_alive(info):
     return start is not None and start == info.get("processStart")
 
 
+def installed_identity(lower):
+    """What an upgrade, a reinstall and a downgrade each change, even under the same version text."""
+    entry = (lower / "shell.qml").stat()
+    return dict(version=read_version_file(lower), inode=entry.st_ino, changeTime=entry.st_ctime_ns)
+
+
+def mount_fits_installed(info, lower):
+    """Whether an overlay was mounted over the installed files as they are now.
+
+    fuse-overlayfs keeps serving old folders and files after a change below it. A
+    record without an identity was written by a version that did not check this.
+    """
+    return info.get("installed") == installed_identity(lower)
+
+
 def prepare_mount(paths, unit=""):
     """Prepare the data once; the caller execs the daemon on the same PID."""
     lower = resolve_system_shell_dir(fallback_script_dir=SOURCE_DIR)
@@ -484,6 +499,8 @@ def prepare_mount(paths, unit=""):
         validate_mount_paths(lower, paths.upper, paths.work, paths.merged)
         for directory in (paths.upper, paths.work, paths.merged):
             directory.mkdir(parents=True, mode=0o700, exist_ok=True)
+        # Taken before mounting, so an update in between makes the mount outdated.
+        installed = installed_identity(lower)
         prune_identical_copy_ups(paths.upper, lower)
         version = read_version_file(lower)
         intent.update(lowerDir=str(lower), systemVersion=version,
@@ -493,7 +510,8 @@ def prepare_mount(paths, unit=""):
         save_mount_info(paths, dict(generation=uuid.uuid4().hex, pid=pid, unit=unit,
                                     processStart=mount_process_start(pid), lowerDir=str(lower),
                                     mergedDir=str(paths.merged), mountPoint=str(mount_point(paths.merged)),
-                                    mountedAt=datetime.now(timezone.utc).isoformat(), systemVersion=version))
+                                    mountedAt=datetime.now(timezone.utc).isoformat(), systemVersion=version,
+                                    installed=installed))
     return build_mount_command(lower, paths.upper, paths.work, paths.merged, os.getuid(), os.getgid())
 
 
@@ -533,6 +551,8 @@ def ready_mount(paths, lower):
         if not (mount and mount_process_alive(info) and not is_disconnected_mount(paths.merged)):
             return False
         require_same_lower(info, lower)
+        if not mount_fits_installed(info, lower):
+            return False
         if not (paths.merged / "shell.qml").is_file():
             raise RuntimeError(f"The overlay does not contain {paths.merged / 'shell.qml'}.")
         if info.get("mountId") != mount.mount_id:
@@ -556,10 +576,26 @@ def stop_starting_mount(paths, unit, process):
     cleanup_stale_mount(paths)
 
 
+def remove_outdated_mount(paths, lower, manager):
+    with transaction(paths.lock_file):
+        info = load_mount_info(paths)
+        mounted = find_mount_at(paths.merged) is not None and mount_process_alive(info)
+    if not mounted or mount_fits_installed(info, lower):
+        return
+    ok, busy, error = stop_mount_best_effort(paths, manager)
+    if busy:
+        raise RuntimeError("Atmosphera was updated, but Developer Mode still shows the files from before the update, "
+                           f"because a program uses {paths.merged}. Close editors and terminals in that folder, "
+                           f"then turn on Developer Mode again. Your edits are saved.\n{error}")
+    if not ok:
+        raise RuntimeError(f"Atmosphera was updated, but the old overlay could not be unmounted: {error}")
+
+
 def ensure_mount_active(paths, lower, manager):
     if ready_mount(paths, lower):
         return
     require_overlay_supported(lower)
+    remove_outdated_mount(paths, lower, manager)
     process = None
     unit = ""
     log = paths.runtime_dir / "mount.log"
