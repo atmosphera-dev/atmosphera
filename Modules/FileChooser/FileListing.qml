@@ -196,7 +196,17 @@ FocusScope {
     function scrollState() {
     var view = request.viewMode === "list" ? list : grid;
     var hiddenView = request.viewMode === "list" ? grid : list;
+    var bar = compact ? view.ScrollBar.horizontal : view.ScrollBar.vertical;
     return {
+    scrollbar: scrollBarGeometry(bar),
+    x: view.contentX,
+    originX: view.originX,
+    originY: view.originY,
+    width: view.width,
+    contentWidth: view.contentWidth,
+    dragging: view.dragging,
+    coasting: scrollArea.running,
+    coastVelocity: scrollArea._velocity,
     y: view.contentY,
     height: view.height,
     contentHeight: view.contentHeight,
@@ -208,6 +218,17 @@ FocusScope {
     wheelStep: wheelTypography.implicitHeight * Qt.styleHints.wheelScrollLines,
     pageStep: pageStep,
     bandActive: listingInput.dragging
+  };
+  }
+    function scrollBarGeometry(bar) {
+    if (!bar || !bar.contentItem)
+    return null;
+    var rect = bar.contentItem.mapToItem(root, 0, 0, bar.contentItem.width, bar.contentItem.height);
+    return {
+    x: rect.x,
+    y: rect.y,
+    width: rect.width,
+    height: rect.height
   };
   }
     NText {
@@ -224,6 +245,10 @@ FocusScope {
     selection: [newFolderField.inputItem.selectionStart, newFolderField.inputItem.selectionEnd],
     centers: [center(newFolderIcon), center(newFolderField), center(createFolderButton)]
   };
+  }
+    function zoomWheel(event) {
+    var pixels = event.phase !== Qt.NoScrollPhase && event.pixelDelta.y !== 0;
+    settings.wheelZoom(pixels ? event.pixelDelta.y : event.angleDelta.y, pixels);
   }
     function focusNavigation() {
     newFolderField.inputItem.focus = false;
@@ -262,6 +287,7 @@ FocusScope {
     Connections {
     target: root.request.browser
     function onHistoryLeaving() {
+    scrollArea.reset();
     root.request.browser.rememberHistory("viewport", {
     mode: root.request.viewMode,
     x: root.activeView.contentX - root.activeView.originX,
@@ -654,11 +680,6 @@ FocusScope {
     ScrollBar.horizontal: ScrollBar {
     Accessible.name: I18n.tr("widgets.file-picker.scroll-files")
   }
-    ChooserScrollHandler {
-    viewport: grid
-    lineHeight: wheelTypography.implicitHeight
-    horizontal: root.compact
-  }
     delegate: FileEntry {
     tooltipApi: listingTooltip
     GridView.onPooled: inPool = true
@@ -707,10 +728,6 @@ FocusScope {
     ScrollBar.vertical: ScrollBar {
     Accessible.name: I18n.tr("widgets.file-picker.scroll-files")
   }
-    ChooserScrollHandler {
-    viewport: list
-    lineHeight: wheelTypography.implicitHeight
-  }
     delegate: FileEntry {
     tooltipApi: listingTooltip
     ListView.onPooled: inPool = true
@@ -742,6 +759,15 @@ FocusScope {
     onActivated: root.request.activate(index)
   }
   }
+    ChooserScrollArea {
+    id: scrollArea
+    anchors.fill: parent
+    viewport: root.activeView
+    horizontal: root.compact
+    notchDistance: wheelTypography.implicitHeight * Qt.styleHints.wheelScrollLines
+    coasting: !Settings.data.general.animationDisabled
+    zoomWheel: event => root.zoomWheel(event)
+  }
     FileListingInput {
     id: listingInput
     anchors.fill: parent
@@ -761,16 +787,6 @@ FocusScope {
     root.focusNavigation();
     var p = listingInput.mapToItem(root, position.x, position.y);
     root.openContext(index, p);
-  }
-  }
-    WheelHandler {
-    target: null
-    acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-    acceptedModifiers: Qt.ControlModifier
-    onWheel: event => {
-    var pixels = event.phase !== Qt.NoScrollPhase && event.pixelDelta.y !== 0;
-    root.settings.wheelZoom(pixels ? event.pixelDelta.y : event.angleDelta.y, pixels);
-    event.accepted = true;
   }
   }
     FileEmptyView {

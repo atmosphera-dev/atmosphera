@@ -50,6 +50,138 @@ ShellRoot {
   property bool appearingArmed: false
   property bool appearedAfterCheck: false
   property var favoriteActions: []
+  property Flickable scrollViewport: Flickable {
+    width: 200
+    height: 200
+    contentWidth: 2000
+    contentHeight: 2000
+  }
+  property ChooserScrollArea scrollSample: ChooserScrollArea {
+    viewport: root.scrollViewport
+    notchDistance: 57
+    property int zoomEvents: 0
+    zoomWheel: event => zoomEvents++
+  }
+  function buildScrollInputTests() {
+    step(() => true, function () {
+      var settings = {
+        horizontal: false,
+        notchDistance: 57,
+        fingerDistance: 2
+      };
+      function event(phase, pixels, angle, x = 0) {
+        return {
+          phase: phase,
+          pixelDelta: {
+            x: x,
+            y: pixels
+          },
+          angleDelta: {
+            x: 0,
+            y: angle
+          },
+          modifiers: Qt.NoModifier,
+          accepted: false
+        };
+      }
+      same("scroll.wheel-distance", FileScroll.distance(event(0, 15, -120), settings), -57);
+      same("scroll.finger-distance", FileScroll.distance(event(2, -8, -12), settings), -16);
+      same("scroll.finger-angle-fallback", FileScroll.distance(event(2, 0, 120), settings), 114);
+      settings.horizontal = true;
+      same("scroll.horizontal-distance", FileScroll.distance(event(2, -8, 0, 4), settings), 8);
+      same("scroll.horizontal-vertical-fallback", FileScroll.distance(event(2, -8, 0), settings), -16);
+      for (var sign of [-1, 1]) {
+        var steady = [
+              {
+                time: 0,
+                distance: 10 * sign
+              },
+              {
+                time: 50,
+                distance: 10 * sign
+              },
+              {
+                time: 100,
+                distance: 10 * sign
+              }
+            ];
+        same("scroll.velocity-steady-" + sign, FileScroll.coastVelocity(steady, 100), 300 * sign);
+        same("scroll.velocity-rest-" + sign, FileScroll.coastVelocity(steady, 151), 0);
+        same("scroll.velocity-one-" + sign, FileScroll.coastVelocity(steady.slice(0, 1), 0), 0);
+        same("scroll.velocity-queued-" + sign, FileScroll.coastVelocity([
+                                                                          {
+                                                                            time: 99,
+                                                                            distance: 10 * sign
+                                                                          },
+                                                                          {
+                                                                            time: 100,
+                                                                            distance: 10 * sign
+                                                                          }
+                                                                        ], 100), 400 * sign);
+        same("scroll.velocity-recent-" + sign, FileScroll.coastVelocity([
+                                                                          {
+                                                                            time: 0,
+                                                                            distance: 100 * sign
+                                                                          },
+                                                                          {
+                                                                            time: 150,
+                                                                            distance: 3 * sign
+                                                                          },
+                                                                          {
+                                                                            time: 200,
+                                                                            distance: 2 * sign
+                                                                          }
+                                                                        ], 200), 50 * sign);
+        same("scroll.velocity-coalesced-window-" + sign, FileScroll.coastVelocity([
+                                                                                    {
+                                                                                      time: 0,
+                                                                                      distance: 100 * sign
+                                                                                    },
+                                                                                    {
+                                                                                      time: 200,
+                                                                                      distance: 20 * sign
+                                                                                    }
+                                                                                  ], 200), 200 * sign);
+        var step = FileScroll.coastStep(1000 * sign, .016);
+        report("scroll.coast-sign-" + sign, step.distance * sign > 0 && step.velocity * sign > 0 && Math.abs(step.velocity) < 1000, step);
+        same("scroll.coast-threshold-" + sign, FileScroll.coastStep(19 * sign, .016), {
+               distance: 0,
+               velocity: 0
+             });
+      }
+      same("scroll.coast-no-time", FileScroll.coastStep(1000, 0), {
+             distance: 0,
+             velocity: 1000
+           });
+      scrollViewport.contentY = 100;
+      scrollSample.wheel(event(Qt.NoScrollPhase, -15, -120));
+      same("scroll.area-wheel-direct", scrollViewport.contentY, 157);
+      scrollSample.wheel(event(Qt.ScrollBegin, 0, 0));
+      scrollSample.wheel(event(Qt.ScrollUpdate, -8, 0));
+      scrollSample.wheel(event(Qt.ScrollBegin, 0, 0));
+      same("scroll.area-duplicate-begin", scrollSample._samples.length, 1);
+      scrollSample.wheel(event(Qt.ScrollUpdate, -8, 0));
+      same("scroll.area-finger-direct", scrollViewport.contentY, 189);
+      scrollSample.wheel(event(Qt.ScrollEnd, 0, 0));
+      var velocity = scrollSample._velocity;
+      scrollSample.wheel(event(Qt.ScrollEnd, 0, 0));
+      report("scroll.area-duplicate-end", velocity !== 0 && scrollSample._velocity === velocity);
+      var ctrl = event(Qt.ScrollUpdate, -8, 0);
+      ctrl.modifiers = Qt.ControlModifier;
+      scrollSample.wheel(ctrl);
+      same("scroll.area-ctrl-no-scroll", [scrollViewport.contentY, scrollSample._velocity, scrollSample._samples.length, scrollSample.zoomEvents], [189, 0, 0, 1]);
+      scrollViewport.contentY = 0;
+      scrollSample.wheel(event(Qt.NoScrollPhase, 15, 120));
+      same("scroll.area-clamp-start", scrollViewport.contentY, 0);
+      scrollViewport.contentY = 1800;
+      scrollSample.wheel(event(Qt.NoScrollPhase, -15, -120));
+      same("scroll.area-clamp-end", scrollViewport.contentY, 1800);
+      scrollSample._velocity = 100;
+      scrollViewport.contentY = 100;
+      same("scroll.area-external-stops", scrollSample._velocity, 0);
+      scrollSample.reset();
+    });
+  }
   property var tooltipGateEvents: []
   QtObject {
     id: gateApi
@@ -2533,6 +2665,7 @@ print(count)
     }
 
     function buildTests() {
+      buildScrollInputTests();
       buildTooltipGateTests();
       buildScrollWorkTests();
       buildPreviewSampleTests();

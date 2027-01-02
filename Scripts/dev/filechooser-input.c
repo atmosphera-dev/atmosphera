@@ -30,6 +30,7 @@ static struct zwlr_virtual_pointer_v1 *pointer;
 static struct xkb_context *context;
 static struct xkb_keymap *base_map, *active_map;
 static struct xkb_state *state;
+static uint32_t scroll_axis = WL_POINTER_AXIS_VERTICAL_SCROLL;
 
 static void fail(const char *message) {
     fprintf(stderr, "filechooser-input: %s (%s)\n", message, strerror(errno));
@@ -223,19 +224,31 @@ static bool pointer_command(char *input) {
         zwlr_virtual_pointer_v1_frame(pointer);
         if (modifiers & 1) key(42, 0);
         if (modifiers & 2) key(29, 0);
-    } else if (((sscanf(input, "scroll-modified %15s %lf %u %c", source, &delta, &modifiers, &extra) == 3 && modifiers <= 3) ||
+    } else if (((sscanf(input, "scroll-lift-horizontal %15s %lf %c", source, &delta, &extra) == 2) ||
+                (sscanf(input, "scroll-lift %15s %lf %c", source, &delta, &extra) == 2) ||
+                (sscanf(input, "scroll-modified-horizontal %15s %lf %u %c", source, &delta, &modifiers, &extra) == 3 && modifiers <= 3) ||
+                (sscanf(input, "scroll-modified %15s %lf %u %c", source, &delta, &modifiers, &extra) == 3 && modifiers <= 3) ||
+                sscanf(input, "scroll-horizontal %15s %lf %c", source, &delta, &extra) == 2 ||
                 sscanf(input, "scroll %15s %lf %c", source, &delta, &extra) == 2) &&
                delta >= -1000 && delta <= 1000 && (!strcmp(source, "wheel") || !strcmp(source, "finger"))) {
         if (modifiers) set_map(base_map);
         if (modifiers & 1) key(42, 1);
         if (modifiers & 2) key(29, 1);
         bool wheel = !strcmp(source, "wheel");
+        uint32_t axis = strstr(input, "horizontal") ? WL_POINTER_AXIS_HORIZONTAL_SCROLL : WL_POINTER_AXIS_VERTICAL_SCROLL;
+        scroll_axis = axis;
         zwlr_virtual_pointer_v1_axis_source(pointer, wheel ? WL_POINTER_AXIS_SOURCE_WHEEL : WL_POINTER_AXIS_SOURCE_FINGER);
         if (wheel)
-            zwlr_virtual_pointer_v1_axis_discrete(pointer, milliseconds(), WL_POINTER_AXIS_VERTICAL_SCROLL,
+            zwlr_virtual_pointer_v1_axis_discrete(pointer, milliseconds(), axis,
                                                 wl_fixed_from_double(delta), delta > 0 ? 1 : -1);
         else
-            zwlr_virtual_pointer_v1_axis(pointer, milliseconds(), WL_POINTER_AXIS_VERTICAL_SCROLL, wl_fixed_from_double(delta));
+            zwlr_virtual_pointer_v1_axis(pointer, milliseconds(), axis, wl_fixed_from_double(delta));
+        if (!strncmp(input, "scroll-lift", 11)) {
+            /* The final sample and its lift share one controller transaction.
+             * No Python scheduling gap can turn a moving lift into a rest. */
+            zwlr_virtual_pointer_v1_frame(pointer);
+            zwlr_virtual_pointer_v1_axis_stop(pointer, milliseconds(), axis);
+        }
         if (modifiers) {
             zwlr_virtual_pointer_v1_frame(pointer);
             if (wl_display_roundtrip(display) < 0) fail("scroll private display");
@@ -243,7 +256,7 @@ static bool pointer_command(char *input) {
         if (modifiers & 1) key(42, 0);
         if (modifiers & 2) key(29, 0);
     } else if (!strcmp(input, "scroll-stop\n")) {
-        zwlr_virtual_pointer_v1_axis_stop(pointer, milliseconds(), WL_POINTER_AXIS_VERTICAL_SCROLL);
+        zwlr_virtual_pointer_v1_axis_stop(pointer, milliseconds(), scroll_axis);
     } else return false;
     zwlr_virtual_pointer_v1_frame(pointer);
     return true;

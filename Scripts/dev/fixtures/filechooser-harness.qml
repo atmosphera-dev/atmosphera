@@ -386,7 +386,27 @@ ShellRoot {
       return JSON.stringify(root.scrollFrames);
     }
     function scrollState(): string {
-      return JSON.stringify(windowLoader.item.scrollState());
+      var window = windowLoader.item;
+      var geometry = window ? window.layoutGeometry() : null;
+      return JSON.stringify({
+                              ready: !!root.request && root.request.browser.status === "ready" && root.request.browser.listingSettled,
+                              count: root.request ? root.request.browser.count : 0,
+                              nativeActive: !!window && window.contentItem.Window.active,
+                              view: root.request ? root.request.viewMode : "",
+                              zoom: root.request ? root.request.viewSettings.zoom : -1,
+                              cursor: root.request ? root.request.selection.cursor : -1,
+                              selected: root.request ? root.request.selection.selectedPaths : [],
+                              settled: root.request ? root.request.settled : false,
+                              replies: root.replies,
+                              operations: window ? window.operationState() : {},
+                              layoutGeometry: geometry ? {
+                                                           x: geometry.x,
+                                                           y: geometry.y,
+                                                           listing: geometry.listing,
+                                                           entries: geometry.entries
+                                                         } : {},
+                              scroll: window ? window.scrollState() : {}
+                            });
     }
     function visibleText(): string {
       var texts = [];
@@ -409,6 +429,14 @@ ShellRoot {
     }
     function grid(): void {
       root.request.viewMode = "grid";
+      windowLoader.item.focusListing();
+    }
+    function scrollView(mode: string): void {
+      root.request.viewMode = mode;
+      windowLoader.item.focusListing();
+    }
+    function scrollSelect(index: int): void {
+      root.request.selection.moveTo(index, false, false);
       windowLoader.item.focusListing();
     }
     function focusListing(): void {

@@ -20,12 +20,25 @@ def gui_timing_diagnostics(heartbeat, violations, max_busy_ms, max_heartbeat_lat
             'heartbeatAboveReference': heartbeat['worstLate'] > max_heartbeat_lateness_ms}
 
 
-SCROLL_BEHAVIOR = ('moved', 'direct', 'noTrailingAnimation', 'reusesDelegates', 'hiddenUnloaded')
+SCROLL_BEHAVIOR = ('moved', 'direct', 'idleWhileFingerRests', 'stopsAtRest',
+                   'coastsAfterLift', 'nativeWheelIdle', 'clamped',
+                   'reusesDelegates', 'hiddenUnloaded')
 
 
 def scroll_behaves(case):
-    """The list followed the input, stopped with it, and kept only what it shows."""
-    return all(case[name] is True for name in SCROLL_BEHAVIOR)
+    """Direct input, rest without drift, and finger-only post-lift coasting."""
+    return all(case[name] is True for name in SCROLL_BEHAVIOR) and (case.get('input') == 'finger' or case['noTrailingAnimation'] is True)
+
+
+def scrollbar_baseline_matches(baseline, observed):
+    """Retain, but identify, a failed drag reproduced by the supplied main run."""
+    view = observed["view"]
+    coord, origin = ("x", "originX") if view == "compact" else ("y", "originY")
+    before, after = baseline["before"], baseline["after"]
+    return (baseline["pass"] is False and before["view"] == after["view"] == view
+            and abs(after["scroll"][coord] - after["scroll"][origin]) < .5
+            and abs(before["scroll"][coord] - before["scroll"][origin]) < .5
+            and abs(observed["scroll"][coord] - observed["scroll"][origin]) < .5)
 
 
 def timer_firing(log):

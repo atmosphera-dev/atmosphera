@@ -3,7 +3,7 @@
 import json
 import unittest
 
-from behavior_verdicts import SCROLL_BEHAVIOR, gui_timing_checks, gui_timing_diagnostics, scroll_behaves, timer_firing
+from behavior_verdicts import SCROLL_BEHAVIOR, gui_timing_checks, gui_timing_diagnostics, scroll_behaves, scrollbar_baseline_matches, timer_firing
 
 
 def fact(before, fired, elapsed):
@@ -11,6 +11,16 @@ def fact(before, fired, elapsed):
 
 
 class BehaviorVerdicts(unittest.TestCase):
+    def test_scrollbar_waiver_requires_the_same_failed_main_case(self):
+        for view in ("grid", "compact", "list"):
+            state = dict(view=view, scroll=dict(x=50, originX=50, y=70, originY=70))
+            baseline = dict(before=state, after=state, **{"pass": False})
+            self.assertTrue(scrollbar_baseline_matches(baseline, state))
+            self.assertFalse(scrollbar_baseline_matches(dict(baseline, **{"pass": True}), state))
+            self.assertFalse(scrollbar_baseline_matches(baseline, dict(state, view="other")))
+            coord = "x" if view == "compact" else "y"
+            moved = dict(state, scroll=dict(state["scroll"], **{coord: 100}))
+            self.assertFalse(scrollbar_baseline_matches(baseline, moved))
     def test_gui_times_are_no_checks(self):
         for late, violations in ((2, []), (900, [dict(wallMs=80), dict(wallMs=412.5)])):
             heartbeat = dict(ticks=5, worstLate=late)
@@ -21,7 +31,7 @@ class BehaviorVerdicts(unittest.TestCase):
         self.assertEqual(gui_timing_checks(dict(ticks=0, worstLate=0)), dict(heartbeatObserved=False))
 
     def test_scrolling_is_judged_by_what_moved(self):
-        case = dict.fromkeys(SCROLL_BEHAVIOR, True)
+        case = dict(dict.fromkeys(SCROLL_BEHAVIOR, True), noTrailingAnimation=True)
         for extra in (0, 500):
             self.assertTrue(scroll_behaves(dict(case, scrollGuiCpuExtraMaxMs=extra)))
         for name in SCROLL_BEHAVIOR:
@@ -29,6 +39,8 @@ class BehaviorVerdicts(unittest.TestCase):
                 self.assertFalse(scroll_behaves(dict(case, scrollGuiCpuExtraMaxMs=0, **{name: False})))
         with self.assertRaises(KeyError):
             scroll_behaves(dict(scrollGuiCpuExtraMaxMs=0))
+        self.assertTrue(scroll_behaves(dict(case, input="finger", noTrailingAnimation=False)))
+        self.assertFalse(scroll_behaves(dict(case, input="wheel", noTrailingAnimation=False)))
 
     def test_a_timer_counts_when_it_fired(self):
         for elapsed in (29000, 90000):

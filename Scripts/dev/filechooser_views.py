@@ -177,7 +177,7 @@ def exercise(runtime, evidence, command, ipc, state, wait, check, open_request, 
     command(["ydotool", "scroll", "finger", 8]); command(["ydotool", "scroll-stop"])
     immediate = state()["views"]["x"]
     time.sleep(.3)
-    check("compact-finger-exact-horizontal-travel-no-tail", lambda s: abs(s["views"]["x"] - 8) < 1 and abs(s["views"]["x"] - immediate) < .5)
+    check("compact-finger-exact-horizontal-travel-no-tail", lambda s: abs(s["views"]["x"] - 16) < 1 and abs(s["views"]["x"] - immediate) < .5)
     key(102)
     g = state()["layoutGeometry"]; tiles = {t["index"]: t for t in g["entries"]["tiles"]}
     first, third = tiles[0], tiles[2]
