@@ -185,12 +185,19 @@ ShellRoot {
   }
   function buildScrollClockTests() {
     step(() => true, function () {
+      var previousSerial = scrollSample.lastLift.serial;
       for (var sign of [-1, 1]) {
         for (var delay of [0, 80, 150, 1000]) {
           scrollSample.reset();
           for (var time of [0, 50, 100])
             scrollSample.recordSample(10 * sign, time);
           scrollSample.finishSwipe(100 + delay);
+          var lift = scrollSample.lastLift;
+          same("scroll.lift-serial-advances-across-reset-" + sign + "-" + delay, lift.serial, previousSerial + 1);
+          previousSerial = lift.serial;
+          scrollSample.finishSwipe(1100 + delay);
+          same("scroll.duplicate-preserves-lift-" + sign + "-" + delay, scrollSample.lastLift, lift);
+          report("scroll.duplicate-preserves-lift-object-" + sign + "-" + delay, scrollSample.lastLift === lift);
           same("scroll.late-lift-" + sign + "-" + delay, scrollSample._velocity, 200 * sign);
           same("scroll.late-lift-gap-" + sign + "-" + delay, scrollSample.lastLift.deliveryGap, delay);
           same("scroll.clock-stops-lift-" + sign + "-" + delay, scrollSample._restClockRunning, false);

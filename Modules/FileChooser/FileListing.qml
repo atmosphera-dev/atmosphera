@@ -776,7 +776,6 @@ FocusScope {
     notchDistance: wheelTypography.implicitHeight * Qt.styleHints.wheelScrollLines
     coasting: !Settings.data.general.animationDisabled
     zoomWheel: event => root.zoomWheel(event)
-    onLiftRecorded: detail => Logger.i("ScrollLift", JSON.stringify(detail))
   }
     FileListingInput {
     id: listingInput

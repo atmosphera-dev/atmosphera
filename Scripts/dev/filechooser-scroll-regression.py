@@ -3,7 +3,6 @@
 import argparse
 import json
 import os
-import re
 from pathlib import Path
 import subprocess
 import socket
@@ -58,8 +57,25 @@ def main():
                               check=True, timeout=18).stdout.strip()
     def ipc(method, *values):
         return command(["qs", "-p", probe, "ipc", "call", "filechooserHarness", method, *values])
+    lifts = []
+    seen_lift_serial = None
+    def observe_lift(snapshot):
+        nonlocal seen_lift_serial
+        lift = snapshot.get("scroll", {}).get("lastLift")
+        if lift is None:
+            seen_lift_serial = None
+            return
+        if lift["serial"] == seen_lift_serial:
+            return
+        seen_lift_serial = lift["serial"]
+        observation = {"view": snapshot["view"], **lift}
+        lifts.append(observation)
+        with (output / "scroll-lifts.jsonl").open("a") as log:
+            log.write(json.dumps(observation) + "\n")
     def state():
-        return json.loads(ipc("scrollState"))
+        snapshot = json.loads(ipc("scrollState"))
+        observe_lift(snapshot)
+        return snapshot
     def trace():
         # Quickshell closes a synchronous IPC connection after its reply.
         # Keep each reply small enough to drain before that close, preserving
@@ -494,8 +510,7 @@ def main():
     if not args.view:
         required += ["compact/non-scrolling-edges", "wallpaper/full-favorite-star"]
     result = case_verdict(cases, tuple(required))
-    result["lifts"] = [json.loads(match.group(1)) for line in (output / "harness.log").read_text().splitlines()
-                       if (match := re.search(r"ScrollLift.*?(\{.*\})", line))]
+    result["lifts"] = lifts
     stage_receipt(output / "scroll-result.json", result)
     print(json.dumps({"passed": result["passed"], "cases": [{k: v for k, v in c.items() if k not in ("frames", "inputs", "idleFrames")} for c in cases]}, indent=2))
     return 0 if result["passed"] or args.measure_only else 1

@@ -21,7 +21,7 @@ Item {
   property bool _restClockRunning: false
   property bool _skipRestFrame: false
   property var lastLift: null
-  signal liftRecorded(var detail)
+  property int _liftSerial: 0
   readonly property bool running: frames.running
 
   function position() {
@@ -68,18 +68,20 @@ Item {
   }
   function finishSwipe(time) {
     var samples = _samples;
-    lastLift = {
-      deliveryGap: samples.length ? time - samples[samples.length - 1].time : null,
-      restedTime: _restElapsed,
-      rested: _rested,
-      samples: samples.length
-    };
-    liftRecorded(lastLift);
     _samples = [];
     _swiping = false;
     _restClockRunning = false;
     _skipRestFrame = false;
-    if (samples.length && coasting && viewport.visible)
+    if (!samples.length)
+      return;
+    lastLift = {
+      serial: ++_liftSerial,
+      deliveryGap: time - samples[samples.length - 1].time,
+      restedTime: _restElapsed,
+      rested: _rested,
+      samples: samples.length
+    };
+    if (coasting && viewport.visible)
       _velocity = FileScroll.coastVelocity(samples, _rested);
   }
   function move(distance) {
