@@ -24,6 +24,90 @@ ShellRoot {
   property bool outsideEnabled: false
   property bool barPanelOpen: false
   property int outsideClicks: 0
+  property string wallpaperFolder: ""
+  QtObject {
+    id: wallpaperCapability
+    property var calls: []
+    property string favoriteAppearance: "light"
+    property bool favoriteLinkedAppearances: false
+    function favorite(path) {
+      return null;
+    }
+    function setFavorite(path, on) {
+      calls = calls.concat([
+                             {
+                               path: path,
+                               on: on
+                             }
+                           ]);
+    }
+  }
+  Loader {
+    id: wallpaperWindow
+    active: root.wallpaperFolder !== ""
+    sourceComponent: FloatingWindow {
+      visible: true
+      implicitWidth: 900
+      implicitHeight: 650
+      title: "Wallpaper favorite input fixture"
+      FolderBrowser {
+        anchors.fill: parent
+        rootPath: root.wallpaperFolder
+        mimeType: "image/*"
+        viewMode: "list"
+        navigationApi: wallpaperCapability
+        fileAccessoryWidth: Style.baseWidgetSize * 3
+        fileAccessory: Component {
+          NWallpaperFavorite {
+            wallpaper: wallpaperCapability
+          }
+        }
+      }
+    }
+  }
+  function wallpaperSnapshot() {
+    var window = wallpaperWindow.item, listing = null, stars = [];
+    function visit(node) {
+      if (!node || node.visible === false)
+        return;
+      if (node instanceof FileListing)
+        listing = node;
+      if (node.objectName === "wallpaperFavoriteButton") {
+        var p = node.mapToGlobal(0, 0);
+        stars.push({
+                     x: p.x,
+                     y: p.y,
+                     width: node.width,
+                     height: node.height
+                   });
+      }
+      for (var child of Array.from(node.children || []))
+        visit(child);
+    }
+    if (window)
+      visit(window.contentItem);
+    var screen = window?.screen;
+    var viewport = listing ? listing.controlGeometry().viewport : null;
+    var origin = listing ? listing.mapToGlobal(0, 0) : Qt.point(0, 0);
+    return {
+      ready: !!listing && listing.request.browser.status === "ready" && listing.request.browser.listingSettled,
+      count: listing?.request.browser.count ?? 0,
+      selected: listing?.request.selection.selectedPaths ?? [],
+      viewport: viewport ? {
+                             x: origin.x + viewport.x - (screen?.x ?? 0),
+                             y: origin.y + viewport.y - (screen?.y ?? 0),
+                             width: viewport.width,
+                             height: viewport.height
+                           } : null,
+      stars: stars.map(star => Object.assign({}, star, {
+                                               x: star.x - (screen?.x ?? 0),
+                                               y: star.y - (screen?.y ?? 0)
+                                             })),
+      calls: wallpaperCapability.calls,
+      windowOrigin: window ? window.contentItem.mapToGlobal(0, 0) : null,
+      scroll: listing ? listing.scrollState() : {}
+    };
+  }
   Loader {
     active: root.outsideEnabled
     sourceComponent: PanelWindow {
@@ -344,6 +428,13 @@ ShellRoot {
     }
     function state(): string {
       return root.snapshot();
+    }
+    function wallpaperOpen(path: string): void {
+      windowLoader.active = false;
+      root.wallpaperFolder = path;
+    }
+    function wallpaperState(): string {
+      return JSON.stringify(root.wallpaperSnapshot());
     }
     function outsideTargets(value: bool): void {
       root.outsideEnabled = value;

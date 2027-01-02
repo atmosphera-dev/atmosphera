@@ -10,7 +10,7 @@ import socket
 import statistics
 import time
 
-from behavior_verdicts import scroll_behaves, scrollbar_baseline_matches
+from behavior_verdicts import scroll_behaves
 from filechooser_isolation import enter, input_command, checked
 from filechooser_profile import current_profile, exact_source, profile_argument
 from fixture_receipts import case_verdict, receipt_run, stage_progress, stage_receipt
@@ -26,7 +26,6 @@ def main():
     parser.add_argument("--label", required=True)
     parser.add_argument("--measure-only", action="store_true")
     parser.add_argument("--view", choices=("grid", "compact", "list"))
-    parser.add_argument("--baseline-scrollbar", type=Path, action="append", default=[])
     profile_argument(parser)
     args = parser.parse_args()
     assert exact_source(args.source)
@@ -89,11 +88,6 @@ def main():
             time.sleep(.1)
         raise AssertionError("scroll readiness timeout")
     cases = []
-    scrollbar_baselines = []
-    for path in args.baseline_scrollbar:
-        receipt = json.loads(path.read_text())
-        for row in receipt.get("cases", [receipt]):
-            scrollbar_baselines.append((str(path), row))
     def key(code):
         command(["ydotool", "key", f"{code}:1", f"{code}:0"])
     def controls(view):
@@ -241,21 +235,48 @@ def main():
         s = state()
         check("rubber-band-passes-through", len(s["selected"]) > 1 and not s["scroll"]["bandActive"], s["selected"])
         ipc("focusListing"); key(102)
-        s = state()
-        bar = s["scroll"]["scrollbar"]
+        before = state()
+        bar = before["scroll"]["scrollbar"]
+        viewport = before["layoutGeometry"]["entries"]["viewport"]
+        if view == "compact":
+            check("horizontal-bar-ends-before-strip", abs(bar["track"]["x"] + bar["track"]["width"]
+                  - viewport["x"] - viewport["width"]) < .5, {"bar": bar, "viewport": viewport})
+        else:
+            check("vertical-bar-outside-files", bar["track"]["x"] >= viewport["x"] + viewport["width"],
+                  {"bar": bar, "viewport": viewport})
         x, y = center(bar)
         pointer(f"move {x} {y}")
         time.sleep(.3)
         ex, ey = (x + 80, y) if view == "compact" else (x, y + 80)
         pointer(f"drag {x} {y} {ex} {ey} 0")
         s = state()
-        bar_passed = pos(s) > 0
-        matches = [path for path, baseline in scrollbar_baselines if scrollbar_baseline_matches(baseline, s)]
-        checks.append({"case": "scrollbar-drag-passes-through", "pass": bar_passed,
-                       "known_on_main": matches if not bar_passed else [],
-                       "detail": {"scroll": s["scroll"], "selected": s["selected"], "start": [x, y], "end": [ex, ey]}})
-        stage_progress(output / "scroll-controls.json", checks)
-        assert bar_passed or matches, f"{view}/scrollbar drag failed without a matching main receipt"
+        expected = 80 * (before["scroll"][content] - before["scroll"][extent]) / (bar["availableLength"] - bar[extent])
+        check("scrollbar-drag-proportional", abs(pos(s) - pos(before) - expected) < max(3, expected * .01),
+              {"before": before["scroll"], "after": s["scroll"], "expected": expected})
+        check("scrollbar-selection-unchanged-no-band", s["selected"] == before["selected"] and not s["scroll"]["bandActive"],
+              [before["selected"], s["selected"], s["scroll"]])
+        pointer("scroll wheel 15")
+        after = state()
+        check("wheel-over-scrollbar", abs(pos(after) - pos(s) - after["scroll"]["wheelStep"]) < 1,
+              [s["scroll"], after["scroll"]])
+        before = coast()
+        check("coast-before-bar-press", before["scroll"]["coasting"], before["scroll"])
+        bar = before["scroll"]["scrollbar"]
+        x, y = center(bar)
+        g = before["layoutGeometry"]
+        lx, ly = x, y
+        try:
+            ipc("placePointer", "press", str(lx), str(ly))
+            stopped = state()
+            time.sleep(.12)
+            after = state()
+            check("held-bar-press-cancels-coast", stopped["scroll"]["scrollbar"]["pressed"]
+                  and not stopped["scroll"]["coasting"] and not after["scroll"]["coasting"]
+                  and abs(pos(after) - pos(stopped)) < .5 and not after["scroll"]["bandActive"],
+                  [stopped["scroll"], after["scroll"]])
+        finally:
+            ipc("placePointer", "release", str(lx), str(ly))
+        edge_controls(check, view)
         ipc("focusListing"); key(102)
         s = state(); g = s["layoutGeometry"]; v = g["listing"]
         x, y = int(g["x"] + v["x"] + v["width"] * .7), int(g["y"] + v["y"] + v["height"] * .7)
@@ -284,7 +305,81 @@ def main():
         pointer(f"double-click {x} {y} 272 0")
         s = wait(lambda s: s["settled"])
         check("tile-double-click-passes-through", len(s["replies"]) == 1, s["replies"])
-        return {"name": view + "/controls", "passed": all(row["pass"] or row.get("known_on_main") for row in checks), "checks": checks}
+        return {"name": view + "/controls", "passed": all(row["pass"] for row in checks), "checks": checks}
+    def edge_controls(check, view, non_scrolling=False):
+        """Hit visible tile edges and observe a real held rubber-band grab."""
+        for edge in (("right", "bottom") if view != "compact" or non_scrolling else ("right",)):
+            ipc("focusListing"); key(102)
+            s = state()
+            g = s["layoutGeometry"]; v = g["entries"]["viewport"]
+            tiles = [t for t in g["entries"]["tiles"] if t["x"] < v["x"] + v["width"] and t["y"] < v["y"] + v["height"]
+                     and t["x"] + t["width"] > v["x"] and t["y"] + t["height"] > v["y"]]
+            axis, extent = ("x", "width") if edge == "right" else ("y", "height")
+            tile = max(tiles, key=lambda t: min(v[axis] + v[extent], t[axis] + t[extent]))
+            x = min(v["x"] + v["width"] - 1, tile["x"] + tile["width"] - 1) if edge == "right" else max(v["x"] + 1, tile["x"] + tile["width"] / 2)
+            y = min(v["y"] + v["height"] - 1, tile["y"] + tile["height"] - 1) if edge == "bottom" else max(v["y"] + 1, tile["y"] + tile["height"] / 2)
+            px, py = int(g["x"] + g["listing"]["x"] + x), int(g["y"] + g["listing"]["y"] + y)
+            pointer(f"click {px} {py} 272 0")
+            clicked = state()
+            check(edge + "-edge-tile", clicked["cursor"] == tile["index"] and len(clicked["selected"]) == 1,
+                  {"tile": tile, "point": [x, y], "cursor": clicked["cursor"], "selected": clicked["selected"]})
+            lx, ly = px, py
+            try:
+                ipc("placePointer", "press", str(lx), str(ly))
+                ipc("placePointer", "move", str(lx - 45), str(ly - 45))
+                held = state()
+                check(edge + "-edge-band", held["scroll"]["bandActive"], held["scroll"])
+            finally:
+                ipc("placePointer", "release", str(lx - 45), str(ly - 45))
+            check(edge + "-edge-band-released", not state()["scroll"]["bandActive"], state()["scroll"])
+    def compact_bottom(folder, count):
+        checks = []
+        def check(name, condition, detail):
+            checks.append({"case": name, "pass": bool(condition), "detail": detail})
+            stage_progress(output / "compact-bottom-controls.json", checks)
+            assert condition, f"compact/{name}: {detail}"
+        options = {"current_folder": list(os.fsencode(folder) + b"\0"), "multiple": True}
+        ipc("openRequest", "open", "dev.filechooser.scroll", json.dumps(options))
+        wait(lambda s: s["ready"] and s["count"] == count and s["nativeActive"])
+        ipc("scrollView", "compact")
+        s = wait(lambda s: s["view"] == "compact" and s["scroll"]["scrollbar"]["size"] >= 1)
+        check("no-scroll-bar-disabled", not s["scroll"]["scrollbar"]["enabled"], s["scroll"])
+        edge_controls(check, "compact", True)
+        return {"name": "compact/non-scrolling-edges", "passed": all(row["pass"] for row in checks), "checks": checks}
+    def wallpaper_controls(folder):
+        ipc("wallpaperOpen", str(folder))
+        deadline = time.monotonic() + 35
+        while True:
+            s = json.loads(ipc("wallpaperState"))
+            if s["ready"] and s["count"] == 500 and s["stars"]: break
+            assert time.monotonic() < deadline, s
+            time.sleep(.1)
+        viewport = s["viewport"]
+        star = next(star for star in s["stars"] if star["x"] >= viewport["x"] and star["y"] >= viewport["y"]
+                    and star["x"] + star["width"] <= viewport["x"] + viewport["width"]
+                    and star["y"] + star["height"] <= viewport["y"] + viewport["height"])
+        compositor = json.loads(command(["swaymsg", "-t", "get_tree", "-r"]))
+        def find_window(node):
+            if node.get("name") == "Wallpaper favorite input fixture":
+                return node
+            return next((found for child in node.get("nodes", []) + node.get("floating_nodes", [])
+                         if (found := find_window(child)) is not None), None)
+        window = find_window(compositor)
+        assert window is not None, compositor
+        offset = [window["rect"][axis] + window["window_rect"][axis] - s["windowOrigin"][axis] for axis in ("x", "y")]
+        checks = []
+        for xf, yf in ((.05, .05), (.95, .05), (.05, .95), (.95, .95), (.5, .5)):
+            before = json.loads(ipc("wallpaperState"))
+            x, y = int(star["x"] + star["width"] * xf + offset[0]), int(star["y"] + star["height"] * yf + offset[1])
+            pointer(f"click {x} {y} 272 0")
+            after = json.loads(ipc("wallpaperState"))
+            passed = len(after["calls"]) == len(before["calls"]) + 1 and after["selected"] == before["selected"]
+            checks.append({"case": f"favorite-{xf}-{yf}", "pass": passed,
+                           "detail": {"star": star, "point": [x, y], "compositorOffset": offset,
+                                      "before": before["calls"], "after": after["calls"], "selected": after["selected"]}})
+            stage_progress(output / "wallpaper-controls.json", checks)
+            assert passed, checks[-1]
+        return {"name": "wallpaper/full-favorite-star", "passed": all(row["pass"] for row in checks), "checks": checks}
     with FixtureResources() as resources:
         harness = subprocess.Popen(["timeout", "800", "python3", "-B", str(scripts / "filechooser-harness.py"),
                                     "--source", str(args.source), "--label", args.label])
@@ -383,8 +478,21 @@ def main():
             if axis == "vertical":
                 cases.append(controls(view))
                 stage_progress(output / "scroll-result.json", cases)
+        if not args.view:
+            small = runtime / "Small"
+            small.mkdir()
+            ipc("scrollView", "compact")
+            rows = state()["scroll"]["rows"]
+            for i in range(rows):
+                os.link(runtime / "Fieldwork/Coast.png", small / f"Small {i}.png")
+            cases.append(compact_bottom(small, rows))
+            stage_progress(output / "scroll-result.json", cases)
+            cases.append(wallpaper_controls(folder))
+            stage_progress(output / "scroll-result.json", cases)
     required = [f"{view}/{axis}/{source}" for view, axis in (("grid", "vertical"), ("compact", "vertical"), ("compact", "horizontal"), ("list", "vertical")) if not args.view or view == args.view for source in ("wheel", "finger")]
     required += [view + "/controls" for view in ("grid", "compact", "list") if not args.view or view == args.view]
+    if not args.view:
+        required += ["compact/non-scrolling-edges", "wallpaper/full-favorite-star"]
     result = case_verdict(cases, tuple(required))
     result["lifts"] = [json.loads(match.group(1)) for line in (output / "harness.log").read_text().splitlines()
                        if (match := re.search(r"ScrollLift.*?(\{.*\})", line))]

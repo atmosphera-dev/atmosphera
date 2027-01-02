@@ -211,6 +211,7 @@ FocusScope {
     restedTime: scrollArea._restElapsed,
     restClockRunning: scrollArea._restClockRunning,
     columns: columns,
+    rows: compactRows,
     y: view.contentY,
     height: view.height,
     contentHeight: view.contentHeight,
@@ -232,7 +233,14 @@ FocusScope {
     x: rect.x,
     y: rect.y,
     width: rect.width,
-    height: rect.height
+    height: rect.height,
+    track: bar.mapToItem(root, 0, 0, bar.width, bar.height),
+    size: bar.size,
+    availableLength: bar.orientation === Qt.Horizontal ? bar.availableWidth : bar.availableHeight,
+    position: bar.position,
+    pressed: bar.pressed,
+    enabled: bar.enabled,
+    visible: bar.visible
   };
   }
     NText {
@@ -681,12 +689,8 @@ FocusScope {
     highlightMoveDuration: 0
     onCurrentIndexChanged: positionViewAtIndex(currentIndex, GridView.Contain)
     onCurrentItemChanged: calls.enqueue(root.focusCurrent)
-    ScrollBar.vertical: ScrollBar {
-    Accessible.name: I18n.tr("widgets.file-picker.scroll-files")
-  }
-    ScrollBar.horizontal: ScrollBar {
-    Accessible.name: I18n.tr("widgets.file-picker.scroll-files")
-  }
+    ScrollBar.vertical: gridVerticalBar
+    ScrollBar.horizontal: gridHorizontalBar
     delegate: FileEntry {
     tooltipApi: listingTooltip
     GridView.onPooled: inPool = true
@@ -732,9 +736,7 @@ FocusScope {
     highlightMoveDuration: 0
     onCurrentIndexChanged: positionViewAtIndex(currentIndex, ListView.Contain)
     onCurrentItemChanged: calls.enqueue(root.focusCurrent)
-    ScrollBar.vertical: ScrollBar {
-    Accessible.name: I18n.tr("widgets.file-picker.scroll-files")
-  }
+    ScrollBar.vertical: listVerticalBar
     delegate: FileEntry {
     tooltipApi: listingTooltip
     ListView.onPooled: inPool = true
@@ -797,6 +799,44 @@ FocusScope {
     root.openContext(index, p);
   }
   }
+    Item {
+    id: scrollBars
+    anchors.fill: parent
+    Item {
+    id: scrollBarStrip
+    anchors.right: parent.right
+    anchors.top: parent.top
+    anchors.bottom: parent.bottom
+    width: Style.marginL
+  }
+    ListingScrollBar {
+    id: gridVerticalBar
+    view: grid
+    anchors.horizontalCenter: scrollBarStrip.horizontalCenter
+    anchors.top: parent.top
+    anchors.bottom: parent.bottom
+    onPressedChanged: if (pressed)
+    scrollArea.reset()
+  }
+    ListingScrollBar {
+    id: gridHorizontalBar
+    view: grid
+    anchors.left: parent.left
+    anchors.right: scrollBarStrip.left
+    anchors.bottom: parent.bottom
+    onPressedChanged: if (pressed)
+    scrollArea.reset()
+  }
+    ListingScrollBar {
+    id: listVerticalBar
+    view: list
+    anchors.horizontalCenter: scrollBarStrip.horizontalCenter
+    anchors.top: parent.top
+    anchors.bottom: parent.bottom
+    onPressedChanged: if (pressed)
+    scrollArea.reset()
+  }
+  }
     FileEmptyView {
     id: emptyState
     anchors.centerIn: parent
@@ -819,5 +859,11 @@ FocusScope {
     running: visible
   }
   }
+  }
+    component ListingScrollBar: ScrollBar {
+    required property Flickable view
+    visible: view.visible
+    enabled: size < 1
+    Accessible.name: I18n.tr("widgets.file-picker.scroll-files")
   }
   }

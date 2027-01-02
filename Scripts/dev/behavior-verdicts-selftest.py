@@ -3,7 +3,7 @@
 import json
 import unittest
 
-from behavior_verdicts import SCROLL_BEHAVIOR, gui_timing_checks, gui_timing_diagnostics, scroll_behaves, scrollbar_baseline_matches, timer_firing
+from behavior_verdicts import SCROLL_BEHAVIOR, gui_timing_checks, gui_timing_diagnostics, scroll_behaves, timer_firing
 
 
 def fact(before, fired, elapsed):
@@ -11,16 +11,6 @@ def fact(before, fired, elapsed):
 
 
 class BehaviorVerdicts(unittest.TestCase):
-    def test_scrollbar_waiver_requires_the_same_failed_main_case(self):
-        for view in ("grid", "compact", "list"):
-            state = dict(view=view, scroll=dict(x=50, originX=50, y=70, originY=70))
-            baseline = dict(before=state, after=state, **{"pass": False})
-            self.assertTrue(scrollbar_baseline_matches(baseline, state))
-            self.assertFalse(scrollbar_baseline_matches(dict(baseline, **{"pass": True}), state))
-            self.assertFalse(scrollbar_baseline_matches(baseline, dict(state, view="other")))
-            coord = "x" if view == "compact" else "y"
-            moved = dict(state, scroll=dict(state["scroll"], **{coord: 100}))
-            self.assertFalse(scrollbar_baseline_matches(baseline, moved))
     def test_gui_times_are_no_checks(self):
         for late, violations in ((2, []), (900, [dict(wallMs=80), dict(wallMs=412.5)])):
             heartbeat = dict(ticks=5, worstLate=late)
