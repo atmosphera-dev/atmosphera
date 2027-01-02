@@ -165,7 +165,7 @@ ChooserFocusScope {
     path: modelData.path
     directory: modelData.directory === true
     modified: modelData.modified
-    descriptor: FileTypes.artwork(name, directory, path)
+    descriptor: FileTypes.artwork(name, directory, directory ? path : "")
     thumbnailActive: root.visible
   }
     ColumnLayout {

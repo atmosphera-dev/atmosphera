@@ -18,6 +18,7 @@ from filechooser_regression import guest
 from filechooser_profile import current_profile, exact_source, profile_argument
 from filechooser_isolation import enter, input_command
 from image_decoding_observer import DecoderObserver
+from filechooser_snapshot import decode_snapshot
 
 
 def main():
@@ -39,7 +40,7 @@ def main():
     fixtures.mkdir()
     videos = fixtures / "Coast surveys"
     videos.mkdir()
-    for index in range(30):
+    for index in range(60):
         subprocess.run(["timeout", "12", "ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i",
                         f"testsrc2=size=320x180:rate=8:duration=1,hue=h={index * 11}",
                         "-c:v", "libx264", "-threads", "1", "-pix_fmt", "yuv420p", str(videos / f"Coast {index + 1:02}.mp4")], check=True, timeout=15)
@@ -65,7 +66,7 @@ def main():
     def ipc(member, *args):
         return command(["qs", "-p", probe, "ipc", "call", "filechooserHarness", member, *args])
     def state():
-        return json.loads(ipc("state"))
+        return decode_snapshot(ipc("state"))
     def wait(predicate, seconds=20):
         deadline = time.monotonic() + seconds
         last = None
@@ -90,9 +91,14 @@ def main():
         # concrete thumbnail state before asserting about decoding or pixels.
         return wait(lambda s: s["ready"] and s["nativeActive"] and s["focus"] == "listing"
                     and bool(s["thumbnails"]["tiles"]) and all("ready" in t for t in s["thumbnails"]["tiles"]))
-    def visible_ready(s):
-        tiles = s["thumbnails"]["tiles"]
+    def visible_tiles(s):
+        return [tile for tile in s["thumbnails"]["tiles"] if tile["visibleInViewport"]]
+    def thumbnails_ready(tiles):
         return bool(tiles) and all(tile["ready"] and tile["opacity"] == 1 if not tile["path"].endswith("00 Corrupt.mp4") else not tile["ready"] for tile in tiles)
+    def visible_ready(s):
+        return thumbnails_ready(visible_tiles(s))
+    def buffered_ready(s):
+        return thumbnails_ready(s["thumbnails"]["tiles"])
     def capture(name):
         command(["grim", evidence / (name + ".png")])
         (evidence / (name + ".json")).write_text(json.dumps(state(), indent=2))
@@ -102,12 +108,15 @@ def main():
     try:
         wait(lambda s: s["ready"], 60)
         s = open_videos()
-        check("31-files-listed-before-decoding-finishes", s["count"] == 31 and any(not t["ready"] for t in s["thumbnails"]["tiles"]))
+        check("61-files-listed-before-decoding-finishes", s["count"] == 61 and any(not t["ready"] for t in visible_tiles(s)))
         capture("F7-icons")
         key(102)
         wait(lambda s: any(t["ready"] for t in s["thumbnails"]["tiles"]) and any(not t["ready"] and not t["path"].endswith("00 Corrupt.mp4") for t in s["thumbnails"]["tiles"]))
         gates[0].unlink()
         capture("F7-filling")
+        # Finish the buffered row too before jumping away, so this test does
+        # not cancel unfinished work and mistake its later retry for a redo.
+        wait(buffered_ready)
         key(107)
         wait(lambda s: observer.count("held", last))
         # Its reply can only come once the gate is gone, so keys that move the
@@ -123,35 +132,42 @@ def main():
         busy = [t["state"] for t in state()["thumbnails"]["tiles"] if t["path"] == str(last)]
         check("keys-move-while-a-visible-clip-is-decoded", all(moved) and busy == ["loading"], {"moved": moved, "clip": busy})
         gates[1].unlink()
-        wait(visible_ready)
+        wait(buffered_ready)
         # Walk every viewport and wait for consumer Image.Ready, including the
         # last row. Offscreen files are not generated eagerly.
         key(102)
-        wait(visible_ready)
+        wait(buffered_ready)
         capture("F7-filled")
         first_visible = state()
         check("play-badges-inside-painted-frames", all(abs(t["playGeometry"]["right"] - t["playGeometry"]["frameWidth"]) < .5
               and abs(t["playGeometry"]["bottom"] - t["playGeometry"]["frameHeight"]) < .5 for t in first_visible["thumbnails"]["tiles"] if t["ready"]))
         check("corrupt-file-keeps-icon", any(t["path"].endswith("00 Corrupt.mp4") and t["unavailable"] and t["reveal"] == 0 and t["fallbackOpacity"] == 1 for t in first_visible["thumbnails"]["tiles"]))
-        check("only-visible-work", 0 < sum(map(bool, decoded("request").values())) < 30, decoded("request"))
+        entries = first_visible["thumbnails"]["entries"]
+        outside = [t for t in entries if t["index"] < t["firstShown"] or t["index"] > t["lastShown"]]
+        check("only-buffered-range-work", bool(outside) and all(not t["source"] for t in outside),
+              {"outsideRangeCount": len(outside), "entries": entries})
+        requests = decoded("request")
+        requested = sum(bool(count) for count in requests.values())
+        check("decoder-work-before-walk-is-bounded", 0 < requested < 60,
+              {"requestedClips": requested, "requests": requests})
         for _ in range(12):
             key(108)
-            wait(visible_ready)
+            wait(buffered_ready)
         key(107)
-        wait(visible_ready)
+        wait(buffered_ready)
         # A clip that left the view early may be asked for again, but its frame is only made once.
-        check("all-30-video-frames-decoded-once", all(count == 1 for count in decoded().values()), decoded())
+        check("all-60-video-frames-decoded-once", all(count == 1 for count in decoded().values()), decoded())
         key(1)
         wait(lambda s: s["settled"])
         before_reopen = decoded("request")
         open_videos()
         key(102)
-        wait(visible_ready)
+        wait(buffered_ready)
         for _ in range(12):
             key(108)
-            wait(visible_ready)
+            wait(buffered_ready)
         key(107)
-        wait(visible_ready)
+        wait(buffered_ready)
         check("second-open-shows-every-clip-without-the-decoder", decoded("request") == before_reopen, decoded("request"))
         # All presentations now support thumbnails. The no-interest contract
         # remains: explicitly switching them off must retire every subscription.

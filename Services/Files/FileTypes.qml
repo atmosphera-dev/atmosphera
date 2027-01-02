@@ -139,6 +139,16 @@ Singleton {
       hidden: isHidden(name)
     };
   }
+  property var _iconColors: ({})
+  onFolderRoleChanged: clearIconColors()
+  onNetworkRoleChanged: clearIconColors()
+  onMediaRoleChanged: clearIconColors()
+  onTextRoleChanged: clearIconColors()
+  onRestRoleChanged: clearIconColors()
+  onArchiveRoleChanged: clearIconColors()
+  function clearIconColors() {
+    _iconColors = {};
+  }
   function iconColors(descriptor) {
     var role = descriptor.type === "folder" ? (descriptor.folder === "network" ? networkRole : folderRole) : ({
                                                                                                                 media: mediaRole,
@@ -147,7 +157,10 @@ Singleton {
                                                                                                                 archives: archiveRole
                                                                                                               })[descriptor.group];
     var types = groups[descriptor.group] || ["folder"];
-    return IconColors.palette(role, Math.max(0, types.indexOf(descriptor.type)), types.length);
+    var key = [role.r, role.g, role.b, role.a, descriptor.type, descriptor.group].join(":");
+    if (!_iconColors[key])
+      _iconColors[key] = IconColors.palette(role, Math.max(0, types.indexOf(descriptor.type)), types.length);
+    return _iconColors[key];
   }
 
   // The data folders of this installation, which are not always under /usr.

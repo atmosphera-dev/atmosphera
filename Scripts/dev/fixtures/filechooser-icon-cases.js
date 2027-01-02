@@ -1,3 +1,5 @@
+.import "../../../Services/Files/FileIconColors.js" as IconColors
+
 // Invoked by the existing QML unit suite: exercise the real singleton, not a
 // second extension classifier or a Python translation of the colour maths.
 function run(types, places, colors, schemes, report, same) {
@@ -36,6 +38,10 @@ function run(types, places, colors, schemes, report, same) {
       var faces = [], values = [], minimum = 100;
       for (var type of types.groups[group]) {
         var paints = types.iconColors({type: type, group: group, folder: ""});
+        var role = ({media: types.mediaRole, text: types.textRole, rest: types.restRole, archives: types.archiveRole})[group];
+        var expected = IconColors.palette(role, types.groups[group].indexOf(type), types.groups[group].length);
+        same("icons.cached-palette." + scheme.name + "." + type, paints, expected);
+        report("icons.cached-identity." + scheme.name + "." + type, paints === types.iconColors({type: type, group: group, folder: ""}));
         faces.push(paints.face.toString()); values.push(luminance(paints.face));
         minimum = Math.min(minimum, contrast(paints.ink, paints.face), contrast(paints.ink, paints.shadow), contrast(paints.ink, paints.haze));
       }
@@ -44,4 +50,10 @@ function run(types, places, colors, schemes, report, same) {
     }
   }
   for (var role of Object.keys(before)) colors[role] = before[role];
+  // Live icons can refill the store as theme bindings update. Require only
+  // current role channels and a bound by file kind, not an empty live store.
+  var restored = [types.folderRole, types.networkRole, types.mediaRole, types.textRole, types.restRole, types.archiveRole];
+  var prefixes = restored.map(c => [c.r, c.g, c.b, c.a].join(":") + ":");
+  var keys = Object.keys(types._iconColors);
+  report("icons.cache-current-and-bounded-after-theme", keys.length <= Object.keys(specimens).length + 2 && keys.every(key => prefixes.some(prefix => key.startsWith(prefix))), keys);
 }

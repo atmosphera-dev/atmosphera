@@ -5,6 +5,7 @@ import QtTest
 import Quickshell
 import Quickshell.Io
 import "../../../Helpers/PortalPaths.js" as PortalPaths
+import "../../../Modules/FileChooser/FileScroll.js" as FileScroll
 import "../../../Services/Files/FileOperationState.js" as OperationState
 import "../../../Services/Files/FilePaths.js" as LocalPaths
 import "filechooser-bar-layout.js" as BarLayoutCases
@@ -49,6 +50,164 @@ ShellRoot {
   property bool appearingArmed: false
   property bool appearedAfterCheck: false
   property var favoriteActions: []
+  property var tooltipGateEvents: []
+  QtObject {
+    id: gateApi
+    function showTooltip(item, content, options) {
+      root.tooltipGateEvents.push(["show", content]);
+    }
+    function updateTooltip(item, content) {
+      root.tooltipGateEvents.push(["update", content]);
+    }
+    function hideTooltip(item) {
+      root.tooltipGateEvents.push(["hide"]);
+    }
+  }
+  HoverTooltipGate {
+    id: tooltipGateSample
+    tooltipApi: gateApi
+  }
+  HoverTooltipGate {
+    id: legacyTooltipGate
+  }
+  Item {
+    id: reusedTooltipItem
+    property string presentationIdentity: "/before.txt"
+  }
+  function buildTooltipGateTests() {
+    step(() => true, function () {
+      tooltipGateEvents = [];
+      tooltipGateSample.contentMoved();
+      tooltipGateSample.showTooltip(favoriteOutside, "held", {});
+      same("tooltip-gate.held", tooltipGateEvents, []);
+      tooltipGateSample.updateTooltip(favoriteOutside, "updated");
+      tooltipGateSample.pointerMoved();
+      same("tooltip-gate.released", tooltipGateEvents, [["show", "updated"]]);
+      tooltipGateSample.contentMoved();
+      same("tooltip-gate.closed", tooltipGateEvents, [["show", "updated"], ["hide"]]);
+      tooltipGateSample.pointerMoved();
+      same("tooltip-gate.same-tile-restored", tooltipGateEvents, [["show", "updated"], ["hide"], ["show", "updated"]]);
+      tooltipGateSample.updateTooltip(favoriteOutside, "live");
+      same("tooltip-gate.live-update", tooltipGateEvents[3], ["update", "live"]);
+      tooltipGateSample.contentMoved();
+      tooltipGateSample.hideTooltip(favoriteOutside);
+      var count = tooltipGateEvents.length;
+      tooltipGateSample.pointerMoved();
+      same("tooltip-gate.withdrawn", tooltipGateEvents.length, count);
+      tooltipGateSample.contentMoved();
+      tooltipGateSample.showTooltip(favoriteOutside, "preview unavailable", {});
+      tooltipGateSample.pointerMoved();
+      same("tooltip-gate.artwork-request", tooltipGateEvents[tooltipGateEvents.length - 1], ["show", "preview unavailable"]);
+      tooltipGateSample.hideTooltip(favoriteOutside);
+      legacyTooltipGate.showTooltip(favoriteOutside, "legacy", {
+                                      delayMs: 700
+                                    });
+      report("tooltip-gate.legacy", TooltipService.pendingTooltip?.targetItem === favoriteOutside);
+      legacyTooltipGate.contentMoved();
+      report("tooltip-gate.legacy-closed", TooltipService.pendingTooltip === null);
+      legacyTooltipGate.pointerMoved();
+      report("tooltip-gate.legacy-restored", TooltipService.pendingTooltip?.targetItem === favoriteOutside);
+      legacyTooltipGate.hideTooltip(favoriteOutside);
+    });
+    step(() => true, function () {
+      tooltipGateEvents = [];
+      reusedTooltipItem.presentationIdentity = "/before.txt";
+      tooltipGateSample.contentMoved();
+      tooltipGateSample.showTooltip(reusedTooltipItem, "before", {});
+      reusedTooltipItem.presentationIdentity = "/after.txt";
+      tooltipGateSample.pointerMoved();
+      same("tooltip-gate.reused-held-dropped", tooltipGateEvents, []);
+      same("tooltip-gate.reused-held-cleared", tooltipGateSample._held, null);
+      tooltipGateSample.hideTooltip(reusedTooltipItem);
+
+      tooltipGateEvents = [];
+      reusedTooltipItem.presentationIdentity = "/before.txt";
+      tooltipGateSample.showTooltip(reusedTooltipItem, "before", {});
+      tooltipGateSample.contentMoved();
+      reusedTooltipItem.presentationIdentity = "/after.txt";
+      tooltipGateSample.pointerMoved();
+      same("tooltip-gate.reused-current-dropped", tooltipGateEvents, [["show", "before"], ["hide"]]);
+      tooltipGateSample.hideTooltip(reusedTooltipItem);
+
+      tooltipGateEvents = [];
+      tooltipGateSample.contentMoved();
+      tooltipGateSample.showTooltip(reusedTooltipItem, "after", {});
+      reusedTooltipItem.presentationIdentity = "/updated.txt";
+      tooltipGateSample.updateTooltip(reusedTooltipItem, "updated");
+      tooltipGateSample.pointerMoved();
+      same("tooltip-gate.held-identity-refreshed", tooltipGateEvents, [["show", "updated"]]);
+      reusedTooltipItem.presentationIdentity = "/live.txt";
+      tooltipGateSample.updateTooltip(reusedTooltipItem, "live");
+      tooltipGateSample.contentMoved();
+      tooltipGateSample.pointerMoved();
+      same("tooltip-gate.current-identity-refreshed", tooltipGateEvents.slice(-1), [["show", "live"]]);
+      tooltipGateSample.hideTooltip(reusedTooltipItem);
+    });
+  }
+  property var descriptorSample: null
+  Component {
+    id: descriptorComponent
+    FileEntry {
+      name: "before.txt"
+      path: "/before.txt"
+      directory: false
+      bytes: 0
+      modified: 0
+      property int descriptorChanges: 0
+      onIconDescriptorChanged: descriptorChanges++
+    }
+  }
+  function buildScrollWorkTests() {
+    step(() => true, function () {
+      same("scroll.range-grid-start", FileScroll.shownRange(0, 200, 100, 4, 100), {
+             first: 0,
+             last: 11
+           });
+      same("scroll.range-grid-middle", FileScroll.shownRange(250, 200, 100, 4, 100), {
+             first: 4,
+             last: 23
+           });
+      same("scroll.range-grid-end", FileScroll.shownRange(2300, 200, 100, 4, 100), {
+             first: 88,
+             last: 99
+           });
+      same("scroll.range-short", FileScroll.shownRange(0, 200, 100, 4, 2), {
+             first: 0,
+             last: 1
+           });
+      same("scroll.range-compact", FileScroll.shownRange(500 - 100, 600, 200, 3, 100), {
+             first: 3,
+             last: 17
+           });
+      same("scroll.range-list", FileScroll.shownRange(100, 200, 50, 1, 100), {
+             first: 1,
+             last: 6
+           });
+      same("scroll.range-empty", FileScroll.shownRange(0, 200, 100, 4, 0), {
+             first: 0,
+             last: -1
+           });
+      descriptorSample = descriptorComponent.createObject(favoriteWindow.contentItem);
+      descriptorSample.descriptorChanges = 0;
+      descriptorSample.name = "after.png";
+    });
+    step(() => descriptorSample.iconDescriptor.type === "image", function () {
+      descriptorSample.path = "/after.png";
+    });
+    step(() => true, function () {
+      same("icons.one-descriptor-per-file", descriptorSample.descriptorChanges, 1);
+      descriptorSample.directory = true;
+    });
+    step(() => descriptorSample.iconDescriptor.type === "folder", function () {
+      descriptorSample.descriptorChanges = 0;
+      descriptorSample.path = "/different-folder";
+    });
+    step(() => true, function () {
+      same("icons.folder-reads-path", descriptorSample.descriptorChanges, 1);
+      descriptorSample.destroy();
+      descriptorSample = null;
+    });
+  }
   FloatingWindow {
     id: favoriteWindow
     visible: favoriteSample.active
@@ -2412,6 +2571,8 @@ print(count)
     }
 
     function buildTests() {
+      buildTooltipGateTests();
+      buildScrollWorkTests();
       buildPreviewSampleTests();
       buildLookReviewTests();
       same("listing.readiness", [listingReady(null), listingReady({
