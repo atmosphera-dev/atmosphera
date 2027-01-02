@@ -16,6 +16,7 @@ QtObject {
   function showTooltip(item, content, options) {
     var request = {
       item: item,
+      identity: item.presentationIdentity,
       content: content,
       options: options || {}
     };
@@ -31,12 +32,14 @@ QtObject {
     if (_held && _held.item === item)
       _held = {
         item: item,
+        identity: item.presentationIdentity,
         content: content,
         options: _held.options
       };
     if (_current && _current.item === item) {
       _current = {
         item: item,
+        identity: item.presentationIdentity,
         content: content,
         options: _current.options
       };
@@ -63,7 +66,7 @@ QtObject {
     blocked = false;
     var request = _held;
     _held = null;
-    if (request && request.item)
+    if (request && request.item && (request.identity === undefined || request.identity === request.item.presentationIdentity))
       showTooltip(request.item, request.content, request.options);
   }
 }
