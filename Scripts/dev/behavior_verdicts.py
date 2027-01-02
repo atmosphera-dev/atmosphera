@@ -20,12 +20,14 @@ def gui_timing_diagnostics(heartbeat, violations, max_busy_ms, max_heartbeat_lat
             'heartbeatAboveReference': heartbeat['worstLate'] > max_heartbeat_lateness_ms}
 
 
-SCROLL_BEHAVIOR = ('moved', 'direct', 'noTrailingAnimation', 'reusesDelegates', 'hiddenUnloaded')
+SCROLL_BEHAVIOR = ('moved', 'direct', 'idleWhileFingerRests', 'stopsAtRest',
+                   'coastsAfterLift', 'nativeWheelIdle', 'clamped',
+                   'reusesDelegates', 'hiddenUnloaded')
 
 
 def scroll_behaves(case):
-    """The list followed the input, stopped with it, and kept only what it shows."""
-    return all(case[name] is True for name in SCROLL_BEHAVIOR)
+    """Direct input, rest without drift, and finger-only post-lift coasting."""
+    return all(case[name] is True for name in SCROLL_BEHAVIOR) and (case.get('input') == 'finger' or case['noTrailingAnimation'] is True)
 
 
 def timer_firing(log):

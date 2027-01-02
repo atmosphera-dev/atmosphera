@@ -21,7 +21,7 @@ class BehaviorVerdicts(unittest.TestCase):
         self.assertEqual(gui_timing_checks(dict(ticks=0, worstLate=0)), dict(heartbeatObserved=False))
 
     def test_scrolling_is_judged_by_what_moved(self):
-        case = dict.fromkeys(SCROLL_BEHAVIOR, True)
+        case = dict(dict.fromkeys(SCROLL_BEHAVIOR, True), noTrailingAnimation=True)
         for extra in (0, 500):
             self.assertTrue(scroll_behaves(dict(case, scrollGuiCpuExtraMaxMs=extra)))
         for name in SCROLL_BEHAVIOR:
@@ -29,6 +29,8 @@ class BehaviorVerdicts(unittest.TestCase):
                 self.assertFalse(scroll_behaves(dict(case, scrollGuiCpuExtraMaxMs=0, **{name: False})))
         with self.assertRaises(KeyError):
             scroll_behaves(dict(scrollGuiCpuExtraMaxMs=0))
+        self.assertTrue(scroll_behaves(dict(case, input="finger", noTrailingAnimation=False)))
+        self.assertFalse(scroll_behaves(dict(case, input="wheel", noTrailingAnimation=False)))
 
     def test_a_timer_counts_when_it_fired(self):
         for elapsed in (29000, 90000):
