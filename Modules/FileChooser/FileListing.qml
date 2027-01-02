@@ -207,6 +207,10 @@ FocusScope {
     dragging: view.dragging,
     coasting: scrollArea.running,
     coastVelocity: scrollArea._velocity,
+    lastLift: scrollArea.lastLift,
+    restedTime: scrollArea._restElapsed,
+    restClockRunning: scrollArea._restClockRunning,
+    columns: columns,
     y: view.contentY,
     height: view.height,
     contentHeight: view.contentHeight,
@@ -447,6 +451,9 @@ FocusScope {
   }
   }
     function dispatchNavigation(command, shift, focusOnly, event) {
+    if (!command)
+    return false;
+    scrollArea.reset();
     switch (command) {
     case "left":
     moveCursor(compact ? -compactRows : -1, shift, focusOnly, false);
@@ -767,6 +774,7 @@ FocusScope {
     notchDistance: wheelTypography.implicitHeight * Qt.styleHints.wheelScrollLines
     coasting: !Settings.data.general.animationDisabled
     zoomWheel: event => root.zoomWheel(event)
+    onLiftRecorded: detail => Logger.i("ScrollLift", JSON.stringify(detail))
   }
     FileListingInput {
     id: listingInput

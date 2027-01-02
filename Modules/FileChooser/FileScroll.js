@@ -8,12 +8,28 @@ function distance(event, settings) {
   return delta * (finger ? settings.fingerDistance : 1);
 }
 
-function coastVelocity(samples, now) {
-  if (samples.length < 2 || now - samples[samples.length - 1].time > 50)
+// Preserve the newest reference at least 100 ms before the last sample.
+// Its distance predates the measured interval and is not part of the speed.
+function velocitySamples(samples) {
+  if (samples.length < 2)
+    return samples;
+  var cutoff = samples[samples.length - 1].time - 100;
+  var reference = 0;
+  for (var i = samples.length - 2; i >= 0; i--) {
+    if (samples[i].time <= cutoff) {
+      reference = i;
+      break;
+    }
+  }
+  return samples.slice(reference);
+}
+
+function coastVelocity(samples, rested) {
+  if (samples.length < 2 || rested)
     return 0;
-  var recent = samples.filter(sample => sample.time >= now - 100);
-  var seconds = Math.max(50, Math.min(100, now - samples[0].time)) / 1000;
-  return recent.reduce((sum, sample) => sum + sample.distance, 0) / seconds;
+  var recent = velocitySamples(samples);
+  var seconds = Math.max(50, recent[recent.length - 1].time - recent[0].time) / 1000;
+  return recent.slice(1).reduce((sum, sample) => sum + sample.distance, 0) / seconds;
 }
 
 function coastStep(velocity, seconds) {

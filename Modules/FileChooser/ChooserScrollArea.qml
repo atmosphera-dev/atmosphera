@@ -16,6 +16,12 @@ Item {
   property real _velocity: 0
   property real _lastPosition: 0
   property bool _applying: false
+  property real _restElapsed: 0
+  property bool _rested: false
+  property bool _restClockRunning: false
+  property bool _skipRestFrame: false
+  property var lastLift: null
+  signal liftRecorded(var detail)
   readonly property bool running: frames.running
 
   function position() {
@@ -28,6 +34,53 @@ Item {
     stop();
     _samples = [];
     _swiping = false;
+    _restElapsed = 0;
+    _rested = false;
+    _restClockRunning = false;
+    _skipRestFrame = false;
+  }
+  function recordSample(distance, time) {
+    if (_rested)
+      _samples = [];
+    _samples = FileScroll.velocitySamples(_samples.concat([
+                                                            {
+                                                              time: time,
+                                                              distance: distance
+                                                            }
+                                                          ]));
+    _restElapsed = 0;
+    _rested = false;
+    _skipRestFrame = true;
+    _restClockRunning = true;
+  }
+  function restFrame(seconds) {
+    if (!_restClockRunning)
+      return;
+    if (_skipRestFrame) {
+      _skipRestFrame = false;
+      return;
+    }
+    _restElapsed = Math.min(50, _restElapsed + Math.min(20, Math.max(0, seconds * 1000)));
+    if (_restElapsed >= 50) {
+      _rested = true;
+      _restClockRunning = false;
+    }
+  }
+  function finishSwipe(time) {
+    var samples = _samples;
+    lastLift = {
+      deliveryGap: samples.length ? time - samples[samples.length - 1].time : null,
+      restedTime: _restElapsed,
+      rested: _rested,
+      samples: samples.length
+    };
+    liftRecorded(lastLift);
+    _samples = [];
+    _swiping = false;
+    _restClockRunning = false;
+    _skipRestFrame = false;
+    if (samples.length && coasting && viewport.visible)
+      _velocity = FileScroll.coastVelocity(samples, _rested);
   }
   function move(distance) {
     if (!viewport.visible)
@@ -48,7 +101,7 @@ Item {
   }
   function externalMovement() {
     if (!_applying && position() !== _lastPosition)
-      stop();
+      reset();
   }
   function wheel(event) {
     event.accepted = true;
@@ -65,11 +118,7 @@ Item {
       _swiping = true;
     }
     if (event.phase === Qt.ScrollEnd) {
-      var samples = _samples;
-      _samples = [];
-      _swiping = false;
-      if (samples.length && coasting && viewport.visible)
-        _velocity = FileScroll.coastVelocity(samples, Date.now());
+      finishSwipe(Date.now());
       return;
     }
     if (!viewport.visible)
@@ -78,15 +127,7 @@ Item {
     if (delta !== 0) {
       move(delta);
       if (event.phase !== Qt.NoScrollPhase) {
-        var now = Date.now();
-        // Keep the first sample's time for short swipes, and a bounded window
-        // for a long one. Velocity always divides by at least 50 ms.
-        _samples.push({
-                        time: now,
-                        distance: delta
-                      });
-        if (_samples.length > 2 && _samples[1].time < now - 100)
-          _samples = _samples.filter((sample, index) => index === 0 || sample.time >= now - 100);
+        recordSample(delta, Date.now());
       }
     }
   }
@@ -121,6 +162,11 @@ Item {
     acceptedButtons: Qt.NoButton
     hoverEnabled: false
     onWheel: event => root.wheel(event)
+  }
+  FrameAnimation {
+    id: restFrames
+    running: root._restClockRunning
+    onTriggered: root.restFrame(frameTime)
   }
   FrameAnimation {
     id: frames

@@ -105,9 +105,9 @@ ShellRoot {
                 distance: 10 * sign
               }
             ];
-        same("scroll.velocity-steady-" + sign, FileScroll.coastVelocity(steady, 100), 300 * sign);
-        same("scroll.velocity-rest-" + sign, FileScroll.coastVelocity(steady, 151), 0);
-        same("scroll.velocity-one-" + sign, FileScroll.coastVelocity(steady.slice(0, 1), 0), 0);
+        same("scroll.velocity-steady-" + sign, FileScroll.coastVelocity(steady, false), 200 * sign);
+        same("scroll.velocity-rest-" + sign, FileScroll.coastVelocity(steady, true), 0);
+        same("scroll.velocity-one-" + sign, FileScroll.coastVelocity(steady.slice(0, 1), false), 0);
         same("scroll.velocity-queued-" + sign, FileScroll.coastVelocity([
                                                                           {
                                                                             time: 99,
@@ -117,7 +117,7 @@ ShellRoot {
                                                                             time: 100,
                                                                             distance: 10 * sign
                                                                           }
-                                                                        ], 100), 400 * sign);
+                                                                        ], false), 200 * sign);
         same("scroll.velocity-recent-" + sign, FileScroll.coastVelocity([
                                                                           {
                                                                             time: 0,
@@ -131,7 +131,7 @@ ShellRoot {
                                                                             time: 200,
                                                                             distance: 2 * sign
                                                                           }
-                                                                        ], 200), 50 * sign);
+                                                                        ], false), 25 * sign);
         same("scroll.velocity-coalesced-window-" + sign, FileScroll.coastVelocity([
                                                                                     {
                                                                                       time: 0,
@@ -141,7 +141,7 @@ ShellRoot {
                                                                                       time: 200,
                                                                                       distance: 20 * sign
                                                                                     }
-                                                                                  ], 200), 200 * sign);
+                                                                                  ], false), 100 * sign);
         var step = FileScroll.coastStep(1000 * sign, .016);
         report("scroll.coast-sign-" + sign, step.distance * sign > 0 && step.velocity * sign > 0 && Math.abs(step.velocity) < 1000, step);
         same("scroll.coast-threshold-" + sign, FileScroll.coastStep(19 * sign, .016), {
@@ -179,6 +179,119 @@ ShellRoot {
       scrollSample._velocity = 100;
       scrollViewport.contentY = 100;
       same("scroll.area-external-stops", scrollSample._velocity, 0);
+      scrollSample.reset();
+    });
+    buildScrollClockTests();
+  }
+  function buildScrollClockTests() {
+    step(() => true, function () {
+      for (var sign of [-1, 1]) {
+        for (var delay of [0, 80, 150, 1000]) {
+          scrollSample.reset();
+          for (var time of [0, 50, 100])
+            scrollSample.recordSample(10 * sign, time);
+          scrollSample.finishSwipe(100 + delay);
+          same("scroll.late-lift-" + sign + "-" + delay, scrollSample._velocity, 200 * sign);
+          same("scroll.late-lift-gap-" + sign + "-" + delay, scrollSample.lastLift.deliveryGap, delay);
+          same("scroll.clock-stops-lift-" + sign + "-" + delay, scrollSample._restClockRunning, false);
+        }
+        for (var queued of [100, 200, 300, 450]) {
+          var samples = [];
+          // The earlier reference stays outside the delivery backlog.
+          for (var t = 0; t <= 1000; t += 50)
+            samples.push({
+                           time: t > 1000 - queued ? 1000 : t,
+                           distance: 10 * sign
+                         });
+          var speed = FileScroll.coastVelocity(samples, false);
+          report("scroll.queued-window-" + sign + "-" + queued, Math.abs(speed - 200 * sign) <= 30, speed);
+        }
+      }
+      var longSwipe = [];
+      for (var n = 0; n <= 20; n++)
+        longSwipe.push({
+                         time: n * 50,
+                         distance: 10
+                       });
+      var pruned = FileScroll.velocitySamples(longSwipe);
+      same("scroll.prune-keeps-reference", pruned.map(sample => sample.time), [900, 950, 1000]);
+      same("scroll.prune-preserves-speed", FileScroll.coastVelocity(pruned, false), FileScroll.coastVelocity(longSwipe, false));
+      same("scroll.prune-empty", FileScroll.velocitySamples([]), []);
+      same("scroll.prune-one", FileScroll.velocitySamples([
+                                                            {
+                                                              time: 0,
+                                                              distance: 10
+                                                            }
+                                                          ]), [
+             {
+               time: 0,
+               distance: 10
+             }
+           ]);
+      same("scroll.reference-latest-older", FileScroll.velocitySamples([
+                                                                         {
+                                                                           time: 0,
+                                                                           distance: 100
+                                                                         },
+                                                                         {
+                                                                           time: 80,
+                                                                           distance: 10
+                                                                         },
+                                                                         {
+                                                                           time: 100,
+                                                                           distance: 4
+                                                                         },
+                                                                         {
+                                                                           time: 200,
+                                                                           distance: 20
+                                                                         }
+                                                                       ]).map(sample => sample.time), [100, 200]);
+      scrollSample.reset();
+      scrollSample.recordSample(10, 0);
+      scrollSample.recordSample(10, 50);
+      scrollSample.restFrame(1);
+      same("scroll.rest-skips-sample-frame", [scrollSample._restElapsed, scrollSample._restClockRunning], [0, true]);
+      scrollSample.restFrame(1);
+      same("scroll.rest-caps-frame", scrollSample._restElapsed, 20);
+      scrollSample.restFrame(.02);
+      scrollSample.restFrame(.01);
+      same("scroll.rest-at-50-stops", [scrollSample._restElapsed, scrollSample._rested, scrollSample._restClockRunning], [50, true, false]);
+      scrollSample.restFrame(1);
+      same("scroll.rest-stopped-frame", scrollSample._restElapsed, 50);
+      scrollSample.finishSwipe(1000);
+      same("scroll.rest-lift-no-coast", scrollSample._velocity, 0);
+      scrollSample.recordSample(10, 2000);
+      scrollSample.recordSample(10, 2050);
+      same("scroll.pause-new-flick-samples", scrollSample._samples.map(sample => sample.time), [2000, 2050]);
+      scrollSample.finishSwipe(2050);
+      same("scroll.pause-new-flick-speed", scrollSample._velocity, 200);
+      scrollSample.reset();
+      scrollSample.recordSample(10, 0);
+      scrollSample.recordSample(10, 50);
+      scrollSample.restFrame(.016);
+      scrollSample.restFrame(.016);
+      scrollSample.recordSample(10, 100);
+      same("scroll.sample-resets-clock", [scrollSample._restElapsed, scrollSample._skipRestFrame], [0, true]);
+      for (var frame = 0; frame < 5; frame++)
+        scrollSample.restFrame(.016);
+      scrollSample.finishSwipe(180);
+      same("scroll.80ms-running-frames-rest", [scrollSample._velocity, scrollSample.lastLift.restedTime], [0, 50]);
+      scrollSample.recordSample(10, 200);
+      scrollSample.reset();
+      same("scroll.reset-stops-clock", [scrollSample._restClockRunning, scrollSample._samples.length, scrollSample._swiping, scrollSample._restElapsed], [false, 0, false, 0]);
+      scrollSample.restFrame(1);
+      same("scroll.reset-stopped-frame", scrollSample._restElapsed, 0);
+      scrollSample.recordSample(10, 300);
+      scrollSample.recordSample(10, 350);
+      same("scroll.continued-swipe-restarts-clock", scrollSample._restClockRunning, true);
+      for (var f = 0; f < 5; f++)
+        scrollSample.restFrame(.02);
+      scrollSample.finishSwipe(1000);
+      same("scroll.continued-after-reset-rests", [scrollSample._velocity, scrollSample._restClockRunning], [0, false]);
+      scrollSample.recordSample(10, 1100);
+      scrollSample._swiping = true;
+      scrollViewport.contentY = scrollViewport.contentY + 1;
+      same("scroll.external-resets-all", [scrollSample._velocity, scrollSample._samples.length, scrollSample._swiping, scrollSample._restClockRunning, scrollSample._restElapsed], [0, 0, false, false, 0]);
       scrollSample.reset();
     });
   }

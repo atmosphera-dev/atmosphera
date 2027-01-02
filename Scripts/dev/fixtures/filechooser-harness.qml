@@ -380,10 +380,13 @@ ShellRoot {
       root.scrollFrames = [];
       root.tracingScroll = true;
     }
-    function scrollTrace(): string {
+    function scrollTraceCount(): int {
       root.tracingScroll = false;
       Logger.i("ScrollTrace", "END " + root.request.viewMode);
-      return JSON.stringify(root.scrollFrames);
+      return root.scrollFrames.length;
+    }
+    function scrollTrace(offset: int, count: int): string {
+      return JSON.stringify(root.scrollFrames.slice(offset, offset + count));
     }
     function scrollState(): string {
       var window = windowLoader.item;

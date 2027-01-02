@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import socket
@@ -60,6 +61,16 @@ def main():
         return command(["qs", "-p", probe, "ipc", "call", "filechooserHarness", method, *values])
     def state():
         return json.loads(ipc("scrollState"))
+    def trace():
+        # Quickshell closes a synchronous IPC connection after its reply.
+        # Keep each reply small enough to drain before that close, preserving
+        # every frame rather than truncating or retrying an empty large reply.
+        count = int(ipc("scrollTraceCount"))
+        frames = []
+        for offset in range(0, count, 20):
+            frames.extend(json.loads(ipc("scrollTrace", str(offset), "20")))
+        assert len(frames) == count, (len(frames), count)
+        return frames
     def pointer(line):
         # Same checked controller and persistent input owner, without spawning
         # an interpreter for each high-frequency touchpad sample.
@@ -105,15 +116,34 @@ def main():
             g = state()["layoutGeometry"]
             v = g["entries"]["viewport"]
             pointer(f"move {int(g['x'] + g['listing']['x'] + v['x'] + v['width']/2)} {int(g['y'] + g['listing']['y'] + v['y'] + v['height']/2)}")
-        def coast():
+        def coast(visible_cursor=False):
             ipc("focusListing"); key(102)
             point_viewport()
             for _ in range(12):
                 pointer("scroll finger 8"); time.sleep(.016)
+            if visible_cursor:
+                # Establish a cursor and its Down target inside the viewport
+                # before lifting, so revealCursor need not move the content.
+                s = state()
+                viewport = s["layoutGeometry"]["entries"]["viewport"]
+                visible = [tile for tile in s["layoutGeometry"]["entries"]["tiles"]
+                           if tile["x"] >= viewport["x"] and tile["y"] >= viewport["y"]
+                           and tile["x"] + tile["width"] <= viewport["x"] + viewport["width"]
+                           and tile["y"] + tile["height"] <= viewport["y"] + viewport["height"]]
+                candidates = {tile["index"]: tile for tile in visible}
+                stride = s["scroll"]["columns"] if view == "grid" else 1
+                eligible = [i for i in sorted(candidates) if i + stride in candidates]
+                assert eligible, f"{view}/visible-row-setup: {viewport=}, {stride=}, {visible=}, tiles={s['layoutGeometry']['entries']['tiles']}"
+                index = eligible[len(eligible) // 2]
+                ipc("scrollSelect", str(index))
+                point_viewport()
+                # Selection is external movement; establish a new coast after it.
+                for _ in range(12):
+                    pointer("scroll finger -1"); time.sleep(.016)
             pointer("scroll-lift finger 8")
             return state()
-        for interrupt in ("swipe", "wheel", "key", "press"):
-            before = coast()
+        for interrupt in ("swipe", "wheel", "key", "visible-down", "press"):
+            before = coast(interrupt == "visible-down")
             check("coast-before-" + interrupt, before["scroll"]["coasting"], before["scroll"])
             if interrupt == "swipe":
                 pointer("scroll finger 8")
@@ -121,12 +151,25 @@ def main():
                 pointer("scroll wheel 15")
             elif interrupt == "key":
                 key(102)
+            elif interrupt == "visible-down":
+                target = before["cursor"] + (before["scroll"]["columns"] if view == "grid" else 1)
+                viewport = before["layoutGeometry"]["entries"]["viewport"]
+                tiles = {tile["index"]: tile for tile in before["layoutGeometry"]["entries"]["tiles"]}
+                pair = [tiles.get(index) for index in (before["cursor"], target)]
+                check("down-target-already-visible", all(tile is not None
+                      and tile["x"] >= viewport["x"] and tile["y"] >= viewport["y"]
+                      and tile["x"] + tile["width"] <= viewport["x"] + viewport["width"]
+                      and tile["y"] + tile["height"] <= viewport["y"] + viewport["height"] for tile in pair),
+                      {"viewport": viewport, "cursor": before["cursor"], "target": target, "tiles": pair})
+                key(108)
             else:
                 tiles = state()["layoutGeometry"]["entries"]["tiles"]
                 tile = tiles[len(tiles) // 2]
                 x, y = center(tile)
                 pointer(f"click {x} {y} 272 0")
             stopped = state()
+            if interrupt == "visible-down":
+                check("down-reached-visible-row", stopped["cursor"] == target, [target, stopped["cursor"]])
             time.sleep(.12)
             after = state()
             check("cancel-" + interrupt, not stopped["scroll"]["coasting"] and abs(pos(after) - pos(stopped)) < .5, [stopped["scroll"], after["scroll"]])
@@ -282,7 +325,7 @@ def main():
                 time.sleep(.15)
                 ipc("startScrollTrace")
                 time.sleep(.75)
-                idle_frames = json.loads(ipc("scrollTrace"))
+                idle_frames = trace()
                 idle_cpu = [f["cpuMs"] - p["cpuMs"] for p, f in zip(idle_frames, idle_frames[1:])]
                 ipc("startScrollTrace")
                 inputs = []
@@ -313,7 +356,7 @@ def main():
                 else:
                     immediate, coast = after_rest, after_rest
                     lift_position = position(immediate)
-                frames = json.loads(ipc("scrollTrace"))
+                frames = trace()
                 cpu_frames = [frame["cpuMs"] - previous["cpuMs"] for previous, frame in zip(frames, frames[1:])]
                 last = state()["scroll"]
                 expected = last["wheelStep"] if source == "wheel" else 16
@@ -343,6 +386,8 @@ def main():
     required = [f"{view}/{axis}/{source}" for view, axis in (("grid", "vertical"), ("compact", "vertical"), ("compact", "horizontal"), ("list", "vertical")) if not args.view or view == args.view for source in ("wheel", "finger")]
     required += [view + "/controls" for view in ("grid", "compact", "list") if not args.view or view == args.view]
     result = case_verdict(cases, tuple(required))
+    result["lifts"] = [json.loads(match.group(1)) for line in (output / "harness.log").read_text().splitlines()
+                       if (match := re.search(r"ScrollLift.*?(\{.*\})", line))]
     stage_receipt(output / "scroll-result.json", result)
     print(json.dumps({"passed": result["passed"], "cases": [{k: v for k, v in c.items() if k not in ("frames", "inputs", "idleFrames")} for c in cases]}, indent=2))
     return 0 if result["passed"] or args.measure_only else 1
