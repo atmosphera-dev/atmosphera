@@ -95,6 +95,7 @@ def main():
     probe = shell / "filechooser-units.qml"
     probe_text = (source / "Scripts/dev/fixtures/filechooser-units.qml").read_text().replace('"../../../Helpers/', '"Helpers/').replace('"../../../Services/', '"Services/')
     probe_text = probe_text.replace('"filechooser-preview-samples.js"', '"Scripts/dev/fixtures/filechooser-preview-samples.js"')
+    probe_text = probe_text.replace('"../../../Modules/', '"Modules/')
     for name in ("filechooser-icon-cases.js", "filechooser-listing.js", "filechooser-locations.js", "filechooser-extensions.js", "filechooser-navigation.js", "filechooser-paths.js", "filechooser-path-layout.js", "filechooser-bar-layout.js", "filechooser-questions.js", "filechooser-preview-layout.js", "filechooser-empty-menu.js", "filechooser-overlay.js", "filechooser-operations.js", "filechooser-operation-files.js", "filechooser-views.js", "filechooser-places.js"):
         probe_text = probe_text.replace('"' + name + '"', '"Scripts/dev/fixtures/' + name + '"')
     probe.write_text(shell_settings((source / "shell.qml").read_text(), probe_text))
@@ -243,6 +244,9 @@ def main():
     fixture_tests = subprocess.run([sys.executable, "-B", str(source / "Scripts/dev/filechooser-fixture-test.py"), str(runtime / "fixture-files")],
                                    env=env, capture_output=True, text=True, timeout=30)
     (output / "fixture-filesystem.log").write_text(fixture_tests.stdout + fixture_tests.stderr)
+    snapshot_tests = subprocess.run([sys.executable, "-B", str(source / "Scripts/dev/filechooser-snapshot-test.py")],
+                                   env=env, capture_output=True, text=True, timeout=30)
+    (output / "snapshot.log").write_text(snapshot_tests.stdout + snapshot_tests.stderr)
     save_check = subprocess.run([sys.executable, "-B", str(source / "Scripts/dev/filechooser-save-check-test.py"), str(source)],
                                 env=env, capture_output=True, text=True, timeout=30)
     (output / "save-check.log").write_text(save_check.stdout + save_check.stderr)
@@ -274,6 +278,7 @@ def main():
                       actual=queue_warnings))
     cases += json.loads(bookmark_tests.stdout) if bookmark_tests.returncode == 0 else [dict(case="bookmarks.filesystem", **{"pass": False})]
     cases += fixture_cases(fixture_tests)
+    cases += json.loads(snapshot_tests.stdout) if snapshot_tests.returncode == 0 else [{"case": "snapshot.runner", "pass": False}]
     cases += decoder_cases(source, location_cases)
     if any(row.get("case") == "locations.complete" for row in cases):
         cases += disk_cases(location_cases, profile / "data")
@@ -421,6 +426,9 @@ def main():
     required.update("folder-browser." + case for case in ("location-key-delivered", "escape-dismisses-completion",
                     "escape-restores-listing", "escape-reaches-host", "return-submits-location"))
     required.add("tooltip.owner-lifetime")
+    required.update("snapshot." + name for name in (
+        "active-range", "no-mutation", "same-records", "decoded-entries",
+        "decoded-tiles", "decoded-unrelated", "empty-window", "no-window-field"))
     required.update("places.recent-folders-" + name for name in ("merge-order", "dedup", "missing", "limit", "directories"))
     required.update("selection." + name for name in ("ctrl-toggle-removes", "ctrl-toggle-adds", "anchor-stable-range", "range-shrinks-from-anchor", "folder-range-kinds", "single-range-keeps-one"))
     required.add("browser.path-index-no-prototype-keys")
