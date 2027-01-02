@@ -42,6 +42,7 @@ Helpers/SessionHookQueue.js
 Helpers/I18nState.js
 Helpers/HostLogo.js
 Helpers/ImageBytes.js
+Helpers/EnterpriseWifi.js
 Helpers/ImageTextSources.js
 Helpers/ImageTypes.js
 Helpers/LocationData.js

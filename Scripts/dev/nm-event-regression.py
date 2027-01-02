@@ -650,6 +650,7 @@ def main():
         until(lambda s: any(o["id"] == operation and o["status"] == "completed" for o in s["operations"]), "LastScan before request reply")
         owner.check("lastscan-race-no-profile-reload", len(calls("ListConnections")) == profile_enumerations)
         bus.control("deny", path=ROOT, method="AddAndActivateConnection")
+        messages = json.loads((SOURCE / "Assets/Translations/en.json").read_text())["wifi"]["enterprise"]
         # Both unchanged facade call shapes share one typed NM settings boundary.
         # a{sv} does not carry a schema for its variant payloads: an untyped JS
         # string array otherwise becomes av rather than NM's required as.
@@ -660,27 +661,51 @@ def main():
                 bus.control("change", path=ap, iface=NM + ".AccessPoint", props={"Ssid": list(ssid.encode()), "RsnFlags": 0x200})
                 until(lambda s: s["network"]["networks"].get(ssid, {}).get("security") == "wpa2-eap", "legacy enterprise AP")
             before_requests = len(calls("AddAndActivateConnection"))
+            enterprise = {"eap": "ttls", "phase2": "pap", "anonIdentity": "anonymous@example.invalid",
+                          "caCert": "/fixture-ca.pem", "domainMatch": "Radius.Example.org; radius2.example.org"}
+            for field, message in (("caCert", "error-ca-required"), ("domainMatch", "error-server-required")):
+                shape = field + "-" + ("legacy" if legacy else "manual")
+                ipc("wifiConnect", json.dumps(dict(legacy=legacy, ssid=ssid, hidden=not legacy,
+                    identity="fixture@example.invalid", enterprise=enterprise | {field: ""})))
+                until(lambda s: not s["network"]["connecting"] and bool(s["network"]["error"]), "refusal clears busy " + shape)
+                owner.check("enterprise-refused-" + shape, state()["network"]["error"] == messages[message]
+                            and len(calls("AddAndActivateConnection")) == before_requests,
+                            error=state()["network"]["error"], calls=calls("AddAndActivateConnection")[before_requests:])
             ipc("wifiConnect", json.dumps(dict(legacy=legacy, ssid=ssid, hidden=not legacy,
-                identity="fixture@example.invalid", enterprise={"eap": "ttls", "phase2": "pap",
-                "anonIdentity": "anonymous@example.invalid", "caCert": "/fixture-ca.pem"})))
+                identity="fixture@example.invalid", enterprise=enterprise)))
             wait_for(lambda: len(calls("AddAndActivateConnection")) > before_requests, "typed enterprise wire request")
             request = calls("AddAndActivateConnection")[-1]
             until(lambda s: not s["network"]["connecting"] and bool(s["network"]["error"]), "rejected enterprise request clears busy")
             types = request["variantTypes"]
             settings = request["settings"]
             owner.check("enterprise-hidden-wire-contract-" + ("legacy" if legacy else "manual"),
-                        types["802-1x"]["eap"] == "as" and types["802-1x"]["ca-cert"] == "ay"
+                        len(calls("AddAndActivateConnection")) == before_requests + 1
+                        and types["802-1x"]["eap"] == "as" and types["802-1x"]["ca-cert"] == "ay"
+                        and types["802-1x"]["domain-match"] == "s"
+                        and settings["802-1x"]["domain-match"] == "radius.example.org;radius2.example.org"
+                        and "system-ca-certs" not in settings["802-1x"]
                         and types["802-11-wireless"]["ssid"] == "ay" and types["802-11-wireless"]["hidden"] == "b"
                          and settings["802-1x"]["eap"] == ["ttls"] and settings["802-1x"]["phase2-auth"] == "pap"
                          and bytes(settings["802-1x"]["ca-cert"]) == b"file:///fixture-ca.pem\0"
                          and settings["802-11-wireless"]["hidden"] == (not legacy), request=request)
         for certificate in ("file:///already-a-uri.pem", "pkcs11:object=fixture-ca"):
             ipc("wifiConnect", json.dumps(dict(ssid="Certificate scheme fixture", security="wpa2-eap",
-                identity="fixture@example.invalid", enterprise={"caCert": certificate})))
+                identity="fixture@example.invalid", enterprise={"caCert": certificate, "domainMatch": "radius.example.org"})))
             wait_for(lambda: bytes(calls("AddAndActivateConnection")[-1]["settings"]["802-1x"]["ca-cert"]) == certificate.encode() + b"\0",
                      "explicit certificate scheme preserved")
             until(lambda s: not s["network"]["connecting"], "scheme request settled")
             owner.check("certificate-scheme-preserved-" + certificate.split(":", 1)[0], True)
+        before_requests = len(calls("AddAndActivateConnection"))
+        for name, enterprise, code in (
+                ("missing-ca", {"domainMatch": "radius.example.org"}, "enterprise-ca-required"),
+                ("missing-server", {"caCert": "/fixture-ca.pem"}, "enterprise-server-required")):
+            direct = json.loads(ipc("activateWifi", json.dumps(dict(ssid="Direct fixture", device=device,
+                identity="fixture@example.invalid", enterprise=enterprise))).stdout)
+            until(lambda s: any(o["id"] == direct["id"] for o in s["operations"]), "direct refusal settles " + name)
+            results = [o for o in state()["operations"] if o["id"] == direct["id"]]
+            owner.check("enterprise-owner-refuses-" + name, direct["pendingAtReturn"] and len(results) == 1
+                        and results[0]["status"] == "error" and results[0]["error"] == code
+                        and len(calls("AddAndActivateConnection")) == before_requests, direct=direct, results=results)
         bus.control("signal", path=device, iface=NM + ".Device.Wireless", member="AccessPointRemoved", signature="(o)", args=[spare])
         bus.control("signal", path=other, iface=NM + ".Device.Wireless", member="AccessPointRemoved", signature="(o)", args=[spare])
         until(lambda s: s["counts"]["accessPoints"] == 1, "AP retirement")

@@ -391,6 +391,14 @@ function wifiConnect(text: string) {
   else
     NetworkService.connect(a.ssid, "synthetic-only", a.hidden, "wpa2-eap", a.identity, a.enterprise);
 }
+function activateWifi(text: string): string {
+  var a = JSON.parse(text);
+  var id = NmState.activateWifi(a.ssid, "synthetic-only", true, "wpa2-eap", a.identity, a.enterprise, a.device, "/", root.result);
+  return JSON.stringify({
+                          id: id,
+                          pendingAtReturn: !root.operations.some(o => o.id === id)
+                        });
+}
 function stop() {
   Qt.quit();
 }

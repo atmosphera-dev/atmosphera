@@ -854,6 +854,18 @@
     ]
   },
   {
+    "labelKey": "wifi.enterprise.server-name",
+    "descriptionKey": null,
+    "widget": "NTextInput",
+    "tab": 15,
+    "tabLabel": "panels.connections.title",
+    "subTab": 0,
+    "subTabLabel": "common.wifi",
+    "visibleWhen": [
+      "false"
+    ]
+  },
+  {
     "labelKey": "wifi.enterprise.username",
     "descriptionKey": null,
     "widget": "NTextInput",
