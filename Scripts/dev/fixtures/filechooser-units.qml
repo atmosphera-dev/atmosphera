@@ -202,6 +202,10 @@ ShellRoot {
   HoverTooltipGate {
     id: legacyTooltipGate
   }
+  Item {
+    id: reusedTooltipItem
+    property string presentationIdentity: "/before.txt"
+  }
   function buildTooltipGateTests() {
     step(() => true, function () {
       tooltipGateEvents = [];
@@ -236,6 +240,40 @@ ShellRoot {
       legacyTooltipGate.pointerMoved();
       report("tooltip-gate.legacy-restored", TooltipService.pendingTooltip?.targetItem === favoriteOutside);
       legacyTooltipGate.hideTooltip(favoriteOutside);
+    });
+    step(() => true, function () {
+      tooltipGateEvents = [];
+      reusedTooltipItem.presentationIdentity = "/before.txt";
+      tooltipGateSample.contentMoved();
+      tooltipGateSample.showTooltip(reusedTooltipItem, "before", {});
+      reusedTooltipItem.presentationIdentity = "/after.txt";
+      tooltipGateSample.pointerMoved();
+      same("tooltip-gate.reused-held-dropped", tooltipGateEvents, []);
+      same("tooltip-gate.reused-held-cleared", tooltipGateSample._held, null);
+      tooltipGateSample.hideTooltip(reusedTooltipItem);
+
+      tooltipGateEvents = [];
+      reusedTooltipItem.presentationIdentity = "/before.txt";
+      tooltipGateSample.showTooltip(reusedTooltipItem, "before", {});
+      tooltipGateSample.contentMoved();
+      reusedTooltipItem.presentationIdentity = "/after.txt";
+      tooltipGateSample.pointerMoved();
+      same("tooltip-gate.reused-current-dropped", tooltipGateEvents, [["show", "before"], ["hide"]]);
+      tooltipGateSample.hideTooltip(reusedTooltipItem);
+
+      tooltipGateEvents = [];
+      tooltipGateSample.contentMoved();
+      tooltipGateSample.showTooltip(reusedTooltipItem, "after", {});
+      reusedTooltipItem.presentationIdentity = "/updated.txt";
+      tooltipGateSample.updateTooltip(reusedTooltipItem, "updated");
+      tooltipGateSample.pointerMoved();
+      same("tooltip-gate.held-identity-refreshed", tooltipGateEvents, [["show", "updated"]]);
+      reusedTooltipItem.presentationIdentity = "/live.txt";
+      tooltipGateSample.updateTooltip(reusedTooltipItem, "live");
+      tooltipGateSample.contentMoved();
+      tooltipGateSample.pointerMoved();
+      same("tooltip-gate.current-identity-refreshed", tooltipGateEvents.slice(-1), [["show", "live"]]);
+      tooltipGateSample.hideTooltip(reusedTooltipItem);
     });
   }
   property var descriptorSample: null
