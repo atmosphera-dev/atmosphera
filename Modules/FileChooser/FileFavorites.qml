@@ -29,6 +29,11 @@ ColumnLayout {
   readonly property bool dragging: _dragPath !== ""
   readonly property bool menuOpen: favoriteMenu.visible
   readonly property int currentIndex: currentGroup ? PlaceLayout.currentPlace(currentPath, displayRows) : -1
+  NSidebarEntry {
+    id: entryMeasure
+    visible: false
+    Accessible.ignored: true
+  }
   property string _dragPath: ""
   property var _dragFavorites: []
   property var _dragRows: []
@@ -168,6 +173,7 @@ ColumnLayout {
     }
     return {
       rows: geometry,
+      marks: landingMarks(target),
       dragging: dragging,
       landing: _landing,
       menu: favoriteMenu.state(target),
@@ -184,6 +190,23 @@ ColumnLayout {
   function addCurrent() {
     prepareFocus(currentPath);
     add();
+  }
+  function landingMarks(target) {
+    var marks = [];
+    for (var i = 0; i <= favoriteRepeater.count; i++) {
+      var item = i === favoriteRepeater.count ? endMark : favoriteRepeater.itemAt(i).children.find(child => child.objectName === "landingMark");
+      if (!item || !item.visible)
+        continue;
+      var r = item.mapToItem(target, 0, 0, item.width, item.height);
+      marks.push({
+                   x: r.x,
+                   y: r.y,
+                   width: r.width,
+                   height: r.height,
+                   localY: item.y
+                 });
+    }
+    return marks;
   }
   function editFavorite(item, entry, index) {
     prepareFocus(entry.path);
@@ -230,7 +253,7 @@ ColumnLayout {
     FilePlaceHeading {
       id: heading
       Layout.fillWidth: true
-      Layout.leftMargin: Style.marginM
+      Layout.leftMargin: entryMeasure.inset
       text: I18n.tr("widgets.file-picker.favorites")
     }
     ChooserButton {
@@ -244,10 +267,12 @@ ColumnLayout {
   }
   Item {
     id: favoritesGroup
+    readonly property real edgeMargin: Math.ceil((Style.marginXS + Style.borderM) / 2)
     Layout.fillWidth: true
-    implicitHeight: favoritesColumn.implicitHeight
+    implicitHeight: favoritesColumn.implicitHeight + 2 * edgeMargin
     ColumnLayout {
       id: favoritesColumn
+      y: favoritesGroup.edgeMargin
       width: parent.width
       spacing: Style.marginXS
       Repeater {
@@ -270,7 +295,8 @@ ColumnLayout {
           onDragFinished: position => root.finishDrag(favorite, position)
           onDragCancelled: root.cancelDrag()
           Rectangle {
-            anchors.top: parent.top
+            objectName: "landingMark"
+            y: Math.round(-Style.marginXS / 2 - height / 2)
             width: parent.width
             height: Style.borderM
             color: AtmoColor.mPrimary
@@ -283,7 +309,8 @@ ColumnLayout {
       }
     }
     Rectangle {
-      anchors.bottom: parent.bottom
+      id: endMark
+      y: Math.round(favoritesColumn.y + favoritesColumn.height + Style.marginXS / 2 - height / 2)
       width: parent.width
       height: Style.borderM
       color: AtmoColor.mPrimary

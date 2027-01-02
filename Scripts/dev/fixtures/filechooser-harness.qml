@@ -427,6 +427,9 @@ ShellRoot {
     function interfaceScale(value: real): void {
       Settings.data.general.scaleRatio = value;
     }
+    function sidebarCard(value: bool): void {
+      Settings.data.ui.settingsPanelSideBarCardStyle = value;
+    }
     function preferredSize(width: real, height: real): void {
       root.request.viewSettings.setDialogSize(width, height);
     }

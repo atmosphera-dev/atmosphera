@@ -96,8 +96,6 @@ Item {
   property real _lastMouseY: 0
   property bool _mouseInitialized: false
 
-  readonly property bool sidebarCardStyle: Settings.data.ui.settingsPanelSideBarCardStyle
-
   onSearchResultsChanged: {
     searchSelectedIndex = 0;
     ignoreMouseHover = true;
@@ -851,17 +849,13 @@ Item {
       spacing: Style.marginL
 
       // Sidebar
-      NBox {
+      NSidebarBox {
         id: sidebar
 
         clip: true
-        Layout.preferredWidth: Math.round(root.sidebarExpanded ? 200 * Style.uiScaleRatio : sidebarToggle.width + (root.sidebarCardStyle ? Style.margin2M : 0) + (sidebarList.verticalScrollBarActive ? Style.marginM : 0))
+        Layout.preferredWidth: Math.round(root.sidebarExpanded ? 200 * Style.uiScaleRatio : sidebarToggle.width + (sidebar.card ? Style.margin2M : 0) + (sidebarList.verticalScrollBarActive ? Style.marginM : 0))
         Layout.fillHeight: true
         Layout.alignment: Qt.AlignTop
-
-        radius: root.sidebarCardStyle ? Style.radiusM : 0
-        color: root.sidebarCardStyle ? AtmoColor.mSurfaceVariant : "transparent"
-        border.color: root.sidebarCardStyle ? Style.boxBorderColor : "transparent"
 
         Behavior on Layout.preferredWidth {
           NumberAnimation {
@@ -874,7 +868,7 @@ Item {
         ColumnLayout {
           anchors.fill: parent
           spacing: Style.marginS
-          anchors.margins: root.sidebarCardStyle ? Style.marginM : 0
+          anchors.margins: sidebar.card ? Style.marginM : 0
 
           // Sidebar toggle button
           Item {
@@ -1147,63 +1141,20 @@ Item {
               gradientColor: "transparent"
               reserveScrollbarSpace: false
 
-              delegate: Rectangle {
+              delegate: Item {
                 id: tabItem
                 width: sidebarList.width
-                height: tabEntryRow.implicitHeight + Style.margin2XS
-                radius: Style.iRadiusS
-                color: selected ? AtmoColor.mPrimary : (tabItem.hovering ? AtmoColor.mHover : "transparent")
+                height: tabEntry.implicitHeight
                 readonly property bool selected: index === root.currentTabIndex
                 property bool hovering: false
-                property color tabTextColor: selected ? AtmoColor.mOnPrimary : (tabItem.hovering ? AtmoColor.mOnHover : AtmoColor.mOnSurface)
-
-                Behavior on color {
-                  enabled: !AtmoColor.isTransitioning
-                  ColorAnimation {
-                    duration: Style.animationFast
-                    easing.type: Easing.InOutQuad
-                  }
-                }
-
-                Behavior on tabTextColor {
-                  enabled: !AtmoColor.isTransitioning
-                  ColorAnimation {
-                    duration: Style.animationFast
-                    easing.type: Easing.InOutQuad
-                  }
-                }
-
-                RowLayout {
-                  id: tabEntryRow
+                NSidebarEntry {
+                  id: tabEntry
                   anchors.fill: parent
-                  anchors.leftMargin: Style.marginS
-                  anchors.rightMargin: Style.marginS
-                  spacing: Style.marginM
-
-                  AtmoIcon {
-                    icon: modelData.icon
-                    color: tabTextColor
-                    pointSize: Style.fontSizeXL
-                    Layout.alignment: Qt.AlignVCenter
-                  }
-
-                  NText {
-                    text: I18n.tr(modelData.label)
-                    color: tabTextColor
-                    pointSize: Style.fontSizeM
-                    font.weight: Style.fontWeightSemiBold
-                    Layout.fillWidth: true
-                    Layout.alignment: Qt.AlignVCenter
-                    visible: root.sidebarExpanded
-                    opacity: root.sidebarExpanded ? 1.0 : 0.0
-
-                    Behavior on opacity {
-                      NumberAnimation {
-                        duration: Style.animationFast
-                        easing.type: Easing.InOutQuad
-                      }
-                    }
-                  }
+                  icon: modelData.icon
+                  text: I18n.tr(modelData.label)
+                  selected: tabItem.selected
+                  hovered: tabItem.hovering
+                  expanded: root.sidebarExpanded
                 }
 
                 MouseArea {

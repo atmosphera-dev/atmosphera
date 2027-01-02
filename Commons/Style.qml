@@ -82,6 +82,7 @@ Singleton {
   readonly property real opacityFull: 1.0
 
   readonly property real effectivePanelOpacity: PowerProfileService.atmospheraPerformanceMode ? 1.0 : AtmoColor.adaptiveOpacity(_ui.panelBackgroundOpacity)
+  readonly property bool sidebarCard: _ui.settingsPanelSideBarCardStyle
   readonly property real effectiveBarOpacity: PowerProfileService.atmospheraPerformanceMode ? 1.0 : _bar.backgroundOpacity
   // What the bar's background is drawn with, in either of its modes.
   readonly property real barBackgroundOpacity: _bar.useSeparateOpacity ? effectiveBarOpacity : effectivePanelOpacity

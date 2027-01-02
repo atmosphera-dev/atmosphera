@@ -309,7 +309,22 @@ def main():
     required.update("preview-samples." + name for name in ("initial", "while-growing", "first-after-growth", "until-ready", "finished", "pixel-frame", "pixel-frame-empty"))
     required.update({'places.elided-title-has-tooltip', 'places.full-title-no-tooltip', 'View.checkbox-focus-box-only', 'overlay.drag-retires-all-tooltip-origins', 'questions.checkbox-focus-box-only', 'overlay.release-restores-tooltip-capability', 'bar.checkbox-focus-box-only'})
     required.add("breadcrumbs.settings-ready")
+    required.update("sidebar.box-" + str(card).lower() for card in (False, True))
+    required.add("sidebar.entry-icon-descriptor")
+    required.add("places.mounting-entry-keeps-name-geometry")
+    required.update(f"places.entry-{str(selected).lower()}-{str(hovered).lower()}"
+                    for selected in (False, True) for hovered in (False, True))
+    required.update(f"places.{kind}-{scale}-{str(card).lower()}"
+                    for kind in ("box", "mark-first", "mark-last", "mark-scrolled-last")
+                    for scale in (1, 0.8) for card in (False, True))
+    required.update("sidebar.entry-" + "-".join((str(selected).lower(), str(hovered).lower()))
+                    for selected in (False, True) for hovered in (False, True))
     required.add("look.path-separators-muted")
+    required.update("translucency." + name for name in (
+        "blur-off", "widgets-off", "panel-dark", "panel-light", "widgets-dark", "widgets-light",
+        "blur-initial", "blur-moved", "blur-resized", "resize-changed-panel", "performance",
+        "popup-rail-no-second-layer", "popups-opaque", "preview-opaque",
+        "question-cards-opaque", "question-veils-unchanged"))
     required.update({"small-bar.options-shrink-before-footer-overflow",
                      "look.sidebar-popup-clears-row-and-footer", "look.sidebar-popup-surface",
                      "popup.full-row-is-vertical-anchor"})

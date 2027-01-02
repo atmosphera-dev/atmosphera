@@ -4,6 +4,7 @@ import QtQuick.Layouts
 import QtTest
 import Quickshell
 import Quickshell.Io
+import Quickshell.Wayland
 import "../../../Helpers/PortalPaths.js" as PortalPaths
 import "../../../Modules/FileChooser/FileScroll.js" as FileScroll
 import "../../../Services/Files/FileOperationState.js" as OperationState
@@ -29,7 +30,9 @@ import qs.Commons
 import qs.Modules.FileChooser
 import qs.Services.Files
 import qs.Services.Plugins
+import qs.Services.Power
 import qs.Services.UI
+import qs.Widgets
 
 ShellRoot {
   id: root
@@ -210,7 +213,7 @@ ShellRoot {
   }
   FloatingWindow {
     id: favoriteWindow
-    visible: favoriteSample.active
+    visible: favoriteSample.active || placeStyleSample.active || sidebarRailSample.active
     implicitWidth: 220
     implicitHeight: 300
     minimumSize: Qt.size(implicitWidth, implicitHeight)
@@ -1221,10 +1224,15 @@ ShellRoot {
     }
     Loader {
       id: placeStyleSample
+      parent: favoriteWindow.contentItem
       active: false
       sourceComponent: FilePlaceButton {
         width: 190
         text: "Place typography"
+        NText {
+          objectName: "typographyReference"
+          visible: false
+        }
       }
     }
     Loader {
@@ -1323,19 +1331,53 @@ ShellRoot {
       });
       step(() => placeStyleSample.item !== null && artworkBadgeSample.item !== null, function () {
         var place = placeStyleSample.item, style = place.textStyle;
-        report("places.unselected-keeps-text-family", style.family === style.referenceFamily && style.weight === Style.fontWeightRegular, style);
+        var reference = place.children.find(item => item.objectName === "typographyReference");
+        report("places.unselected-keeps-text-family", style.family === reference.font.family && style.weight === Style.fontWeightSemiBold, style);
         place.selected = true;
         style = place.textStyle;
-        report("places.selected-keeps-text-family", style.family === style.referenceFamily && style.weight === Style.fontWeightSemiBold, style);
+        report("places.selected-keeps-text-family", style.family === reference.font.family && style.weight === Style.fontWeightSemiBold, style);
         var frame = artworkBadgeSample.item.metrics;
         report("artwork.warning-on-icon-corner", Math.abs(frame.warning.x + frame.warning.width - frame.iconFrame.x - frame.iconFrame.width) < .5 && Math.abs(frame.warning.y + frame.warning.height - frame.iconFrame.y - frame.iconFrame.height) < .5 && frame.iconFrame.width === 96 && frame.iconFrame.x === 72, frame);
-        placeStyleSample.active = false;
-        gc();
         artworkBadgeSample.active = false;
         gc();
         var icon = emptyIconSample.item.snapshot(emptyIconSample.item).icon;
         report("look.empty-icon-mock-size", icon.fileSize === icon.height && icon.height >= 24 * Style.uiScaleRatio && icon.height <= 36 * Style.uiScaleRatio, icon);
         emptyIconSample.active = false;
+        gc();
+      });
+      for (let selected of [false, true]) {
+        for (let hovered of [false, true]) {
+          step(() => true, function () {
+            var place = placeStyleSample.item;
+            place.selected = selected;
+            place.forceActiveFocus();
+            favoriteInput.mouseMove(favoriteWindow.contentItem, hovered ? 50 : 210, hovered ? place.height / 2 : 200, 0, Qt.NoButton, Qt.NoModifier);
+          });
+          step(() => {
+            var entry = placeStyleSample.item.children.find(item => item instanceof NSidebarEntry);
+            var paint = entry.children.find(item => item.color !== undefined);
+            var expected = selected ? AtmoColor.mOnPrimary : hovered ? AtmoColor.mOnHover : AtmoColor.mOnSurface;
+            var fill = selected ? AtmoColor.mPrimary : hovered ? AtmoColor.mHover : Qt.rgba(0, 0, 0, 0);
+            return entry.hovered === hovered && String(entry.foreground) === String(expected) && String(paint.color) === String(fill);
+          }, function () {
+            var place = placeStyleSample.item, entry = place.children.find(item => item instanceof NSidebarEntry);
+            var paint = entry.children.find(item => item.color !== undefined);
+            var ring = place.children.find(item => item.border !== undefined);
+            var fill = selected ? AtmoColor.mPrimary : hovered ? AtmoColor.mHover : Qt.rgba(0, 0, 0, 0);
+            var foreground = selected ? AtmoColor.mOnPrimary : hovered ? AtmoColor.mOnHover : AtmoColor.mOnSurface;
+            report("places.entry-" + selected + "-" + hovered, String(paint.color) === String(fill) && String(entry.foreground) === String(foreground) && entry.filled === (selected || hovered) && place.height === entry.implicitHeight && place.activeFocus && ring.border.width === Style.borderM && String(ring.border.color) === String(entry.filled ? foreground :
+                                                                                                                                                                                                                                                                                                                                                             AtmoColor.mPrimary),
+                   {
+                     fill: String(paint.color),
+                     foreground: String(entry.foreground),
+                     ring: String(ring.border.color),
+                     height: place.height
+                   });
+          });
+        }
+      }
+      step(() => true, function () {
+        placeStyleSample.active = false;
         gc();
       });
     }
@@ -1453,6 +1495,127 @@ ShellRoot {
       }
       return null;
     }
+    function presentationObjects(window) {
+      var queue = [window.contentItem], seen = new Set(), objects = [];
+      while (queue.length) {
+        var item = queue.shift();
+        if (!item || seen.has(item))
+          continue;
+        seen.add(item);
+        objects.push(item);
+        queue.push(...Array.from(item.data || []), ...Array.from(item.children || []));
+        if (item.contentItem)
+          queue.push(item.contentItem);
+        if (item.background)
+          queue.push(item.background);
+      }
+      return objects;
+    }
+    function buildTranslucencyTests() {
+      var sample, panel, rail, band, saved, beforeSize;
+      function railPaint() {
+        return rail.children.find(item => item.color !== undefined && item.radius !== undefined);
+      }
+      function checkBlur(name) {
+        var blur = sample.BackgroundEffect.blurRegion;
+        same("translucency.blur-" + name, blur ? [blur.x, blur.y, blur.width, blur.height, blur.radius] : null, [Math.round(panel.x), Math.round(panel.y), Math.round(panel.width), Math.round(panel.height), panel.radius]);
+      }
+      step(() => Settings.isLoaded && I18n.isLoaded, function () {
+        saved = {
+          opacity: Settings.data.ui.panelBackgroundOpacity,
+          widgets: Settings.data.ui.translucentWidgets,
+          card: Settings.data.ui.settingsPanelSideBarCardStyle,
+          blur: Settings.data.general.enableBlurBehind,
+          dark: Settings.data.colorSchemes.darkMode,
+          performance: PowerProfileService.atmospheraPerformanceMode
+        };
+        Settings.data.ui.panelBackgroundOpacity = 0.65;
+        Settings.data.ui.translucentWidgets = false;
+        Settings.data.ui.settingsPanelSideBarCardStyle = true;
+        Settings.data.general.enableBlurBehind = false;
+        PowerProfileService.atmospheraPerformanceMode = false;
+        chooserPresentation.active = true;
+      });
+      step(() => listingReady(chooserPresentation.item?.browser), function () {
+        sample = chooserPresentation.item.window;
+        var objects = presentationObjects(sample);
+        panel = sample.contentItem.children.find(item => item.border !== undefined && item.radius !== undefined);
+        rail = objects.find(item => item instanceof FilePlacesRail);
+        band = objects.find(item => item instanceof FileAppOptions);
+        saved.width = sample.request.viewSettings.dialogWidth;
+        saved.height = sample.request.viewSettings.dialogHeight;
+        same("translucency.blur-off", sample.BackgroundEffect.blurRegion, null);
+        same("translucency.widgets-off", [railPaint().color.a, band.color.a], [1, 1]);
+        Settings.data.ui.translucentWidgets = true;
+        Settings.data.general.enableBlurBehind = true;
+      });
+      for (let dark of [true, false]) {
+        step(() => true, function () {
+          Settings.data.colorSchemes.darkMode = dark;
+        });
+        step(() => true, function () {
+          var alpha = Style.effectivePanelOpacity, widgetAlpha = AtmoColor.smartAlpha(AtmoColor.mSurfaceVariant).a;
+          report("translucency.panel-" + (dark ? "dark" : "light"), Math.abs(panel.color.a - alpha) < 0.0001 && alpha < 1, {
+                   actual: panel.color.a,
+                   expected: alpha
+                 });
+          report("translucency.widgets-" + (dark ? "dark" : "light"), Math.abs(railPaint().color.a - widgetAlpha) < 0.0001 && Math.abs(band.color.a - widgetAlpha) < 0.0001 && widgetAlpha < 1, {
+                   rail: railPaint().color.a,
+                   band: band.color.a,
+                   expected: widgetAlpha
+                 });
+        });
+      }
+      step(() => true, function () {
+        checkBlur("initial");
+        sample.requestedPanelPosition = Qt.point(15, 25);
+      });
+      step(() => panel.x === 15 && panel.y === 25, function () {
+        checkBlur("moved");
+        beforeSize = [panel.width, panel.height];
+        sample.resizePanel(-40, -30);
+      });
+      step(() => true, function () {
+        checkBlur("resized");
+        report("translucency.resize-changed-panel", panel.width !== beforeSize[0] || panel.height !== beforeSize[1], [beforeSize, [panel.width, panel.height]]);
+        PowerProfileService.atmospheraPerformanceMode = true;
+      });
+      step(() => true, function () {
+        same("translucency.performance", [panel.color.a, railPaint().color.a, band.color.a], [1, 1, 1]);
+        PowerProfileService.atmospheraPerformanceMode = false;
+        sample.preferredPanelWidth = 560;
+      });
+      step(() => sample.narrow, function () {
+        sample.togglePlaces();
+      });
+      step(() => sample.layoutGeometry().placesOpen, function () {
+        same("translucency.popup-rail-no-second-layer", railPaint().color.a, 0);
+        var objects = presentationObjects(sample);
+        var popups = objects.filter(item => item.popupType !== undefined && item.background?.color !== undefined);
+        report("translucency.popups-opaque", popups.length > 0 && popups.every(item => item.background.color.a === 1), popups.map(item => ({
+          type: String(item),
+          alpha: item.background.color.a
+        })));
+        var look = objects.find(item => item instanceof FileQuickLook);
+        var sheet = look.children.find(item => item.color !== undefined && item.radius !== undefined);
+        same("translucency.preview-opaque", sheet.color.a, 1);
+        var questions = objects.filter(item => item instanceof FileQuestion);
+        var cards = questions.map(item => item.children.find(child => child.objectName === "questionCard"));
+        report("translucency.question-cards-opaque", cards.length === 2 && cards.every(item => item?.color.a === 1), cards.map(item => item?.color.a));
+        var veils = questions.map(item => item.children.find(child => child.objectName === "questionVeil"));
+        report("translucency.question-veils-unchanged", veils.length === 2 && veils.every(item => Math.abs(item?.color.a - 0.55) < 0.0001), veils.map(item => item?.color.a));
+        sample.dismissPlaces();
+        Settings.data.ui.panelBackgroundOpacity = saved.opacity;
+        Settings.data.ui.translucentWidgets = saved.widgets;
+        Settings.data.ui.settingsPanelSideBarCardStyle = saved.card;
+        Settings.data.general.enableBlurBehind = saved.blur;
+        Settings.data.colorSchemes.darkMode = saved.dark;
+        PowerProfileService.atmospheraPerformanceMode = saved.performance;
+        sample.request.viewSettings.setDialogSize(saved.width, saved.height);
+        chooserPresentation.active = false;
+        gc();
+      });
+    }
     function checkCheckboxFocus(name, control) {
       var row = Array.from(control.children).find(item => item.spacing !== undefined);
       var ring = Array.from(control.children).find(item => item.border !== undefined);
@@ -1484,7 +1647,7 @@ ShellRoot {
         same("browser.presentation-starts", [browser.currentPath, browser.count, browser.entryCount(), browser.entry(-1), browser.indexOfPath(root.base + "/missing")], [root.base, 5, 5, null, -1]);
         sample = chooserPresentation.item.window;
         var appearance = sample.layoutGeometry().appearance || {};
-        report("look.panel-rounded-sidebar-and-outline", appearance.sidebarRadius > 0 && appearance.sidebarRadius + appearance.inset === appearance.radius && appearance.inset >= appearance.border, appearance);
+        report("look.panel-rounded-sidebar-and-outline", appearance.sidebarRadius === (appearance.sidebarCard ? Style.radiusM : 0) && appearance.inset >= appearance.border, appearance);
         var headings = sample.placesState().headingStyles || [];
         report("look.place-headings-share-style", headings.length >= 1 && headings.every(h => h.color === String(AtmoColor.mOnSurfaceVariant) && h.weight === Style.fontWeightSemiBold), headings);
         var children = sample.layoutGeometry().header.filter(c => c.kind === "children");
@@ -2570,24 +2733,258 @@ print(count)
       });
     }
 
-    function buildTests() {
+    Loader {
+      id: sidebarRailSample
+      parent: favoriteWindow.contentItem
+      active: false
+      sourceComponent: FilePlacesRail {
+        width: 190 * Style.uiScaleRatio
+        height: 220
+        title: "Places"
+        titleRowHeight: 36
+        browser: QtObject {
+          property string currentPath: "/sidebar-favorite-0"
+          signal navigationRequested
+          function navigate(path) {
+            currentPath = path;
+          }
+        }
+      }
+    }
+    function findSidebarItem(item, predicate) {
+      if (predicate(item))
+        return item;
+      for (var child of item.children || []) {
+        var found = findSidebarItem(child, predicate);
+        if (found)
+          return found;
+      }
+      return null;
+    }
+    function sidebarFavoriteRows(count) {
+      return Array.from({
+                          length: count
+                        }, (_, i) => ({
+                          name: "Favorite " + i,
+                          path: "/sidebar-favorite-" + i,
+                          kind: "bookmark"
+                        }));
+    }
+      function checkLandingGeometry(name, rail) {
+      var state = rail.snapshot(rail), clip = state.clip;
+      var rows = state.rows.filter(row => row.kind === "bookmark");
+      var mark = state.marks[0];
+      report(name, state.marks.length === 1 && rows.some(row => row.selected) && Number.isInteger(mark.localY) && mark.x >= clip.x && mark.y >= clip.y && mark.x + mark.width <= clip.x + clip.width && mark.y + mark.height <= clip.y + clip.height && rows.every(row => mark.y + mark.height <= row.y || mark.y >= row.y + row.height), {
+      mark: mark,
+      clip: clip,
+      rows: rows
+    });
+    }
+      function buildSidebarRailTests() {
+      var saved, rail, favorites, scroll, volumeBefore;
+      step(() => Settings.isLoaded && I18n.isLoaded && !FilePlaces.loading, function () {
+      saved = {
+      scale: Settings.data.general.scaleRatio,
+      places: FilePlaces._places,
+      favorites: FilePlaces._favorites,
+      recent: FilePlaces._recentFolders,
+      volumes: FileVolumes._volumes
+    };
+      FilePlaces._places = [];
+      FilePlaces._favorites = sidebarFavoriteRows(2);
+      FilePlaces._recentFolders = [];
+      FileVolumes._volumes = [];
+      sidebarRailSample.active = true;
+    });
+      for (let scale of [1, 0.8]) {
+      for (let card of [false, true]) {
+      step(() => sidebarRailSample.item !== null, function () {
+      Settings.data.general.scaleRatio = scale;
+      rail = sidebarRailSample.item;
+      rail.card = card;
+      FilePlaces._favorites = sidebarFavoriteRows(2);
+    });
+      step(() => rail.snapshot(rail).rows.length === 2, function () {
+      favorites = findSidebarItem(rail, item => item instanceof FileFavorites);
+      scroll = findSidebarItem(rail, item => item.contentY !== undefined && item.contentHeight !== undefined);
+      scroll.contentY = 0;
+      var paint = rail.children.find(item => item.color !== undefined && item.radius !== undefined);
+      report("places.box-" + scale + "-" + card, paint.radius === (card ? Style.radiusM : 0) && String(paint.color) === String(card ? AtmoColor.smartAlpha(AtmoColor.mSurfaceVariant) : Qt.rgba(0, 0, 0, 0)) && String(paint.border.color) === String(card ? Style.boxBorderColor : Qt.rgba(0, 0, 0, 0)), {
+      color: String(paint.color),
+      radius: paint.radius
+    });
+      favorites.startDrag("/sidebar-favorite-1");
+      favorites._landing = {
+      valid: true,
+      index: 0,
+      before: "/sidebar-favorite-0",
+      changed: true
+    };
+    });
+      step(() => true, function () {
+      checkLandingGeometry("places.mark-first-" + scale + "-" + card, rail);
+      favorites._landing = {
+      valid: true,
+      index: 2,
+      before: null,
+      changed: true
+    };
+    });
+      step(() => true, function () {
+      checkLandingGeometry("places.mark-last-" + scale + "-" + card, rail);
+      favorites.cancelDrag();
+      FilePlaces._favorites = sidebarFavoriteRows(18);
+    });
+      step(() => rail.snapshot(rail).rows.length === 18, function () {
+      scroll.contentY = Math.max(0, scroll.contentHeight - scroll.height);
+      favorites.startDrag("/sidebar-favorite-0");
+      favorites._landing = {
+      valid: true,
+      index: 18,
+      before: null,
+      changed: true
+    };
+    });
+      step(() => true, function () {
+      checkLandingGeometry("places.mark-scrolled-last-" + scale + "-" + card, rail);
+      favorites.cancelDrag();
+    });
+    }
+    }
+      step(() => true, function () {
+      FilePlaces._favorites = [];
+      FileVolumes._volumes = [
+      {
+      id: "sidebar-device",
+      name: "Sidebar USB",
+      path: "",
+      mounted: false,
+      kind: "volume"
+    }
+      ];
+    });
+      step(() => rail.snapshot(rail).rows.some(row => row.kind === "volume"), function () {
+      var entry = findSidebarItem(rail, item => item instanceof NSidebarEntry && item.text === "Sidebar USB" && item.visible);
+      volumeBefore = {
+      row: rail.snapshot(rail).rows.find(row => row.kind === "volume"),
+      y: entry.mapToItem(rail, 0, 0).y,
+      font: entry.font.family,
+      weight: entry.font.weight
+    };
+      FileVolumes._busy = "sidebar-device";
+    });
+      step(() => true, function () {
+      var entry = findSidebarItem(rail, item => item instanceof NSidebarEntry && item.text === "Sidebar USB" && item.visible);
+      var row = rail.snapshot(rail).rows.find(row => row.kind === "volume");
+      report("places.mounting-entry-keeps-name-geometry", entry !== null && row.height === volumeBefore.row.height && entry.mapToItem(rail, 0, 0).y === volumeBefore.y && entry.font.family === volumeBefore.font && entry.font.weight === volumeBefore.weight, {
+      before: volumeBefore,
+      after: row,
+      font: entry.font.family,
+      weight: entry.font.weight
+    });
+      FileVolumes._busy = "";
+    });
+      step(() => true, function () {
+      sidebarRailSample.active = false;
+      FilePlaces._places = saved.places;
+      FilePlaces._favorites = saved.favorites;
+      FilePlaces._recentFolders = saved.recent;
+      FileVolumes._volumes = saved.volumes;
+      Settings.data.general.scaleRatio = saved.scale;
+      gc();
+    });
+    }
+      Loader {
+      id: sidebarSample
+      active: false
+      sourceComponent: Item {
+      property alias box: boxSample
+      property alias entry: entrySample
+      property alias reference: referenceText
+      NSidebarBox {
+      id: boxSample
+      width: 200
+      height: 200
+    }
+      NSidebarEntry {
+      id: entrySample
+      width: 180
+      text: "Sidebar"
+      icon: "folder"
+    }
+      NText {
+      id: referenceText
+    }
+    }
+    }
+      function buildSidebarTests() {
+      step(() => Settings.isLoaded && I18n.isLoaded, function () {
+      sidebarSample.active = true;
+    });
+      for (let card of [false, true]) {
+      step(() => sidebarSample.item !== null, function () {
+      sidebarSample.item.box.card = card;
+    });
+      step(() => true, function () {
+      var box = sidebarSample.item.box, paint = box.children.find(item => item.color !== undefined);
+      report("sidebar.box-" + card, paint.radius === (card ? Style.radiusM : 0) && String(paint.color) === String(card ? AtmoColor.smartAlpha(AtmoColor.mSurfaceVariant) : Qt.rgba(0, 0, 0, 0)) && String(paint.border.color) === String(card ? Style.boxBorderColor : Qt.rgba(0, 0, 0, 0)), {
+      color: String(paint.color),
+      radius: paint.radius
+    });
+    });
+    }
+      for (let state of [[false, false], [false, true], [true, false], [true, true]]) {
+      step(() => true, function () {
+      sidebarSample.item.entry.selected = state[0];
+      sidebarSample.item.entry.hovered = state[1];
+    });
+      step(() => {
+      var entry = sidebarSample.item.entry, paint = entry.children.find(item => item.color !== undefined);
+      var fill = state[0] ? AtmoColor.mPrimary : state[1] ? AtmoColor.mHover : Qt.rgba(0, 0, 0, 0);
+      var foreground = state[0] ? AtmoColor.mOnPrimary : state[1] ? AtmoColor.mOnHover : AtmoColor.mOnSurface;
+      return String(paint.color) === String(fill) && String(entry.foreground) === String(foreground);
+    }, function () {
+      var entry = sidebarSample.item.entry, paint = entry.children.find(item => item.color !== undefined);
+      var fill = state[0] ? AtmoColor.mPrimary : state[1] ? AtmoColor.mHover : Qt.rgba(0, 0, 0, 0);
+      var foreground = state[0] ? AtmoColor.mOnPrimary : state[1] ? AtmoColor.mOnHover : AtmoColor.mOnSurface;
+      same("sidebar.entry-" + state.join("-"), [entry.filled, String(paint.color), String(entry.foreground), entry.font.family, entry.font.weight, entry.inset], [state[0] || state[1], String(fill), String(foreground), sidebarSample.item.reference.font.family, Style.fontWeightSemiBold, Style.marginS]);
+    });
+    }
+      step(() => true, function () {
+      var entry = sidebarSample.item.entry;
+      // This isolated fixture does not register the installed icon set.
+      var descriptor = {
+      type: "font",
+      char: "F",
+      fontFamily: sidebarSample.item.reference.font.family
+    };
+      entry.icon = descriptor;
+      var icon = entry.children.find(item => item.spacing !== undefined).children.find(item => item instanceof AtmoIcon);
+      same("sidebar.entry-icon-descriptor", icon.icon, descriptor);
+      sidebarSample.active = false;
+      gc();
+    });
+    }
+      function buildTests() {
+      buildSidebarTests();
+      buildSidebarRailTests();
       buildTooltipGateTests();
       buildScrollWorkTests();
       buildPreviewSampleTests();
       buildLookReviewTests();
       same("listing.readiness", [listingReady(null), listingReady({
-                                                                    status: "loading",
-                                                                    listingSettled: false
-                                                                  }), listingReady({
-                                                                                     status: "ready",
-                                                                                     listingSettled: false
-                                                                                   }), listingReady({
-                                                                                                      status: "ready",
-                                                                                                      listingSettled: true
-                                                                                                    }), listingReady({
-                                                                                                                       status: "error",
-                                                                                                                       listingSettled: true
-                                                                                                                     })], [false, false, false, true, false]);
+      status: "loading",
+      listingSettled: false
+    }), listingReady({
+      status: "ready",
+      listingSettled: false
+    }), listingReady({
+      status: "ready",
+      listingSettled: true
+    }), listingReady({
+      status: "error",
+      listingSettled: true
+    })], [false, false, false, true, false]);
       OverlayCases.build(root);
       buildPopupTests();
       QuestionCases.build(root);
@@ -2602,766 +2999,766 @@ print(count)
       buildFavoriteTests();
       PlaceCases.build(root, PortalPaths, FilePlaces);
       step(() => true, function () {
-        same("playback.initial", [playback.status, playback.playing, playback.seekable], ["idle", false, false]);
-        playback.toggle();
-        playback.seek(10000);
-        same("playback.inactive-intents", [playback.playing, playback.position], [false, 0]);
-        playback.setVolume(-1);
-        same("playback.volume-low", playback.volume, 0);
-        playback.setVolume(3);
-        same("playback.volume-high", playback.volume, 1);
-        playback.setVolume(0.5);
-        playback.volumeBy(-0.05);
-        report("playback.volume-step", Math.abs(playback.volume - 0.45) < 0.00001, playback.volume);
-        playback.setVolume(NaN);
-        report("playback.invalid-volume", Math.abs(playback.volume - 0.45) < 0.00001, playback.volume);
-        same("playback.times", [playback.time(-1000), playback.time(65000), playback.time(3661000)], ["0:00", "1:05", "1:01:01"]);
-        var measure = text => Array.from(text).length;
-        same("labels.extension-attached", FileLabels.lines("Weekend itinerary.pdf", 14, measure), ["Weekend", "itinerary.pdf"]);
-        same("labels.dots", FileLabels.lines("release.v1 notes.md", 12, measure), ["release.v1", "notes.md"]);
-        same("labels.long-word", FileLabels.lines("Supercalifragilistic.txt", 8, measure), ["Supercalifragilistic.txt"]);
-        same("labels.cjk", FileLabels.lines("週末旅行計画書.pdf", 5, measure), ["週末旅行計画書.pdf"]);
-        same("labels.extension-only", FileLabels.lines(".extension", 5, measure), [".extension"]);
-        same("labels.two-lines-only", FileLabels.lines("one two three four.txt", 7, measure), ["one two", "three four.txt"]);
-        same("breadcrumbs.home", fileBrowser.breadcrumbParts("/home/tester/Documents", "/home/tester"), ["Home", "Documents"]);
-        same("breadcrumbs.outside", fileBrowser.breadcrumbParts("/var/log", "/home/tester"), ["var", "log"]);
-        same("breadcrumbs.component-boundary", fileBrowser.breadcrumbParts("/home/tester2/Documents", "/home/tester"), ["home", "tester2", "Documents"]);
-      });
+      same("playback.initial", [playback.status, playback.playing, playback.seekable], ["idle", false, false]);
+      playback.toggle();
+      playback.seek(10000);
+      same("playback.inactive-intents", [playback.playing, playback.position], [false, 0]);
+      playback.setVolume(-1);
+      same("playback.volume-low", playback.volume, 0);
+      playback.setVolume(3);
+      same("playback.volume-high", playback.volume, 1);
+      playback.setVolume(0.5);
+      playback.volumeBy(-0.05);
+      report("playback.volume-step", Math.abs(playback.volume - 0.45) < 0.00001, playback.volume);
+      playback.setVolume(NaN);
+      report("playback.invalid-volume", Math.abs(playback.volume - 0.45) < 0.00001, playback.volume);
+      same("playback.times", [playback.time(-1000), playback.time(65000), playback.time(3661000)], ["0:00", "1:05", "1:01:01"]);
+      var measure = text => Array.from(text).length;
+      same("labels.extension-attached", FileLabels.lines("Weekend itinerary.pdf", 14, measure), ["Weekend", "itinerary.pdf"]);
+      same("labels.dots", FileLabels.lines("release.v1 notes.md", 12, measure), ["release.v1", "notes.md"]);
+      same("labels.long-word", FileLabels.lines("Supercalifragilistic.txt", 8, measure), ["Supercalifragilistic.txt"]);
+      same("labels.cjk", FileLabels.lines("週末旅行計画書.pdf", 5, measure), ["週末旅行計画書.pdf"]);
+      same("labels.extension-only", FileLabels.lines(".extension", 5, measure), [".extension"]);
+      same("labels.two-lines-only", FileLabels.lines("one two three four.txt", 7, measure), ["one two", "three four.txt"]);
+      same("breadcrumbs.home", fileBrowser.breadcrumbParts("/home/tester/Documents", "/home/tester"), ["Home", "Documents"]);
+      same("breadcrumbs.outside", fileBrowser.breadcrumbParts("/var/log", "/home/tester"), ["var", "log"]);
+      same("breadcrumbs.component-boundary", fileBrowser.breadcrumbParts("/home/tester2/Documents", "/home/tester"), ["home", "tester2", "Documents"]);
+    });
       step(() => true, function () {
-        playback.source = PortalPaths.pathToUri(aux + "/previews/unit.wav").uri;
-        playback.active = true;
-      });
+      playback.source = PortalPaths.pathToUri(aux + "/previews/unit.wav").uri;
+      playback.active = true;
+    });
       // PlayingState precedes asynchronous output initialization. Observe the
       // actual clock before exercising pause/seek against that initialized output.
       step(() => playback.status === "ready" && playback.playing && playback.duration > 0 && playback.position > 0, function () {
-        report("playback.clock-running", playback.position > 0, playback.position);
-        report("playback.autoplay", playback.seekable && playback.duration === 8000, playback.snapshot);
-        playback.toggle();
-        playback.seek(-1000);
-      });
+      report("playback.clock-running", playback.position > 0, playback.position);
+      report("playback.autoplay", playback.seekable && playback.duration === 8000, playback.snapshot);
+      playback.toggle();
+      playback.seek(-1000);
+    });
       step(() => !playback.playing && playback.position === 0, function () {
-        same("playback.seek-low", playback.position, 0);
-        playback.seek(playback.duration + 1000);
-      });
+      same("playback.seek-low", playback.position, 0);
+      playback.seek(playback.duration + 1000);
+    });
       step(() => playback.position === playback.duration, function () {
-        same("playback.seek-high", playback.position, 8000);
-        playback.active = false;
-      });
+      same("playback.seek-high", playback.position, 8000);
+      playback.active = false;
+    });
       step(() => playback.status === "idle" && !playback.playing && playback.position === 0, function () {
-        same("playback.close-stops", playback.status, "idle");
-        same("playback.close-destroys-engine", playback.snapshot.engineActive, false);
-      });
+      same("playback.close-stops", playback.status, "idle");
+      same("playback.close-destroys-engine", playback.snapshot.engineActive, false);
+    });
       step(() => !FilePlaces.loading && Object.keys(FilePlaces.xdgFolders).length > 0, function () {
-        IconCases.run(FileTypes, FilePlaces, AtmoColor, JSON.parse(Quickshell.env("FILECHOOSER_ICON_SCHEMES")), report, same);
-      });
+      IconCases.run(FileTypes, FilePlaces, AtmoColor, JSON.parse(Quickshell.env("FILECHOOSER_ICON_SCHEMES")), report, same);
+    });
       step(() => FileChooserMemory.ready && I18n.isLoaded, function () {
-        createRequest("open", undefined, "dev.filechooser.Fieldwork");
-      });
+      createRequest("open", undefined, "dev.filechooser.Fieldwork");
+    });
       step(() => requestReady() && request.appEntry !== null, function () {
-        same("request.app-entry", [request.appName, request.appIcon, request.appOptionsLabel], ["Fieldwork", Quickshell.env("XDG_DATA_HOME") + "/applications/fieldwork.svg", "Options from Fieldwork"]);
-        request.cancel();
-        createRequest("open", undefined, "");
-      });
+      same("request.app-entry", [request.appName, request.appIcon, request.appOptionsLabel], ["Fieldwork", Quickshell.env("XDG_DATA_HOME") + "/applications/fieldwork.svg", "Options from Fieldwork"]);
+      request.cancel();
+      createRequest("open", undefined, "");
+    });
       step(requestReady, function () {
-        same("request.app-empty", [request.appName, request.appIcon, request.appOptionsLabel], ["", "", "Options from the app"]);
-        request.cancel();
-        createRequest("open", undefined, "dev.filechooser.Unknown");
-      });
+      same("request.app-empty", [request.appName, request.appIcon, request.appOptionsLabel], ["", "", "Options from the app"]);
+      request.cancel();
+      createRequest("open", undefined, "dev.filechooser.Unknown");
+    });
       step(requestReady, function () {
-        same("request.app-unknown", [request.appName, request.appIcon, request.appOptionsLabel], ["", "", "Options from the app"]);
-        request.cancel();
-      });
+      same("request.app-unknown", [request.appName, request.appIcon, request.appOptionsLabel], ["", "", "Options from the app"]);
+      request.cancel();
+    });
       step(() => I18n.isLoaded && preview.pdfDetectionDone, function () {
-        same("preview.idle", preview.status, "idle");
-        report("preview.pdf-detection", typeof preview.pdfAvailable === "boolean", preview.pdfAvailable);
-        preview.item = {
-          path: aux + "/previews/small.txt"
-        };
-      });
+      same("preview.idle", preview.status, "idle");
+      report("preview.pdf-detection", typeof preview.pdfAvailable === "boolean", preview.pdfAvailable);
+      preview.item = {
+      path: aux + "/previews/small.txt"
+    };
+    });
       step(() => preview.status !== "loading", function () {
-        same("preview.small", [preview.kind, preview.status, preview.text, preview.truncated], ["text", "ready", "Hello, 世界\n", false]);
-        preview.item = {
-          path: aux + "/previews/large.txt"
-        };
-      });
+      same("preview.small", [preview.kind, preview.status, preview.text, preview.truncated], ["text", "ready", "Hello, 世界\n", false]);
+      preview.item = {
+      path: aux + "/previews/large.txt"
+    };
+    });
       step(() => preview.status !== "loading", function () {
-        same("preview.large", [preview.text.length, preview.truncated, preview.status], [262144, true, "ready"]);
-        preview.item = {
-          path: aux + "/previews/limit.txt"
-        };
-      });
+      same("preview.large", [preview.text.length, preview.truncated, preview.status], [262144, true, "ready"]);
+      preview.item = {
+      path: aux + "/previews/limit.txt"
+    };
+    });
       step(() => preview.status !== "loading", function () {
-        same("preview.exact-limit", [preview.text.length, preview.truncated, preview.status], [262144, false, "ready"]);
-        preview.item = {
-          path: aux + "/previews/cut.txt"
-        };
-      });
+      same("preview.exact-limit", [preview.text.length, preview.truncated, preview.status], [262144, false, "ready"]);
+      preview.item = {
+      path: aux + "/previews/cut.txt"
+    };
+    });
       step(() => preview.status !== "loading", function () {
-        same("preview.multibyte-cut", [preview.text.length, preview.truncated, preview.status, preview.text.endsWith("c")], [262143, true, "ready", true]);
-        preview.item = {
-          path: aux + "/previews/invalid.txt"
-        };
-      });
+      same("preview.multibyte-cut", [preview.text.length, preview.truncated, preview.status, preview.text.endsWith("c")], [262143, true, "ready", true]);
+      preview.item = {
+      path: aux + "/previews/invalid.txt"
+    };
+    });
       step(() => preview.status !== "loading", function () {
-        same("preview.invalid-utf8", [preview.status, preview.text, preview.errorText], ["error", "", I18n.tr("widgets.file-picker.preview-unavailable")]);
-        preview.item = {
-          path: aux + "/previews/nul.txt"
-        };
-      });
+      same("preview.invalid-utf8", [preview.status, preview.text, preview.errorText], ["error", "", I18n.tr("widgets.file-picker.preview-unavailable")]);
+      preview.item = {
+      path: aux + "/previews/nul.txt"
+    };
+    });
       step(() => preview.status !== "loading", function () {
-        same("preview.binary-nul", preview.status, "error");
-        preview.item = {
-          path: aux + "/previews/invalid-cut.txt"
-        };
-      });
+      same("preview.binary-nul", preview.status, "error");
+      preview.item = {
+      path: aux + "/previews/invalid-cut.txt"
+    };
+    });
       step(() => preview.status !== "loading", function () {
-        same("preview.invalid-before-cut", preview.status, "error");
-        preview.item = {
-          path: aux + "/previews/missing.txt"
-        };
-      });
+      same("preview.invalid-before-cut", preview.status, "error");
+      preview.item = {
+      path: aux + "/previews/missing.txt"
+    };
+    });
       step(() => preview.status !== "loading", function () {
-        same("preview.missing", [preview.status, preview.text], ["error", ""]);
-        preview.item = {
-          path: aux + "/previews/unreadable.txt"
-        };
-      });
+      same("preview.missing", [preview.status, preview.text], ["error", ""]);
+      preview.item = {
+      path: aux + "/previews/unreadable.txt"
+    };
+    });
       step(() => preview.status !== "loading", function () {
-        same("preview.unreadable", preview.status, "error");
-        preview.item = {
-          path: aux + "/previews/stale.txt"
-        };
-        staleStarted = Date.now();
-      });
+      same("preview.unreadable", preview.status, "error");
+      preview.item = {
+      path: aux + "/previews/stale.txt"
+    };
+      staleStarted = Date.now();
+    });
       step(() => Date.now() - staleStarted > 200, function () {
-        preview.item = {
-          path: aux + "/image.png"
-        };
-        same("preview.kind-switch", [preview.kind, preview.status, preview.text, preview.truncated], ["image", "ready", "", false]);
-        mutate.command = ["timeout", "3", "python3", "-c", "import sys; open(sys.argv[1], 'w').write('outdated')", aux + "/previews/stale.txt"];
-        mutate.running = true;
-        staleStarted = Date.now();
-      });
+      preview.item = {
+      path: aux + "/image.png"
+    };
+      same("preview.kind-switch", [preview.kind, preview.status, preview.text, preview.truncated], ["image", "ready", "", false]);
+      mutate.command = ["timeout", "3", "python3", "-c", "import sys; open(sys.argv[1], 'w').write('outdated')", aux + "/previews/stale.txt"];
+      mutate.running = true;
+      staleStarted = Date.now();
+    });
       step(() => !mutate.running && Date.now() - staleStarted > 300, function () {
-        same("preview.stale-reply", [preview.kind, preview.status, preview.text], ["image", "ready", ""]);
-        preview.item = null;
-        same("preview.clear", [preview.status, preview.text, preview.path], ["idle", "", ""]);
-      });
+      same("preview.stale-reply", [preview.kind, preview.status, preview.text], ["image", "ready", ""]);
+      preview.item = null;
+      same("preview.clear", [preview.status, preview.text, preview.path], ["idle", "", ""]);
+    });
       step(() => FileChooserMemory.ready && I18n.isLoaded, function () {
-        for (var name of ["With space", "hash#name", "percent%20literal", "question?mark", "résumé", "a b/c d"]) {
-          var path = aux + "/escaped/" + name;
-          same("paths.helper." + name, PortalPaths.qmlUrlToPath(Qt.url(PortalPaths.pathToUri(path).uri).toString()), {
-                 ok: true,
-                 path: path
-               });
-        }
-        same("paths.helper.strict-portal-spaces", PortalPaths.uriToPath("file:///With space").ok, false);
-        same("paths.helper.invalid-urls", ["file:///bad%ZZ", "file://remote/folder", "file:///hash#name", "file:///question?mark"].map(url => PortalPaths.qmlUrlToPath(url).ok), [false, false, false, false]);
-        same("types.bytes-zero", FileTypes.formatSize(0), "0 B");
-        same("types.bytes-small", [3, 40, 648, 1023].map(bytes => FileTypes.formatSize(bytes)), ["3 B", "40 B", "648 B", "1023 B"]);
-        same("types.size-scaled", [1024, 1536, 1048576].map(bytes => FileTypes.formatSize(bytes)), ["1.0 KiB", "1.5 KiB", "1.0 MiB"]);
-        same("types.size-german", FileTypes.formatSize(1536, Qt.locale("de_DE")), "1,5 KiB");
-        var date = new Date(2026, 9, 18, 2, 0, 0);
-        same("types.date-us", FileTypes.formatDate(date, Qt.locale("en_US")), "10/18/26 2:00\u202fAM");
-        same("types.date-british", FileTypes.formatDate(date, Qt.locale("en_GB")), "18/10/2026 02:00");
-        same("types.date-german", FileTypes.formatDate(date, Qt.locale("de_DE")), "18.10.26 02:00");
-        same("types.date-system", FileTypes.formatDate(date), date.toLocaleString(Qt.locale(), Locale.ShortFormat));
-        same("memory.initial-home", FileChooserMemory.folderFor("unknown"), FileChooserMemory.home);
-        same("memory.initial-recent", FileChooserMemory.recentLocations, []);
-        same("types.webp", FileTypes.previewKind("photo.webp"), "animatedImage");
-        same("types.image", FileTypes.previewKind("photo.png"), "image");
-        same("types.media", [FileTypes.previewKind("clip.mp4"), FileTypes.previewKind("song.flac"), FileTypes.previewKind("doc.pdf"), FileTypes.previewKind("main.qml"), FileTypes.previewKind("blob.bin")], ["video", "audio", "pdf", "text", "none"]);
-        report("types.glob-brackets", FileTypes.matchesGlob("photo1.png", "photo[0-9].png", true), "photo1.png");
-        fileBrowser.navigate(base);
-      });
+      for (var name of ["With space", "hash#name", "percent%20literal", "question?mark", "résumé", "a b/c d"]) {
+      var path = aux + "/escaped/" + name;
+      same("paths.helper." + name, PortalPaths.qmlUrlToPath(Qt.url(PortalPaths.pathToUri(path).uri).toString()), {
+      ok: true,
+      path: path
+    });
+    }
+      same("paths.helper.strict-portal-spaces", PortalPaths.uriToPath("file:///With space").ok, false);
+      same("paths.helper.invalid-urls", ["file:///bad%ZZ", "file://remote/folder", "file:///hash#name", "file:///question?mark"].map(url => PortalPaths.qmlUrlToPath(url).ok), [false, false, false, false]);
+      same("types.bytes-zero", FileTypes.formatSize(0), "0 B");
+      same("types.bytes-small", [3, 40, 648, 1023].map(bytes => FileTypes.formatSize(bytes)), ["3 B", "40 B", "648 B", "1023 B"]);
+      same("types.size-scaled", [1024, 1536, 1048576].map(bytes => FileTypes.formatSize(bytes)), ["1.0 KiB", "1.5 KiB", "1.0 MiB"]);
+      same("types.size-german", FileTypes.formatSize(1536, Qt.locale("de_DE")), "1,5 KiB");
+      var date = new Date(2026, 9, 18, 2, 0, 0);
+      same("types.date-us", FileTypes.formatDate(date, Qt.locale("en_US")), "10/18/26 2:00\u202fAM");
+      same("types.date-british", FileTypes.formatDate(date, Qt.locale("en_GB")), "18/10/2026 02:00");
+      same("types.date-german", FileTypes.formatDate(date, Qt.locale("de_DE")), "18.10.26 02:00");
+      same("types.date-system", FileTypes.formatDate(date), date.toLocaleString(Qt.locale(), Locale.ShortFormat));
+      same("memory.initial-home", FileChooserMemory.folderFor("unknown"), FileChooserMemory.home);
+      same("memory.initial-recent", FileChooserMemory.recentLocations, []);
+      same("types.webp", FileTypes.previewKind("photo.webp"), "animatedImage");
+      same("types.image", FileTypes.previewKind("photo.png"), "image");
+      same("types.media", [FileTypes.previewKind("clip.mp4"), FileTypes.previewKind("song.flac"), FileTypes.previewKind("doc.pdf"), FileTypes.previewKind("main.qml"), FileTypes.previewKind("blob.bin")], ["video", "audio", "pdf", "text", "none"]);
+      report("types.glob-brackets", FileTypes.matchesGlob("photo1.png", "photo[0-9].png", true), "photo1.png");
+      fileBrowser.navigate(base);
+    });
       step(ready, function () {
-        same("browser.navigate", fileBrowser.currentPath, base);
-        same("browser.natural-name", names(), ["empty", "folder", "Alpha.txt", "item2.txt", "item10.png"]);
-        report("browser.has-hidden", fileBrowser.hasHidden, fileBrowser.hasHidden);
-        beforeNames = names();
-        fileBrowser.navigate(base + "/missing");
-      });
+      same("browser.navigate", fileBrowser.currentPath, base);
+      same("browser.natural-name", names(), ["empty", "folder", "Alpha.txt", "item2.txt", "item10.png"]);
+      report("browser.has-hidden", fileBrowser.hasHidden, fileBrowser.hasHidden);
+      beforeNames = names();
+      fileBrowser.navigate(base + "/missing");
+    });
       step(() => fileBrowser.status === "error" && fileBrowser.listingSettled, function () {
-        same("browser.failure-keeps-folder", fileBrowser.currentPath, base);
-        same("browser.failure-keeps-listing", names(), beforeNames);
-        report("browser.failure-inline", fileBrowser.errorText.length > 0, fileBrowser.errorText);
-        same("browser.missing-copy", fileBrowser.errorText, "Can't open missing: the folder doesn't exist. Choose another folder.");
-        fileBrowser.navigate(aux + "/no-search");
-      });
+      same("browser.failure-keeps-folder", fileBrowser.currentPath, base);
+      same("browser.failure-keeps-listing", names(), beforeNames);
+      report("browser.failure-inline", fileBrowser.errorText.length > 0, fileBrowser.errorText);
+      same("browser.missing-copy", fileBrowser.errorText, "Can't open missing: the folder doesn't exist. Choose another folder.");
+      fileBrowser.navigate(aux + "/no-search");
+    });
       step(() => fileBrowser.status !== "loading", function () {
-        same("browser.search-permission-keeps-folder", fileBrowser.currentPath, base);
-        same("browser.search-permission-copy", fileBrowser.errorText, "Can't open no-search: you don't have permission. Choose another folder.");
-        fileBrowser.navigate(base + "/Alpha.txt");
-      });
+      same("browser.search-permission-keeps-folder", fileBrowser.currentPath, base);
+      same("browser.search-permission-copy", fileBrowser.errorText, "Can't open no-search: you don't have permission. Choose another folder.");
+      fileBrowser.navigate(base + "/Alpha.txt");
+    });
       step(() => fileBrowser.status === "error", function () {
-        same("browser.not-folder-copy", fileBrowser.errorText, "Can't open Alpha.txt: it isn't a folder. Choose another folder.");
-        fileBrowser.navigate(base + "/folder");
-      });
+      same("browser.not-folder-copy", fileBrowser.errorText, "Can't open Alpha.txt: it isn't a folder. Choose another folder.");
+      fileBrowser.navigate(base + "/folder");
+    });
       step(ready, function () {
-        same("browser.empty", names(), []);
-        fileBrowser.back();
-      });
+      same("browser.empty", names(), []);
+      fileBrowser.back();
+    });
       step(ready, function () {
-        same("browser.back", fileBrowser.currentPath, base);
-        fileBrowser.forward();
-      });
+      same("browser.back", fileBrowser.currentPath, base);
+      fileBrowser.forward();
+    });
       step(ready, function () {
-        same("browser.forward", fileBrowser.currentPath, base + "/folder");
-        fileBrowser.up();
-      });
+      same("browser.forward", fileBrowser.currentPath, base + "/folder");
+      fileBrowser.up();
+    });
       step(ready, function () {
-        same("browser.up", fileBrowser.currentPath, base);
-        fileBrowser.sortDescending = true;
-      });
+      same("browser.up", fileBrowser.currentPath, base);
+      fileBrowser.sortDescending = true;
+    });
       step(ready, function () {
-        same("browser.descending-folders-first", names(), ["folder", "empty", "item10.png", "item2.txt", "Alpha.txt"]);
-        fileBrowser.sortDescending = false;
-        fileBrowser.sortKey = "size";
-      });
+      same("browser.descending-folders-first", names(), ["folder", "empty", "item10.png", "item2.txt", "Alpha.txt"]);
+      fileBrowser.sortDescending = false;
+      fileBrowser.sortKey = "size";
+    });
       step(ready, function () {
-        same("browser.size", names().slice(2), ["item10.png", "Alpha.txt", "item2.txt"]);
-        fileBrowser.sortDescending = true;
-      });
+      same("browser.size", names().slice(2), ["item10.png", "Alpha.txt", "item2.txt"]);
+      fileBrowser.sortDescending = true;
+    });
       step(ready, function () {
-        same("browser.size-descending", names().slice(2), ["item2.txt", "Alpha.txt", "item10.png"]);
-        fileBrowser.sortDescending = false;
-        fileBrowser.sortKey = "type";
-      });
+      same("browser.size-descending", names().slice(2), ["item2.txt", "Alpha.txt", "item10.png"]);
+      fileBrowser.sortDescending = false;
+      fileBrowser.sortKey = "type";
+    });
       step(ready, function () {
-        same("browser.type", names().slice(2), ["item10.png", "Alpha.txt", "item2.txt"]);
-        fileBrowser.sortDescending = true;
-      });
+      same("browser.type", names().slice(2), ["item10.png", "Alpha.txt", "item2.txt"]);
+      fileBrowser.sortDescending = true;
+    });
       step(ready, function () {
-        same("browser.type-descending", names().slice(2), ["item2.txt", "Alpha.txt", "item10.png"]);
-        fileBrowser.sortDescending = false;
-        fileBrowser.sortKey = "modified";
-      });
+      same("browser.type-descending", names().slice(2), ["item2.txt", "Alpha.txt", "item10.png"]);
+      fileBrowser.sortDescending = false;
+      fileBrowser.sortKey = "modified";
+    });
       step(ready, function () {
-        same("browser.modified", names().slice(2), ["item2.txt", "Alpha.txt", "item10.png"]);
-        fileBrowser.sortDescending = true;
-      });
+      same("browser.modified", names().slice(2), ["item2.txt", "Alpha.txt", "item10.png"]);
+      fileBrowser.sortDescending = true;
+    });
       step(ready, function () {
-        same("browser.modified-descending", names().slice(2), ["item10.png", "Alpha.txt", "item2.txt"]);
-        fileBrowser.sortKey = "name";
-        fileBrowser.sortDescending = false;
-        fileBrowser.showHidden = true;
-      });
+      same("browser.modified-descending", names().slice(2), ["item10.png", "Alpha.txt", "item2.txt"]);
+      fileBrowser.sortKey = "name";
+      fileBrowser.sortDescending = false;
+      fileBrowser.showHidden = true;
+    });
       step(ready, function () {
-        report("browser.show-hidden", names().includes(".hidden.txt"), names());
-        fileBrowser.showHidden = false;
-        fileBrowser.nameFilter = ["Text", [[0, "*.txt"]]];
-      });
+      report("browser.show-hidden", names().includes(".hidden.txt"), names());
+      fileBrowser.showHidden = false;
+      fileBrowser.nameFilter = ["Text", [[0, "*.txt"]]];
+    });
       step(ready, function () {
-        same("browser.glob-filter-keeps-folders", names(), ["empty", "folder", "Alpha.txt", "item2.txt"]);
-        fileBrowser.nameFilter = ["Images", [[1, "image/png"]]];
-      });
+      same("browser.glob-filter-keeps-folders", names(), ["empty", "folder", "Alpha.txt", "item2.txt"]);
+      fileBrowser.nameFilter = ["Images", [[1, "image/png"]]];
+    });
       step(() => ready() && FileTypes.matchesFilter("item10.png", ["Images", [[1, "image/png"]]]), function () {
-        same("browser.mime-filter", names(), ["empty", "folder", "item10.png"]);
-        report("types.mime-subclass", FileTypes.matchesFilter("main.py", ["Text", [[1, "text/plain"]]]), "main.py");
-        report("types.mime-wildcard", FileTypes.matchesFilter("photo.webp", ["Images", [[1, "image/*"]]]), "photo.webp");
-        fileBrowser.nameFilter = null;
-      });
+      same("browser.mime-filter", names(), ["empty", "folder", "item10.png"]);
+      report("types.mime-subclass", FileTypes.matchesFilter("main.py", ["Text", [[1, "text/plain"]]]), "main.py");
+      report("types.mime-wildcard", FileTypes.matchesFilter("photo.webp", ["Images", [[1, "image/*"]]]), "photo.webp");
+      fileBrowser.nameFilter = null;
+    });
       step(ready, function () {
-        selection.click(index("folder"), Qt.NoModifier);
-        same("selection.file-kind", selection.selectedPaths, []);
-        same("selection.folder-cursor", selection.cursor, index("folder"));
-        selection.click(index("Alpha.txt"), Qt.NoModifier);
-        same("selection.single", selection.selectedPaths, [base + "/Alpha.txt"]);
-        selection.multiple = true;
-        selection.click(index("item10.png"), Qt.ShiftModifier);
-        same("selection.range", selection.selectedPaths, [base + "/Alpha.txt", base + "/item2.txt", base + "/item10.png"]);
-        selection.click(index("item2.txt"), Qt.ControlModifier);
-        same("selection.toggle", selection.selectedPaths, [base + "/Alpha.txt", base + "/item10.png"]);
-        selection.clear();
-        selection.move(1, false);
-        same("selection.move-to-first", selection.cursor, 0);
-        selection.click(index("Alpha.txt"), Qt.NoModifier);
-        selection.move(1, true);
-        same("selection.shift-move", selection.selectedPaths, [base + "/Alpha.txt", base + "/item2.txt"]);
-        selection.clear();
-        selection.typeAhead("a");
-        same("selection.type-ahead", selection.selectedPaths, [base + "/Alpha.txt"]);
-        selection.selectAll();
-        same("selection.all-files", selection.selectedPaths.length, 3);
-        selection.multiple = false;
-        same("selection.single-revalidation", selection.selectedPaths.length, 1);
-        selection.selectable = "folders";
-        same("selection.kind-revalidation", selection.selectedPaths, []);
-        selection.multiple = true;
-        selection.selectAll();
-        same("selection.all-folders", selection.selectedPaths, [base + "/empty", base + "/folder"]);
-        selection.selectable = "files";
-        selection.click(index("item10.png"), Qt.NoModifier);
-        fileBrowser.nameFilter = ["Text", [[0, "*.txt"]]];
-      });
+      selection.click(index("folder"), Qt.NoModifier);
+      same("selection.file-kind", selection.selectedPaths, []);
+      same("selection.folder-cursor", selection.cursor, index("folder"));
+      selection.click(index("Alpha.txt"), Qt.NoModifier);
+      same("selection.single", selection.selectedPaths, [base + "/Alpha.txt"]);
+      selection.multiple = true;
+      selection.click(index("item10.png"), Qt.ShiftModifier);
+      same("selection.range", selection.selectedPaths, [base + "/Alpha.txt", base + "/item2.txt", base + "/item10.png"]);
+      selection.click(index("item2.txt"), Qt.ControlModifier);
+      same("selection.toggle", selection.selectedPaths, [base + "/Alpha.txt", base + "/item10.png"]);
+      selection.clear();
+      selection.move(1, false);
+      same("selection.move-to-first", selection.cursor, 0);
+      selection.click(index("Alpha.txt"), Qt.NoModifier);
+      selection.move(1, true);
+      same("selection.shift-move", selection.selectedPaths, [base + "/Alpha.txt", base + "/item2.txt"]);
+      selection.clear();
+      selection.typeAhead("a");
+      same("selection.type-ahead", selection.selectedPaths, [base + "/Alpha.txt"]);
+      selection.selectAll();
+      same("selection.all-files", selection.selectedPaths.length, 3);
+      selection.multiple = false;
+      same("selection.single-revalidation", selection.selectedPaths.length, 1);
+      selection.selectable = "folders";
+      same("selection.kind-revalidation", selection.selectedPaths, []);
+      selection.multiple = true;
+      selection.selectAll();
+      same("selection.all-folders", selection.selectedPaths, [base + "/empty", base + "/folder"]);
+      selection.selectable = "files";
+      selection.click(index("item10.png"), Qt.NoModifier);
+      fileBrowser.nameFilter = ["Text", [[0, "*.txt"]]];
+    });
       step(ready, function () {
-        same("selection.filter-revalidation", selection.selectedPaths, []);
-        fileBrowser.nameFilter = null;
-        selection.click(index("Alpha.txt"), Qt.NoModifier);
-        fileBrowser.sortDescending = true;
-      });
+      same("selection.filter-revalidation", selection.selectedPaths, []);
+      fileBrowser.nameFilter = null;
+      selection.click(index("Alpha.txt"), Qt.NoModifier);
+      fileBrowser.sortDescending = true;
+    });
       step(ready, function () {
-        same("selection.sort-preserves-path", selection.selectedPaths, [base + "/Alpha.txt"]);
-        same("selection.sort-remaps-cursor", fileBrowser.entry(selection.cursor).path, base + "/Alpha.txt");
-        fileBrowser.refresh();
-      });
+      same("selection.sort-preserves-path", selection.selectedPaths, [base + "/Alpha.txt"]);
+      same("selection.sort-remaps-cursor", fileBrowser.entry(selection.cursor).path, base + "/Alpha.txt");
+      fileBrowser.refresh();
+    });
       step(ready, function () {
-        same("selection.refresh-preserves-path", selection.selectedPaths, [base + "/Alpha.txt"]);
-        fileBrowser.navigate(base + "/folder");
-      });
+      same("selection.refresh-preserves-path", selection.selectedPaths, [base + "/Alpha.txt"]);
+      fileBrowser.navigate(base + "/folder");
+    });
       step(ready, function () {
-        same("selection.navigation-clears", selection.selectedPaths, []);
-        fileBrowser.navigate(base);
-        createRequest("save", {
-                        current_folder: PortalPaths.encodeBytePath(base).bytes,
-                        current_name: "draft.txt",
-                        accept_label: "Upload"
-                      });
-      });
+      same("selection.navigation-clears", selection.selectedPaths, []);
+      fileBrowser.navigate(base);
+      createRequest("save", {
+      current_folder: PortalPaths.encodeBytePath(base).bytes,
+      current_name: "draft.txt",
+      accept_label: "Upload"
+    });
+    });
       step(requestReady, function () {
-        same("request.accept-label", request.acceptLabel, "Upload");
-        same("request.prefilled-name", request.saveName, "draft.txt");
-        same("request.no-memory-before-accept", FileChooserMemory.recentLocations, []);
-        memoryView.reload();
-        memoryView.waitForJob();
-        same("request.no-disk-before-accept", memoryView.loaded, false);
-        request.cancel();
-        request.accept();
-        request.cancel();
-        same("request.cancel-once", responses.map(r => r.response), [1]);
-        same("request.cancel-no-memory", FileChooserMemory.recentLocations, []);
-        createRequest("open", {
-                        current_folder: [47, 0, 47]
-                      });
-      });
+      same("request.accept-label", request.acceptLabel, "Upload");
+      same("request.prefilled-name", request.saveName, "draft.txt");
+      same("request.no-memory-before-accept", FileChooserMemory.recentLocations, []);
+      memoryView.reload();
+      memoryView.waitForJob();
+      same("request.no-disk-before-accept", memoryView.loaded, false);
+      request.cancel();
+      request.accept();
+      request.cancel();
+      same("request.cancel-once", responses.map(r => r.response), [1]);
+      same("request.cancel-no-memory", FileChooserMemory.recentLocations, []);
+      createRequest("open", {
+      current_folder: [47, 0, 47]
+    });
+    });
       step(answered, function () {
-        same("request.bad-path-settles-failed", responses.map(r => r.response), [2]);
-        request.cancel();
-        request.fail("service lost");
-        same("request.failed-once", responses.length, 1);
-        createRequest("open", {
-                        current_file: PortalPaths.encodeBytePath(base + "/Alpha.txt").bytes,
-                        choices: [["quality", "Quality", [["low", "Low"], ["high", "High"]], "low"], ["enabled", "Enabled", [], "true"], ["fallback", "Fallback", [["first", "First"], ["next", "Next"]], ""], ["unchecked", "Unchecked", [], ""]],
-                        filters: [["Text", [[0, "*.txt"]]]],
-                        current_filter: ["Text", [[0, "*.txt"]]]
-                      });
-      });
+      same("request.bad-path-settles-failed", responses.map(r => r.response), [2]);
+      request.cancel();
+      request.fail("service lost");
+      same("request.failed-once", responses.length, 1);
+      createRequest("open", {
+      current_file: PortalPaths.encodeBytePath(base + "/Alpha.txt").bytes,
+      choices: [["quality", "Quality", [["low", "Low"], ["high", "High"]], "low"], ["enabled", "Enabled", [], "true"], ["fallback", "Fallback", [["first", "First"], ["next", "Next"]], ""], ["unchecked", "Unchecked", [], ""]],
+      filters: [["Text", [[0, "*.txt"]]]],
+      current_filter: ["Text", [[0, "*.txt"]]]
+    });
+    });
       step(requestReady, function () {
-        same("request.current-file-folder", request.browser.currentPath, base);
-        same("request.preselection", request.selection.selectedPaths, [base + "/Alpha.txt"]);
-        same("request.choices-order", request.choices.map(choice => choice[0]), ["quality", "enabled", "fallback", "unchecked"]);
-        same("request.choices-defaults", request.choiceValues, {
-               quality: "low",
-               enabled: "true",
-               fallback: "first",
-               unchecked: "false"
-             });
-        request.setChoice("quality", "high");
-        request.setChoice("enabled", "false");
-        request.accept();
-        request.accept();
-      });
+      same("request.current-file-folder", request.browser.currentPath, base);
+      same("request.preselection", request.selection.selectedPaths, [base + "/Alpha.txt"]);
+      same("request.choices-order", request.choices.map(choice => choice[0]), ["quality", "enabled", "fallback", "unchecked"]);
+      same("request.choices-defaults", request.choiceValues, {
+      quality: "low",
+      enabled: "true",
+      fallback: "first",
+      unchecked: "false"
+    });
+      request.setChoice("quality", "high");
+      request.setChoice("enabled", "false");
+      request.accept();
+      request.accept();
+    });
       step(answered, function () {
-        same("request.open-success", responses[0].response, 0);
-        same("request.open-uri", responses[0].results.uris, [PortalPaths.pathToUri(base + "/Alpha.txt").uri]);
-        same("request.choices", responses[0].results.choices, [["quality", "high"], ["enabled", "false"], ["fallback", "first"], ["unchecked", "false"]]);
-        same("request.current-filter", responses[0].results.current_filter, ["Text", [[0, "*.txt"]]]);
-        same("request.writable", responses[0].results.writable, true);
-        request.cancel();
-        request.accept();
-        same("request.success-once", responses.length, 1);
-        same("memory.success-recorded", FileChooserMemory.folderFor("unit.app"), base);
-        createRequest("save", {
-                        current_folder: PortalPaths.encodeBytePath(base).bytes,
-                        current_name: "item2.txt"
-                      });
-      });
+      same("request.open-success", responses[0].response, 0);
+      same("request.open-uri", responses[0].results.uris, [PortalPaths.pathToUri(base + "/Alpha.txt").uri]);
+      same("request.choices", responses[0].results.choices, [["quality", "high"], ["enabled", "false"], ["fallback", "first"], ["unchecked", "false"]]);
+      same("request.current-filter", responses[0].results.current_filter, ["Text", [[0, "*.txt"]]]);
+      same("request.writable", responses[0].results.writable, true);
+      request.cancel();
+      request.accept();
+      same("request.success-once", responses.length, 1);
+      same("memory.success-recorded", FileChooserMemory.folderFor("unit.app"), base);
+      createRequest("save", {
+      current_folder: PortalPaths.encodeBytePath(base).bytes,
+      current_name: "item2.txt"
+    });
+    });
       step(requestReady, function () {
-        request.accept();
-      });
+      request.accept();
+    });
       step(() => request.pendingReplace !== "", function () {
-        same("request.replace-path", request.pendingReplace, base + "/item2.txt");
-        same("request.replace-not-settled", responses, []);
-        request.saveName = "new # résumé.txt";
-        same("request.edit-invalidates-replace", request.pendingReplace, "");
-        request.accept();
-      });
+      same("request.replace-path", request.pendingReplace, base + "/item2.txt");
+      same("request.replace-not-settled", responses, []);
+      request.saveName = "new # résumé.txt";
+      same("request.edit-invalidates-replace", request.pendingReplace, "");
+      request.accept();
+    });
       step(answered, function () {
-        same("request.save-byte-safe", responses[0].results.uris, [PortalPaths.pathToUri(base + "/new # résumé.txt").uri]);
-        createRequest("save", {
-                        current_folder: PortalPaths.encodeBytePath(base).bytes,
-                        current_name: "item2.txt"
-                      });
-      });
+      same("request.save-byte-safe", responses[0].results.uris, [PortalPaths.pathToUri(base + "/new # résumé.txt").uri]);
+      createRequest("save", {
+      current_folder: PortalPaths.encodeBytePath(base).bytes,
+      current_name: "item2.txt"
+    });
+    });
       step(requestReady, function () {
-        request.accept();
-      });
+      request.accept();
+    });
       step(() => request.pendingReplace !== "", function () {
-        request.browser.navigate(base + "/folder");
-        same("request.navigation-invalidates-replace", request.pendingReplace, "");
-        request.confirmReplace();
-      });
+      request.browser.navigate(base + "/folder");
+      same("request.navigation-invalidates-replace", request.pendingReplace, "");
+      request.confirmReplace();
+    });
       step(requestReady, function () {
-        same("request.navigation-no-stale-result", responses, []);
-        request.browser.navigate(base);
-      });
+      same("request.navigation-no-stale-result", responses, []);
+      request.browser.navigate(base);
+    });
       step(requestReady, function () {
-        request.accept();
-      });
+      request.accept();
+    });
       step(() => request.pendingReplace !== "", function () {
-        request.confirmReplace();
-      });
+      request.confirmReplace();
+    });
       step(answered, function () {
-        same("request.replace-confirmed", responses[0].response, 0);
-        createRequest("saveFiles", {
-                        current_folder: PortalPaths.encodeBytePath(base).bytes,
-                        files: [PortalPaths.encodeBytePath("item10.png").bytes, PortalPaths.encodeBytePath("brand-new.txt").bytes, PortalPaths.encodeBytePath("item2.txt").bytes]
-                      });
-      });
+      same("request.replace-confirmed", responses[0].response, 0);
+      createRequest("saveFiles", {
+      current_folder: PortalPaths.encodeBytePath(base).bytes,
+      files: [PortalPaths.encodeBytePath("item10.png").bytes, PortalPaths.encodeBytePath("brand-new.txt").bytes, PortalPaths.encodeBytePath("item2.txt").bytes]
+    });
+    });
       step(requestReady, function () {
-        request.accept();
-      });
+      request.accept();
+    });
       step(() => request.pendingReplace !== "", function () {
-        same("request.saveFiles-first-replace", request.pendingReplace, base + "/item10.png");
-        request.confirmReplace();
-      });
+      same("request.saveFiles-first-replace", request.pendingReplace, base + "/item10.png");
+      request.confirmReplace();
+    });
       step(() => request.pendingReplace !== "", function () {
-        same("request.saveFiles-second-replace", request.pendingReplace, base + "/item2.txt");
-        same("request.saveFiles-not-partial", responses, []);
-        request.confirmReplace();
-      });
+      same("request.saveFiles-second-replace", request.pendingReplace, base + "/item2.txt");
+      same("request.saveFiles-not-partial", responses, []);
+      request.confirmReplace();
+    });
       step(answered, function () {
-        same("request.saveFiles-order", responses[0].results.uris, ["item10.png", "brand-new.txt", "item2.txt"].map(name => PortalPaths.pathToUri(base + "/" + name).uri));
-        createRequest("saveFiles", {
-                        current_folder: PortalPaths.encodeBytePath(base).bytes,
-                        files: [PortalPaths.encodeBytePath("child.txt").bytes]
-                      });
-      });
+      same("request.saveFiles-order", responses[0].results.uris, ["item10.png", "brand-new.txt", "item2.txt"].map(name => PortalPaths.pathToUri(base + "/" + name).uri));
+      createRequest("saveFiles", {
+      current_folder: PortalPaths.encodeBytePath(base).bytes,
+      files: [PortalPaths.encodeBytePath("child.txt").bytes]
+    });
+    });
       step(requestReady, function () {
-        request.selection.click(request.browser.indexOfPath(base + "/folder"), Qt.NoModifier);
-        request.accept();
-      });
+      request.selection.click(request.browser.indexOfPath(base + "/folder"), Qt.NoModifier);
+      request.accept();
+    });
       step(answered, function () {
-        same("request.saveFiles-selected-folder", responses[0].results.uris, [PortalPaths.pathToUri(base + "/folder/child.txt").uri]);
-        createRequest("save", {
-                        current_folder: PortalPaths.encodeBytePath(base).bytes
-                      });
-      });
+      same("request.saveFiles-selected-folder", responses[0].results.uris, [PortalPaths.pathToUri(base + "/folder/child.txt").uri]);
+      createRequest("save", {
+      current_folder: PortalPaths.encodeBytePath(base).bytes
+    });
+    });
       step(requestReady, function () {
-        for (var name of ["", ".", "..", "bad\u0000name"]) {
-          request.saveName = name;
-          request.accept();
-          report("request.invalid-name-" + JSON.stringify(name), request.errorText !== "" && !request.settled, request.errorText);
-        }
-        request.saveName = "stale.txt";
-        request.accept();
-        request.cancel();
-      });
+      for (var name of ["", ".", "..", "bad\u0000name"]) {
+      request.saveName = name;
+      request.accept();
+      report("request.invalid-name-" + JSON.stringify(name), request.errorText !== "" && !request.settled, request.errorText);
+    }
+      request.saveName = "stale.txt";
+      request.accept();
+      request.cancel();
+    });
       step(() => !request.busy, function () {
-        same("request.cancel-inflight", responses.map(r => r.response), [1]);
-        createRequest("open", {
-                        current_folder: PortalPaths.encodeBytePath(base).bytes,
-                        directory: true
-                      });
-      });
+      same("request.cancel-inflight", responses.map(r => r.response), [1]);
+      createRequest("open", {
+      current_folder: PortalPaths.encodeBytePath(base).bytes,
+      directory: true
+    });
+    });
       step(requestReady, function () {
-        request.accept();
-      });
+      request.accept();
+    });
       step(answered, function () {
-        same("request.open-current-directory", responses[0].results.uris, [PortalPaths.pathToUri(base).uri]);
-        createRequest("open", {
-                        current_folder: PortalPaths.encodeBytePath(base).bytes,
-                        multiple: true
-                      });
-      });
+      same("request.open-current-directory", responses[0].results.uris, [PortalPaths.pathToUri(base).uri]);
+      createRequest("open", {
+      current_folder: PortalPaths.encodeBytePath(base).bytes,
+      multiple: true
+    });
+    });
       step(requestReady, function () {
-        request.selection.selectAll();
-        request.accept();
-      });
+      request.selection.selectAll();
+      request.accept();
+    });
       step(answered, function () {
-        same("request.multiple-open", responses[0].results.uris.length, 3);
-        createRequest("open", {
-                        current_folder: PortalPaths.encodeBytePath(aux + "/vanish").bytes
-                      });
-      });
+      same("request.multiple-open", responses[0].results.uris.length, 3);
+      createRequest("open", {
+      current_folder: PortalPaths.encodeBytePath(aux + "/vanish").bytes
+    });
+    });
       step(requestReady, function () {
-        request.selection.click(0, Qt.NoModifier);
-        mutate.command = ["timeout", "5", "rm", aux + "/vanish/selected.txt"];
-        mutate.running = true;
-      });
+      request.selection.click(0, Qt.NoModifier);
+      mutate.command = ["timeout", "5", "rm", aux + "/vanish/selected.txt"];
+      mutate.running = true;
+    });
       step(() => !mutate.running && request.selection.selectedPaths.length === 0, function () {
-        same("selection.removed-file-revalidated", request.selection.selectedPaths, []);
-        request.accept();
-        report("request.removed-file-not-accepted", request.errorText !== "" && !request.settled, request.errorText);
-        request.fail("service lost");
-        request.cancel();
-        same("request.service-loss-once", responses.map(r => r.response), [2]);
-        createRequest("open", {
-                        current_folder: PortalPaths.encodeBytePath(aux + "/unreadable").bytes
-                      });
-      });
+      same("selection.removed-file-revalidated", request.selection.selectedPaths, []);
+      request.accept();
+      report("request.removed-file-not-accepted", request.errorText !== "" && !request.settled, request.errorText);
+      request.fail("service lost");
+      request.cancel();
+      same("request.service-loss-once", responses.map(r => r.response), [2]);
+      createRequest("open", {
+      current_folder: PortalPaths.encodeBytePath(aux + "/unreadable").bytes
+    });
+    });
       step(requestReady, function () {
-        request.selection.click(0, Qt.NoModifier);
-        request.accept();
-      });
+      request.selection.click(0, Qt.NoModifier);
+      request.accept();
+    });
       step(() => !request.busy && request.errorText !== "", function () {
-        report("request.unreadable-file-inline", !request.settled && responses.length === 0, request.errorText);
-        request.cancel();
-      });
+      report("request.unreadable-file-inline", !request.settled && responses.length === 0, request.errorText);
+      request.cancel();
+    });
       buildOverwriteTests();
       step(() => true, function () {
-        fileBrowser.navigate(aux + "/denied");
-      });
+      fileBrowser.navigate(aux + "/denied");
+    });
       step(() => fileBrowser.status === "error", function () {
-        same("browser.permission-keeps-folder", fileBrowser.currentPath, base);
-        same("browser.permission-copy", fileBrowser.errorText, "Can't open denied: you don't have permission. Choose another folder.");
-        fileBrowser.navigate(base);
-      });
+      same("browser.permission-keeps-folder", fileBrowser.currentPath, base);
+      same("browser.permission-copy", fileBrowser.errorText, "Can't open denied: you don't have permission. Choose another folder.");
+      fileBrowser.navigate(base);
+    });
       step(ready, function () {
-        createRequest("open", {
-                        current_folder: PortalPaths.encodeBytePath(base).bytes
-                      });
-      });
+      createRequest("open", {
+      current_folder: PortalPaths.encodeBytePath(base).bytes
+    });
+    });
       step(requestReady, function () {
-        var currentPreferences = [request.browser.sortKey, request.browser.sortDescending, request.browser.showHidden, request.viewMode];
-        FileChooserMemory.remember("app.a", aux + "/memory0", {
-                                     view: "list",
-                                     sortKey: "size",
-                                     sortDescending: true,
-                                     showHidden: true
-                                   });
-        same("request.preferences-isolated", [request.browser.sortKey, request.browser.sortDescending, request.browser.showHidden, request.viewMode], currentPreferences);
-        request.cancel();
-        FileChooserMemory.remember("app.b", aux + "/memory1");
-        same("memory.per-app-a", FileChooserMemory.folderFor("app.a"), aux + "/memory0");
-        same("memory.per-app-b", FileChooserMemory.folderFor("app.b"), aux + "/memory1");
-        same("memory.shared-fallback", FileChooserMemory.folderFor(""), aux + "/memory1");
-        same("memory.unknown-fallback", FileChooserMemory.folderFor("missing.app"), aux + "/memory1");
-        for (var i = 2; i < 12; i++)
-          FileChooserMemory.remember("app." + i, aux + "/memory" + i);
-        FileChooserMemory.remember("", aux + "/memory10");
-        same("memory.top-ten", FileChooserMemory.recentLocations.length, 10);
-        same("memory.newest-first-dedupe", FileChooserMemory.recentLocations, [10, 11, 9, 8, 7, 6, 5, 4, 3, 2].map(i => aux + "/memory" + i));
-        mutate.command = ["timeout", "5", "rmdir", aux + "/memory9"];
-        mutate.running = true;
-      });
+      var currentPreferences = [request.browser.sortKey, request.browser.sortDescending, request.browser.showHidden, request.viewMode];
+      FileChooserMemory.remember("app.a", aux + "/memory0", {
+      view: "list",
+      sortKey: "size",
+      sortDescending: true,
+      showHidden: true
+    });
+      same("request.preferences-isolated", [request.browser.sortKey, request.browser.sortDescending, request.browser.showHidden, request.viewMode], currentPreferences);
+      request.cancel();
+      FileChooserMemory.remember("app.b", aux + "/memory1");
+      same("memory.per-app-a", FileChooserMemory.folderFor("app.a"), aux + "/memory0");
+      same("memory.per-app-b", FileChooserMemory.folderFor("app.b"), aux + "/memory1");
+      same("memory.shared-fallback", FileChooserMemory.folderFor(""), aux + "/memory1");
+      same("memory.unknown-fallback", FileChooserMemory.folderFor("missing.app"), aux + "/memory1");
+      for (var i = 2; i < 12; i++)
+      FileChooserMemory.remember("app." + i, aux + "/memory" + i);
+      FileChooserMemory.remember("", aux + "/memory10");
+      same("memory.top-ten", FileChooserMemory.recentLocations.length, 10);
+      same("memory.newest-first-dedupe", FileChooserMemory.recentLocations, [10, 11, 9, 8, 7, 6, 5, 4, 3, 2].map(i => aux + "/memory" + i));
+      mutate.command = ["timeout", "5", "rmdir", aux + "/memory9"];
+      mutate.running = true;
+    });
       step(() => !mutate.running, function () {
-        FileChooserMemory.refresh();
-      });
+      FileChooserMemory.refresh();
+    });
       step(() => !FileChooserMemory.recentLocations.includes(aux + "/memory9"), function () {
-        report("memory.missing-hidden", !FileChooserMemory.recentLocations.includes(aux + "/memory9"), FileChooserMemory.recentLocations);
-        createRequest("open", {}, "app.a");
-      });
+      report("memory.missing-hidden", !FileChooserMemory.recentLocations.includes(aux + "/memory9"), FileChooserMemory.recentLocations);
+      createRequest("open", {}, "app.a");
+    });
       step(requestReady, function () {
-        same("request.remembered-folder-drives-listing", [request.browser.currentPath, request.browser.count], [aux + "/memory0", 0]);
-        request.cancel();
-        mutate.command = ["timeout", "5", "rmdir", aux + "/memory1"];
-        mutate.running = true;
-      });
+      same("request.remembered-folder-drives-listing", [request.browser.currentPath, request.browser.count], [aux + "/memory0", 0]);
+      request.cancel();
+      mutate.command = ["timeout", "5", "rmdir", aux + "/memory1"];
+      mutate.running = true;
+    });
       step(() => !mutate.running, function () {
-        createRequest("open", {}, "app.b");
-      });
+      createRequest("open", {}, "app.b");
+    });
       step(() => request.browser.status !== "loading", function () {
-        same("request.missing-app-folder-fallback", [request.browser.currentPath, request.browser.status], [aux + "/memory10", "ready"]);
-        request.cancel();
-        fileBrowser.navigate(aux + "/removed");
-      });
+      same("request.missing-app-folder-fallback", [request.browser.currentPath, request.browser.status], [aux + "/memory10", "ready"]);
+      request.cancel();
+      fileBrowser.navigate(aux + "/removed");
+    });
       step(ready, function () {
-        mutate.command = ["timeout", "5", "rmdir", aux + "/removed"];
-        mutate.running = true;
-      });
+      mutate.command = ["timeout", "5", "rmdir", aux + "/removed"];
+      mutate.running = true;
+    });
       step(() => fileBrowser.currentPath === aux && ready(), function () {
-        same("browser.removed-parent-fallback", fileBrowser.currentPath, aux);
-        FilePlaces.refresh();
-      });
+      same("browser.removed-parent-fallback", fileBrowser.currentPath, aux);
+      FilePlaces.refresh();
+    });
       step(() => !FilePlaces.loading && FilePlaces.places.length > 1, function () {
-        report("places.xdg-user-dir", FilePlaces.places.some(p => p.path === aux + "/documents"), FilePlaces.places);
-        report("places.bookmark", FilePlaces.places.some(p => p.path === aux + "/bookmark" && p.name === "Test bookmark"), FilePlaces.places);
-        report("places.recent-xbel", FilePlaces.recentFiles.some(p => p.path === base + "/Alpha.txt"), FilePlaces.recentFiles);
-        memoryView.reload();
-        memoryView.waitForJob();
-      });
+      report("places.xdg-user-dir", FilePlaces.places.some(p => p.path === aux + "/documents"), FilePlaces.places);
+      report("places.bookmark", FilePlaces.places.some(p => p.path === aux + "/bookmark" && p.name === "Test bookmark"), FilePlaces.places);
+      report("places.recent-xbel", FilePlaces.recentFiles.some(p => p.path === base + "/Alpha.txt"), FilePlaces.recentFiles);
+      memoryView.reload();
+      memoryView.waitForJob();
+    });
       step(() => memoryView.loaded, function () {
-        var state = JSON.parse(memoryView.text());
-        same("memory.persisted-app", state.appFolders["app.a"], aux + "/memory0");
-        same("memory.persisted-preferences", state.preferences, {
-               view: "list",
-               sortKey: "size",
-               sortDescending: true,
-               showHidden: true
-             });
-      });
+      var state = JSON.parse(memoryView.text());
+      same("memory.persisted-app", state.appFolders["app.a"], aux + "/memory0");
+      same("memory.persisted-preferences", state.preferences, {
+      view: "list",
+      sortKey: "size",
+      sortDescending: true,
+      showHidden: true
+    });
+    });
       for (let name of ["With space", "hash#name", "percent%20literal", "question?mark", "résumé", "a b/c d"]) {
-        let folder = aux + "/escaped/" + name;
-        let prefix = "paths." + name + ".";
-        step(() => true, function () {
-          fileBrowser.navigate(folder);
-          staleStarted = Date.now();
-        });
-        step(() => ready() || Date.now() - staleStarted > 1500, function () {
-          same(prefix + "ready", [fileBrowser.currentPath, fileBrowser.status], [folder, "ready"]);
-          same(prefix + "listing", names(), ["fixture.txt"]);
-          var segments = breadcrumbHeader.item.breadcrumbItems.filter(item => item.kind === "segment").map(item => item.text);
-          same(prefix + "breadcrumbs", segments.slice(-name.split("/").length), name.split("/"));
-          createRequest("open", {
-                          current_file: PortalPaths.encodeBytePath(folder + "/fixture.txt").bytes
-                        });
-          staleStarted = Date.now();
-        });
-        step(() => requestReady() || Date.now() - staleStarted > 1500, function () {
-          same(prefix + "request-ready", [request.browser.currentPath, request.browser.status, request.selection.selectedPaths], [folder, "ready", [folder + "/fixture.txt"]]);
-          if (requestReady())
-            request.accept();
-          else
-            request.cancel();
-        });
-        step(answered, function () {
-          var uris = responses[0].results.uris || [];
-          var expected = "file://" + (folder + "/fixture.txt").split("/").map(encodeURIComponent).join("/");
-          same(prefix + "request-result", [responses[0].response, uris, uris.map(uri => PortalPaths.uriToPath(uri).path)], [0, [expected], [folder + "/fixture.txt"]]);
-        });
-      }
+      let folder = aux + "/escaped/" + name;
+      let prefix = "paths." + name + ".";
       step(() => true, function () {
-        fileBrowser.navigate(base);
-      });
+      fileBrowser.navigate(folder);
+      staleStarted = Date.now();
+    });
+      step(() => ready() || Date.now() - staleStarted > 1500, function () {
+      same(prefix + "ready", [fileBrowser.currentPath, fileBrowser.status], [folder, "ready"]);
+      same(prefix + "listing", names(), ["fixture.txt"]);
+      var segments = breadcrumbHeader.item.breadcrumbItems.filter(item => item.kind === "segment").map(item => item.text);
+      same(prefix + "breadcrumbs", segments.slice(-name.split("/").length), name.split("/"));
+      createRequest("open", {
+      current_file: PortalPaths.encodeBytePath(folder + "/fixture.txt").bytes
+    });
+      staleStarted = Date.now();
+    });
+      step(() => requestReady() || Date.now() - staleStarted > 1500, function () {
+      same(prefix + "request-ready", [request.browser.currentPath, request.browser.status, request.selection.selectedPaths], [folder, "ready", [folder + "/fixture.txt"]]);
+      if (requestReady())
+      request.accept();
+      else
+      request.cancel();
+    });
+      step(answered, function () {
+      var uris = responses[0].results.uris || [];
+      var expected = "file://" + (folder + "/fixture.txt").split("/").map(encodeURIComponent).join("/");
+      same(prefix + "request-result", [responses[0].response, uris, uris.map(uri => PortalPaths.uriToPath(uri).path)], [0, [expected], [folder + "/fixture.txt"]]);
+    });
+    }
+      step(() => true, function () {
+      fileBrowser.navigate(base);
+    });
       step(ready, function () {
-        fileBrowser.nameFilter = null;
-        fileBrowser.showHidden = false;
-        root.browserQuery = "ALP";
-      });
+      fileBrowser.nameFilter = null;
+      fileBrowser.showHidden = false;
+      root.browserQuery = "ALP";
+    });
       step(() => ready() && fileBrowser.count === 1, function () {
-        same("filter.substring-case", names(), ["Alpha.txt"]);
-        fileBrowser.nameFilter = ["PNG", [[0, "*.png"]]];
-      });
+      same("filter.substring-case", names(), ["Alpha.txt"]);
+      fileBrowser.nameFilter = ["PNG", [[0, "*.png"]]];
+    });
       step(() => ready() && fileBrowser.count === 0, function () {
-        same("filter.type-intersection", names(), []);
-        fileBrowser.nameFilter = null;
-        root.browserQuery = "FOLD";
-      });
+      same("filter.type-intersection", names(), []);
+      fileBrowser.nameFilter = null;
+      root.browserQuery = "FOLD";
+    });
       step(() => ready() && fileBrowser.count === 1, function () {
-        same("filter.folders", names(), ["folder"]);
-        root.browserQuery = "hidden";
-      });
+      same("filter.folders", names(), ["folder"]);
+      root.browserQuery = "hidden";
+    });
       step(() => ready() && fileBrowser.count === 0, function () {
-        same("filter.hidden-respected", names(), []);
-        fileBrowser.showHidden = true;
-      });
+      same("filter.hidden-respected", names(), []);
+      fileBrowser.showHidden = true;
+    });
       step(() => ready() && fileBrowser.count === 1, function () {
-        same("filter.hidden-opt-in", names(), [".hidden.txt"]);
-        root.browserQuery = "item";
-        fileBrowser.saveFilterText = "10";
-      });
+      same("filter.hidden-opt-in", names(), [".hidden.txt"]);
+      root.browserQuery = "item";
+      fileBrowser.saveFilterText = "10";
+    });
       step(() => ready() && fileBrowser.count === 1, function () {
-        same("filter.combined-substrings", names(), ["item10.png"]);
-        fileBrowser.saveFilterText = "";
-        fileBrowser.navigate(aux + "/documents");
-      });
+      same("filter.combined-substrings", names(), ["item10.png"]);
+      fileBrowser.saveFilterText = "";
+      fileBrowser.navigate(aux + "/documents");
+    });
       step(ready, function () {
-        same("filter.browser-navigation-keeps-input", fileBrowser.filterText, "item");
-        same("filter.browser-navigation-applies-input", names(), ["item.png"]);
-        root.browserQuery = "";
-        createRequest("open");
-      });
+      same("filter.browser-navigation-keeps-input", fileBrowser.filterText, "item");
+      same("filter.browser-navigation-applies-input", names(), ["item.png"]);
+      root.browserQuery = "";
+      createRequest("open");
+    });
       step(requestReady, function () {
-        request.filterText = "item";
-        request.browser.navigate(aux + "/documents");
-      });
+      request.filterText = "item";
+      request.browser.navigate(aux + "/documents");
+    });
       step(requestReady, function () {
-        const fileBrowser = root.request.browser;
-        same("filter.navigation-clears", fileBrowser.filterText, "");
-        createRequest("save", {
-                        current_folder: PortalPaths.encodeBytePath(base).bytes,
-                        current_name: "prefilled.md"
-                      });
-      });
+      const fileBrowser = root.request.browser;
+      same("filter.navigation-clears", fileBrowser.filterText, "");
+      createRequest("save", {
+      current_folder: PortalPaths.encodeBytePath(base).bytes,
+      current_name: "prefilled.md"
+    });
+    });
       step(requestReady, function () {
-        same("filter.save-prefill", request.browser.saveFilterText, "");
-        request.selection.click(request.browser.indexOfPath(base + "/Alpha.txt"), Qt.NoModifier);
-        request.editSaveName("A draft.txt");
-      });
+      same("filter.save-prefill", request.browser.saveFilterText, "");
+      request.selection.click(request.browser.indexOfPath(base + "/Alpha.txt"), Qt.NoModifier);
+      request.editSaveName("A draft.txt");
+    });
       step(() => requestReady() && request.browser.count === 0, function () {
-        request.browser.listingChanged();
-        same("filter.save-name-revalidation", [request.saveName, request.browser.saveFilterText], ["A draft.txt", "A draft"]);
-        request.saveFilterEnabled = false;
-        request.editSaveName("Another draft.txt");
-      });
+      request.browser.listingChanged();
+      same("filter.save-name-revalidation", [request.saveName, request.browser.saveFilterText], ["A draft.txt", "A draft"]);
+      request.saveFilterEnabled = false;
+      request.editSaveName("Another draft.txt");
+    });
       step(() => requestReady() && request.browser.indexOfPath(base + "/Alpha.txt") >= 0, function () {
-        same("filter.save-toggle", [request.saveName, request.browser.saveFilterText], ["Another draft.txt", ""]);
-        request.cancel();
-        fileBrowser.navigate(aux + "/creation");
-      });
+      same("filter.save-toggle", [request.saveName, request.browser.saveFilterText], ["Another draft.txt", ""]);
+      request.cancel();
+      fileBrowser.navigate(aux + "/creation");
+    });
       step(ready, function () {
-        fileBrowser.showHidden = false;
-        for (var i = 0, invalid = ["", ".", "..", "child/name", "bad\u0000name"]; i < invalid.length; i++) {
-          fileBrowser.createFolder(invalid[i]);
-          report("create.invalid-" + i, fileBrowser.creatingFolder && fileBrowser.createFolderError !== "", fileBrowser.createFolderError);
-          fileBrowser.cancelCreateFolder();
-        }
-        fileBrowser.createFolder("Created");
-      });
+      fileBrowser.showHidden = false;
+      for (var i = 0, invalid = ["", ".", "..", "child/name", "bad\u0000name"]; i < invalid.length; i++) {
+      fileBrowser.createFolder(invalid[i]);
+      report("create.invalid-" + i, fileBrowser.creatingFolder && fileBrowser.createFolderError !== "", fileBrowser.createFolderError);
+      fileBrowser.cancelCreateFolder();
+    }
+      fileBrowser.createFolder("Created");
+    });
       step(() => ready() && !fileBrowser.creatingFolder, function () {
-        report("create.success-model", fileBrowser.indexOfPath(aux + "/creation/Created") >= 0, names());
-        fileBrowser.createFolder("Taken");
-      });
+      report("create.success-model", fileBrowser.indexOfPath(aux + "/creation/Created") >= 0, names());
+      fileBrowser.createFolder("Taken");
+    });
       step(() => !fileBrowser.createFolderBusy && fileBrowser.createFolderError !== "", function () {
-        same("create.exists-directory", fileBrowser.createFolderError, I18n.tr("widgets.file-picker.create-folder-exists"));
-        report("create.error-completes-at-ready", fileBrowser.status === "ready" && !fileBrowser.operations.busy, {
-                 status: fileBrowser.status,
-                 busy: fileBrowser.operations.busy
-               });
-        fileBrowser.createFolder("Existing.txt");
-      });
+      same("create.exists-directory", fileBrowser.createFolderError, I18n.tr("widgets.file-picker.create-folder-exists"));
+      report("create.error-completes-at-ready", fileBrowser.status === "ready" && !fileBrowser.operations.busy, {
+      status: fileBrowser.status,
+      busy: fileBrowser.operations.busy
+    });
+      fileBrowser.createFolder("Existing.txt");
+    });
       step(() => !fileBrowser.createFolderBusy && fileBrowser.createFolderError !== "", function () {
-        same("create.exists-file", fileBrowser.createFolderError, I18n.tr("widgets.file-picker.create-folder-exists"));
-        fileBrowser.navigate(aux + "/write-denied");
-      });
+      same("create.exists-file", fileBrowser.createFolderError, I18n.tr("widgets.file-picker.create-folder-exists"));
+      fileBrowser.navigate(aux + "/write-denied");
+    });
       step(ready, function () {
-        fileBrowser.createFolder("Denied");
-      });
+      fileBrowser.createFolder("Denied");
+    });
       step(() => !fileBrowser.createFolderBusy && fileBrowser.createFolderError !== "", function () {
-        same("create.permission", fileBrowser.createFolderError, I18n.tr("widgets.file-picker.create-folder-permission"));
-        fileBrowser.navigate(aux + "/readonly");
-      });
+      same("create.permission", fileBrowser.createFolderError, I18n.tr("widgets.file-picker.create-folder-permission"));
+      fileBrowser.navigate(aux + "/readonly");
+    });
       step(ready, function () {
-        fileBrowser.createFolder("Read only");
-      });
+      fileBrowser.createFolder("Read only");
+    });
       step(() => !fileBrowser.createFolderBusy && fileBrowser.createFolderError !== "", function () {
-        same("create.readonly", fileBrowser.createFolderError, I18n.tr("widgets.file-picker.create-folder-readonly"));
-        createRequest("open", {
-                        current_folder: PortalPaths.encodeBytePath(aux + "/creation").bytes,
-                        directory: true
-                      });
-      });
+      same("create.readonly", fileBrowser.createFolderError, I18n.tr("widgets.file-picker.create-folder-readonly"));
+      createRequest("open", {
+      current_folder: PortalPaths.encodeBytePath(aux + "/creation").bytes,
+      directory: true
+    });
+    });
       step(requestReady, function () {
-        request.beginCreateFolder();
-        request.browser.createFolder("Folder selection");
-      });
+      request.beginCreateFolder();
+      request.browser.createFolder("Folder selection");
+    });
       step(() => requestReady() && !request.browser.creatingFolder, function () {
-        same("create.folder-selection", request.selection.selectedPaths, [aux + "/creation/Folder selection"]);
-        request.cancel();
-        createRequest("save", {
-                        current_folder: PortalPaths.encodeBytePath(aux + "/creation").bytes,
-                        current_name: "draft.txt"
-                      });
-      });
+      same("create.folder-selection", request.selection.selectedPaths, [aux + "/creation/Folder selection"]);
+      request.cancel();
+      createRequest("save", {
+      current_folder: PortalPaths.encodeBytePath(aux + "/creation").bytes,
+      current_name: "draft.txt"
+    });
+    });
       step(requestReady, function () {
-        request.beginCreateFolder();
-        request.browser.createFolder("Save folder");
-      });
+      request.beginCreateFolder();
+      request.browser.createFolder("Save folder");
+    });
       step(() => requestReady() && !request.browser.creatingFolder, function () {
-        same("create.save-stays-in-folder", [request.browser.currentPath, request.saveName, request.selection.cursor >= 0], [aux + "/creation", "draft.txt", true]);
-        request.cancel();
-        tooltipOwner = tooltipOwnerFactory.createObject(root);
-        TooltipService.show(tooltipOwner, "Folder action", "auto", 5000);
-        tooltipOwner.destroy();
-        gc();
-        tooltipOwner = null;
-      });
+      same("create.save-stays-in-folder", [request.browser.currentPath, request.saveName, request.selection.cursor >= 0], [aux + "/creation", "draft.txt", true]);
+      request.cancel();
+      tooltipOwner = tooltipOwnerFactory.createObject(root);
+      TooltipService.show(tooltipOwner, "Folder action", "auto", 5000);
+      tooltipOwner.destroy();
+      gc();
+      tooltipOwner = null;
+    });
       step(() => !TooltipService.pendingTooltip && !TooltipService.activeTooltip, function () {
-        report("tooltip.owner-lifetime", true, null);
-        var recent = FileChooserMemory.recentEntries;
-        root.expectedRecentFolders = [recent[0].path].concat([0, 6, 5, 4, 3, 2, 1].map(i => aux + "/recent" + i), recent.slice(1, 3).map(entry => entry.path));
-        mutate.command = ["timeout", "3", "python3", "-c", `
+      report("tooltip.owner-lifetime", true, null);
+      var recent = FileChooserMemory.recentEntries;
+      root.expectedRecentFolders = [recent[0].path].concat([0, 6, 5, 4, 3, 2, 1].map(i => aux + "/recent" + i), recent.slice(1, 3).map(entry => entry.path));
+      mutate.command = ["timeout", "3", "python3", "-c", `
 import json, pathlib, sys, xml.etree.ElementTree as ET
 target, aux, memory = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]), json.loads(sys.argv[3])
 root = ET.Element('xbel')
@@ -3372,54 +3769,54 @@ ET.SubElement(root, 'bookmark', href=(pathlib.Path(memory[0]['path']) / 'removed
 ET.SubElement(root, 'bookmark', href=(aux / 'missing-recent/file.txt').as_uri(), modified='2200-01-01T00:00:00Z')
 ET.ElementTree(root).write(target, encoding='unicode')
 `, Quickshell.env("XDG_DATA_HOME") + "/recently-used.xbel", aux, JSON.stringify(recent)];
-        mutate.running = true;
-      });
+      mutate.running = true;
+    });
       step(() => !mutate.running, function () {
-        FilePlaces.refresh();
-      });
+      FilePlaces.refresh();
+    });
       step(() => !FilePlaces.loading && FilePlaces.recentFolders.some(entry => entry.path === aux + "/recent0"), function () {
-        var paths = FilePlaces.recentFolders.map(entry => entry.path);
-        same("places.recent-folders-merge-order", paths, root.expectedRecentFolders);
-        report("places.recent-folders-dedup", paths.filter((path, i) => paths.indexOf(path) === i).length === paths.length, paths);
-        report("places.recent-folders-missing", !paths.includes(aux + "/missing-recent"), paths);
-        same("places.recent-folders-limit", paths.length, 10);
-        report("places.recent-folders-directories", FilePlaces.recentFolders.every(entry => entry.directory === true), FilePlaces.recentFolders);
-        fileBrowser.sortKey = "name";
-        fileBrowser.sortDescending = false;
-        fileBrowser.showHidden = false;
-        fileBrowser.navigate(base);
-      });
+      var paths = FilePlaces.recentFolders.map(entry => entry.path);
+      same("places.recent-folders-merge-order", paths, root.expectedRecentFolders);
+      report("places.recent-folders-dedup", paths.filter((path, i) => paths.indexOf(path) === i).length === paths.length, paths);
+      report("places.recent-folders-missing", !paths.includes(aux + "/missing-recent"), paths);
+      same("places.recent-folders-limit", paths.length, 10);
+      report("places.recent-folders-directories", FilePlaces.recentFolders.every(entry => entry.directory === true), FilePlaces.recentFolders);
+      fileBrowser.sortKey = "name";
+      fileBrowser.sortDescending = false;
+      fileBrowser.showHidden = false;
+      fileBrowser.navigate(base);
+    });
       step(ready, function () {
-        selection.selectable = "files";
-        selection.multiple = true;
-        var alpha = fileBrowser.indexOfPath(base + "/Alpha.txt");
-        var second = fileBrowser.indexOfPath(base + "/item2.txt");
-        selection.click(alpha, Qt.NoModifier);
-        selection.click(second, Qt.ControlModifier);
-        selection.click(alpha, Qt.ControlModifier);
-        same("selection.ctrl-toggle-removes", selection.selectedPaths, [base + "/item2.txt"]);
-        selection.click(alpha, Qt.ControlModifier);
-        report("selection.ctrl-toggle-adds", selection.selectedPaths.length === 2 && selection.selectedPaths.includes(base + "/Alpha.txt"), selection.selectedPaths);
-        selection.moveTo(fileBrowser.count - 1, false);
-        selection.moveTo(alpha, true);
-        same("selection.anchor-stable-range", selection.selectedPaths, ["Alpha.txt", "item2.txt", "item10.png"].map(name => base + "/" + name));
-        selection.moveTo(fileBrowser.count - 2, true);
-        same("selection.range-shrinks-from-anchor", selection.selectedPaths, [base + "/item2.txt", base + "/item10.png"]);
-        selection.selectable = "folders";
-        selection.moveTo(0, false);
-        selection.moveTo(fileBrowser.count - 1, true);
-        same("selection.folder-range-kinds", selection.selectedPaths, [base + "/empty", base + "/folder"]);
-        selection.multiple = false;
-        selection.selectable = "files";
-        selection.moveTo(alpha, false);
-        selection.moveTo(fileBrowser.count - 1, true);
-        selection.selectAll();
-        same("selection.single-range-keeps-one", selection.selectedPaths, [base + "/item10.png"]);
-        same("browser.path-index-no-prototype-keys", fileBrowser.indexOfPath("constructor"), -1);
-        var changed = root.selectionChanges;
-        fileBrowser.listingChanged();
-        same("selection.revalidation-noop", root.selectionChanges, changed);
-      });
+      selection.selectable = "files";
+      selection.multiple = true;
+      var alpha = fileBrowser.indexOfPath(base + "/Alpha.txt");
+      var second = fileBrowser.indexOfPath(base + "/item2.txt");
+      selection.click(alpha, Qt.NoModifier);
+      selection.click(second, Qt.ControlModifier);
+      selection.click(alpha, Qt.ControlModifier);
+      same("selection.ctrl-toggle-removes", selection.selectedPaths, [base + "/item2.txt"]);
+      selection.click(alpha, Qt.ControlModifier);
+      report("selection.ctrl-toggle-adds", selection.selectedPaths.length === 2 && selection.selectedPaths.includes(base + "/Alpha.txt"), selection.selectedPaths);
+      selection.moveTo(fileBrowser.count - 1, false);
+      selection.moveTo(alpha, true);
+      same("selection.anchor-stable-range", selection.selectedPaths, ["Alpha.txt", "item2.txt", "item10.png"].map(name => base + "/" + name));
+      selection.moveTo(fileBrowser.count - 2, true);
+      same("selection.range-shrinks-from-anchor", selection.selectedPaths, [base + "/item2.txt", base + "/item10.png"]);
+      selection.selectable = "folders";
+      selection.moveTo(0, false);
+      selection.moveTo(fileBrowser.count - 1, true);
+      same("selection.folder-range-kinds", selection.selectedPaths, [base + "/empty", base + "/folder"]);
+      selection.multiple = false;
+      selection.selectable = "files";
+      selection.moveTo(alpha, false);
+      selection.moveTo(fileBrowser.count - 1, true);
+      selection.selectAll();
+      same("selection.single-range-keeps-one", selection.selectedPaths, [base + "/item10.png"]);
+      same("browser.path-index-no-prototype-keys", fileBrowser.indexOfPath("constructor"), -1);
+      var changed = root.selectionChanges;
+      fileBrowser.listingChanged();
+      same("selection.revalidation-noop", root.selectionChanges, changed);
+    });
       ExtensionCases.build(root, PortalPaths, FileTypes, FileChooserMemory);
       NavigationCases.build(root, fileBrowser, selection);
       PathCases.build(root, PortalPaths, FileChooserMemory, pathCompletion, fileBrowser);
@@ -3431,76 +3828,77 @@ ET.ElementTree(root).write(target, encoding='unicode')
       ListingCases.build(root, fileBrowser, selection, Files, PortalPaths, FileTypes, FilePlaces);
     }
 
-    Component.onCompleted: {
+      Component.onCompleted: {
       step(() => breadcrumbHeader.status === Loader.Ready, function () {
-        same("breadcrumbs.settings-ready", [Settings.isLoaded, I18n.isLoaded, typeof Settings.data.ui.fontDefault], [true, true, "string"]);
-      });
+      same("breadcrumbs.settings-ready", [Settings.isLoaded, I18n.isLoaded, typeof Settings.data.ui.fontDefault], [true, true, "string"]);
+    });
       if (Quickshell.env("FILECHOOSER_UNIT_RELOAD") === "1") {
-        step(() => FileChooserMemory.ready, function () {
-          same("memory.reload-app", FileChooserMemory.folderFor("app.a"), aux + "/memory0");
-          // The escaped-path requests finish successfully after the memory tests.
-          same("memory.reload-shared", FileChooserMemory.folderFor(""), aux + "/escaped/a b/c d");
-          same("memory.reload-preferences", FileChooserMemory.preferences.view, "list");
-          report("memory.reload-missing-hidden", !FileChooserMemory.recentLocations.includes(aux + "/memory9"), FileChooserMemory.recentLocations);
-          createRequest("open", {
-                          current_folder: PortalPaths.encodeBytePath(base).bytes
-                        }, "unit.views.reload");
-        });
-        step(() => requestReady(), function () {
-          var v = request.viewSettings;
-          same("views.reload-process-consumer", v ? [v.mode, v.zooms, v.thumbnails, v.dialogWidth, v.dialogHeight] : null, ["list",
-                                                                                                                            {
-                                                                                                                              grid: 4,
-                                                                                                                              compact: 2,
-                                                                                                                              list: 3
-                                                                                                                            },
-                                                                                                                            false, 1180, 720]);
-          same("views.reload-process-columns", v ? v.columnShares : null, FileChooserMemory.preferences.views ? FileChooserMemory.preferences.views.columns : []);
-          request.cancel();
-        });
-      } else {
-        buildQueueEntranceTests();
-        buildQueueTests();
-        buildViewUnloadTests();
-        buildCompletionLifetimeTests();
-        buildPresentationTests();
-        buildTests();
-        buildEmbeddedTests();
-        LocationCases.build(root, PortalPaths, LocalPaths, FileChooserMemory, FilePlaces, preview, locationPresentation, pathCompletion);
-      }
+      step(() => FileChooserMemory.ready, function () {
+      same("memory.reload-app", FileChooserMemory.folderFor("app.a"), aux + "/memory0");
+      // The escaped-path requests finish successfully after the memory tests.
+      same("memory.reload-shared", FileChooserMemory.folderFor(""), aux + "/escaped/a b/c d");
+      same("memory.reload-preferences", FileChooserMemory.preferences.view, "list");
+      report("memory.reload-missing-hidden", !FileChooserMemory.recentLocations.includes(aux + "/memory9"), FileChooserMemory.recentLocations);
+      createRequest("open", {
+      current_folder: PortalPaths.encodeBytePath(base).bytes
+    }, "unit.views.reload");
+    });
+      step(() => requestReady(), function () {
+      var v = request.viewSettings;
+      same("views.reload-process-consumer", v ? [v.mode, v.zooms, v.thumbnails, v.dialogWidth, v.dialogHeight] : null, ["list",
+      {
+      grid: 4,
+      compact: 2,
+      list: 3
+    },
+      false, 1180, 720]);
+      same("views.reload-process-columns", v ? v.columnShares : null, FileChooserMemory.preferences.views ? FileChooserMemory.preferences.views.columns : []);
+      request.cancel();
+    });
+    } else {
+      buildQueueEntranceTests();
+      buildQueueTests();
+      buildViewUnloadTests();
+      buildCompletionLifetimeTests();
+      buildPresentationTests();
+      buildTranslucencyTests();
+      buildTests();
+      buildEmbeddedTests();
+      LocationCases.build(root, PortalPaths, LocalPaths, FileChooserMemory, FilePlaces, preview, locationPresentation, pathCompletion);
+    }
     }
 
-    Timer {
+      Timer {
       interval: 100
       running: true
       repeat: true
       onTriggered: {
-        if (++root.ticks > 100) {
-          root.report("watchdog", false, {
-                        phase: root.phase,
-                        status: fileBrowser.status,
-                        error: fileBrowser.errorText,
-                        requestError: root.request ? root.request.errorText : "",
-                        requestStatus: root.request ? root.request.browser.status : "",
-                        names: root.names()
-                      });
-          Qt.exit(2);
-        }
-        if (root.phase >= root.steps.length) {
-          Logger.i("FileChooserUnits", "FILECHOOSER_UNITS|" + JSON.stringify({
-                                                                               complete: true
-                                                                             }));
-          Qt.exit(0);
-        } else if (root.steps[root.phase].wait()) {
-          stop();
-          try {
-            root.steps[root.phase].run();
-          } finally {
-            start();
-          }
-          root.phase++;
-          root.ticks = 0;
-        }
-      }
+      if (++root.ticks > 100) {
+      root.report("watchdog", false, {
+      phase: root.phase,
+      status: fileBrowser.status,
+      error: fileBrowser.errorText,
+      requestError: root.request ? root.request.errorText : "",
+      requestStatus: root.request ? root.request.browser.status : "",
+      names: root.names()
+    });
+      Qt.exit(2);
     }
-  }
+      if (root.phase >= root.steps.length) {
+      Logger.i("FileChooserUnits", "FILECHOOSER_UNITS|" + JSON.stringify({
+      complete: true
+    }));
+      Qt.exit(0);
+    } else if (root.steps[root.phase].wait()) {
+      stop();
+      try {
+      root.steps[root.phase].run();
+    } finally {
+      start();
+    }
+      root.phase++;
+      root.ticks = 0;
+    }
+    }
+    }
+    }
